@@ -1,0 +1,391 @@
+'use strict'
+// Default record fragments below are taken from the public shapes fixture (sample.pmd).
+// PageMaker records are little endian. All lengths and offsets are checked before writing.
+const PM = (()=>{
+ const check=(ok,message='Unsupported PageMaker record layout')=>{if(!ok)throw Error(message+'. Save an .akshara copy to retain all features.')}
+ const view=b=>new DataView(b.buffer,b.byteOffset,b.length)
+ const u=(b,i)=>view(b).getUint16(i,true), l=(b,i)=>view(b).getUint32(i,true)
+ function w(b,i,x){check(Number.isFinite(x)&&x>=-32768&&x<=65535,'Record outside PMD limits');view(b).setUint16(i,Math.round(x),true)}
+ function d(b,i,x){view(b).setUint32(i,x,true)}
+ function join(parts){
+  const size=parts.reduce((n,a)=>n+a.length,0)
+  check(size<128*1024*1024,'PMD exceeds 128 MB')
+  const b=new Uint8Array(size)
+  let i=0;for(const a of parts){b.set(a,i);i+=a.length}
+  return b
+ }
+ const pad=(n,k)=>Math.ceil(n/k)*k
+ const end=0xfffffffe,free=0xffffffff
+ // Single-stream CFB v3 with regular FAT sectors and an inline DIFAT.
+ function compound(data){
+  const n=pad(Math.max(4096,data.length),512)/512,F=Math.ceil((n+1)/127)
+  check(F<=109,'Publication exceeds the 6.7 MiB single-stream writer limit')
+  const b=new Uint8Array((n+F+2)*512)
+  b.set([208,207,17,224,161,177,26,225])
+  w(b,24,62);w(b,26,3);w(b,28,65534);w(b,30,9);w(b,32,6)
+  d(b,44,F);d(b,48,0);d(b,56,4096);d(b,60,end);d(b,68,end);b.fill(255,76,512)
+  const fat=(n+2)*512
+  b.fill(255,fat)
+  d(b,fat,end)
+  for(let i=1;i<=n;i++)d(b,fat+4*i,i===n?end:i+1)
+  for(let i=0;i<F;i++){d(b,76+i*4,n+1+i);d(b,fat+4*(n+1+i),0xfffffffd)}
+  for(const [off,name,root] of [[512,'Root Entry',true],[640,'PageMaker',false]]){
+   for(let i=0;i<name.length;i++)w(b,off+2*i,name.charCodeAt(i))
+   w(b,off+64,2*name.length+2);b[off+66]=root?5:2;b[off+67]=1
+   d(b,off+68,free);d(b,off+72,free);d(b,off+76,root?1:free)
+   d(b,off+116,root?end:1);d(b,off+120,root?0:n*512)
+  }
+  b.set(data,1024);return b
+ }
+ function stream(b){
+  check(u(b,30)===9&&l(b,44)<=109)
+  function sector(i){check(i<Math.floor(b.length/512)-1);return b.subarray(512*(1+i),512*(2+i))}
+  const fat=join(Array.from({length:l(b,44)},(_,i)=>sector(l(b,76+i*4))))
+  function chain(i){
+   const visited=new Set(),parts=[]
+   while(i!==end){check(!visited.has(i));visited.add(i);parts.push(sector(i));i=l(fat,i*4)}
+   return join(parts)
+  }
+  const dir=chain(l(b,48))
+  let data
+  for(let i=0;i<dir.length;i+=128){
+   if(!dir[i+66]||dir[i+66]===5)continue
+   check(!data&&new TextDecoder('utf-16le').decode(dir.slice(i,i+18))==='PageMaker','Multiple streams cannot be rewritten')
+   data=chain(l(dir,i+116)).slice(0,l(dir,i+120))
+  }
+  check(data&&u(data,6)===0x99ff)
+  return data
+ }
+ function records(data){
+  const entries=[],seen=new Set()
+  function walk(a,count,depth){
+   check(depth<32&&!seen.has(a)&&a+count*10<=data.length);seen.add(a)
+   for(let i=0;i<count;i++){
+    const kind=data[a+1],n=u(data,a+2)
+    if(!kind&&n){walk(l(data,a+4),n,depth+1);a+=10}
+    else{entries.push(a);a+=16}
+    check(entries.length<=65535)
+   }
+  }
+  walk(l(data,48),u(data,46),0)
+  return entries
+ }
+ function builder(base,table){
+  const parts=[base];let off=base.length
+  function put(id,type,count,data){
+   const at=pad(off,64)
+   parts.push(new Uint8Array(at-off),data);off=at+data.length
+   const r=table[id]??new Uint8Array(16)
+   r[1]=type;w(r,2,count);d(r,4,count?at:0);w(r,8,65535);r[10]=1;r[11]=type
+   table[id]=r
+  }
+  function finish(){
+   const pos=pad(off,64)
+   parts.push(new Uint8Array(pos-off),...table)
+   w(base,46,table.length);d(base,48,pos)
+   for(const i of [22,26])d(base,i,pos+16*table.length)
+   return compound(join(parts))
+  }
+  return {put,finish,offCandidate:()=>off}
+ }
+ const raw=text=>Uint8Array.from(text,pmdByte)
+ const ink=(s)=>{check(/^#[a-f0-9]{6}$/i.test(s),'Invalid color');return s.toLowerCase()}
+ function encodeText(f){
+  check(f.text&&f.text.length<=65535,'Empty or oversized text frame')
+  check(!f.text.includes('\r')&&!f.text.includes('\0'),'Unsupported control character')
+  const bytes=raw(f.text)
+  check(bytes.length===f.text.length)
+  return bytes
+ }
+ const defaults={"header": "AAAAAAAA/5kgAAkCBgAMAAUAbMUsEID+AACA/gAAAAAAAAAAAAABAAAAMwAAACAAAO8AAP//AAAAAAAAAAAAAAAAIAAA7wAA//8AAAAAAAAAAAAAAPDAAAAAAAAAAAp810QAAAAABQDADwAATVAyBjR0IhD/////AukfAAAABQA=", "global": "LzEBABEAAgADAAQABgAHAAgACQAOAKgCAAAFAP//////////////////DAANAAEAAQABAAAAMNAQ4QAA8B4AABDh0C/wHgKAAoD+f/5/RElTUExBWQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAERJU1BMQVkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABOb25lAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGAAYAAEAQAAQAAAAEAAAAECAQAAAAAAAAAAAAAAAAAAAAUAAAAAAAADAAEA8AABAAAAAQB4AP//AwAAAP//fwAAALwCRwJNAU0BAABkAAAAHQACAf////8AAAAAAAAAAAAAKAB4AEsAlgBkAPv/GQAAANACAAAAAAAAAAAAAAAFAAADAGQAAAAAAP//AAAAAAAFAAADAGQAAAAAAP//AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABCPAA8ADwAPAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAEAAQBDb250ZW50cwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAF50AAAAAAAAAQABAAEASW5kZXgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABACAgAAAAAAAALF4+AAAAAAA7Xj4AAAAAAF49AAAAAAAALl4+AAAAAAAAAAAAAAAAAI8KAAAsAQkAGAAAABgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABDOlxQcm9ncmFtIEZpbGVzICh4ODYpXEFkb2JlXFBhZ2VNYWtlciA3LjAgVHJ5b3V0XFJTUkNcVVNFTkdMU0gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQB4AAEAAAAAAAAAQQDQAgAA0AIAAA4ADgABAAEAZABkAAYA6ANo1EjlYPq4GqAFSOWYK7ga8ADwAPAA8AAAAPAAAAAAAAAA8AAAAAAAAAAAAQAAAAAEAAUAAAAKAAAAZADoA+8A6APwAGIC+AKgAKQGAAAAAA4AFAAAAAAAAAAQ4QEAAAAAAAEA8AAgIC4uLS1fXwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABoA6f8+B/ADEAAPAAAAAAH//wAAAQAAAAoACwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "page": "CAAUAAcAAADeFwAAcwEAAAEAAQAAAAAAAAAAAPAA8ABo1GD6AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACgBZgrAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAGjUSOVg+rgaoAVI5ZgruBoAAAAAAQAAAA==", "block": "FQAWABcAGAAZABoA/////wAAAAAhAP////8AAAAAAAABAAAA", "shape": "AQMAAAAAPQro8rATCPQCAgAAAAAAAAAAAAD///////8BAAAAAQAAAAECAQH/////IAEAAAAA////////AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAA//////////8CAAAA", "rect": "BAMAAAAA9A8P9QwpKgMBCAAAAAAAAAAAAAD///////8AAAAFAAAAAAMAAABkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/////////////wAA/////////////wAA/////wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABkAAAAAAABAAAAAAAAAAAAAAAAAAAA//////////8BAAAA", "props": "BQAAAAEAAQAAAHMJIAEgAf//AAABAAAAAAAAAAAAAAA=", "lines": "BQBAAAAAIAHAAAAA7gJzCQ==", "chars": "BQAAAHgA//8DAAYA//9/AAAAvAJHAk0BTQEAAGQA", "para": "BQAdAAIB/////wAAAAAAAAAAAAAoAHgASwCWAGQA+/8ZAAAA0AIAAAAAAAAAAAAAAAUAAAMAZAAAAAAA//8AAAAAAAUAAAMAZAAAAAAA//8=", "style": "BQAAAA=="}
+ const record=k=>Uint8Array.from(atob(defaults[k]),c=>c.charCodeAt(0))
+ // Uncompressed, one-strip RGB TIFF for placed images; no dependency on a system codec.
+ async function raster(f){
+  check(f.src&&!f.crop&&!f.shape&&!f.strokeWidth,'Cropped, shaped or empty image frame')
+  const img=new Image()
+  img.src=f.src;await img.decode()
+  const width=img.naturalWidth,height=img.naturalHeight
+  check(width*height<2100000,'Image is too large for the PMD writer')
+  const canvas=document.createElement('canvas')
+  canvas.width=width;canvas.height=height
+  const ctx=canvas.getContext('2d');ctx.drawImage(img,0,0)
+  const rgba=ctx.getImageData(0,0,width,height).data
+  const pixels=new Uint8Array(width*height*3)
+  for(let i=0,j=0;i<rgba.length;i+=4){
+   check(rgba[i+3]===255,'Transparent image')
+   pixels[j++]=rgba[i];pixels[j++]=rgba[i+1];pixels[j++]=rgba[i+2]
+  }
+  const header=new Uint8Array(160)
+  w(header,0,0x4949);w(header,2,42);d(header,4,8);w(header,8,10)
+  const tags=[[256,4,width],[257,4,height],[258,3,144],[259,3,1],[262,3,2],[273,4,160],[277,3,3],[278,4,height],[279,4,pixels.length],[284,3,1]]
+  tags.forEach(([id,type,value],i)=>{
+   const off=10+12*i;w(header,off,id);w(header,off+2,type);d(header,off+4,id===258?3:1);d(header,off+8,value)
+  })
+  for(const pos of [144,146,148])w(header,pos,8)
+  const ratio=Math.min(f.w/width,f.h/height)
+  f.x+=(f.w-width*ratio)/2;f.y+=(f.h-height*ratio)/2;f.w=width*ratio;f.h=height*ratio
+  f.bitmap={header,pixels}
+ }
+ function decodeRaster(uri){
+  if(!uri.startsWith('data:image/tiff;base64,'))return uri
+  const bytes=Uint8Array.from(atob(uri.split(',')[1]),c=>c.charCodeAt(0))
+  if(bytes.length<160||u(bytes,0)!==0x4949||u(bytes,2)!==42||l(bytes,4)!==8||u(bytes,8)!==10||l(bytes,78)!==160)return uri
+  const width=l(bytes,18),height=l(bytes,30)
+  if(!width||!height||width*height>2100000||width*height*3+160!==bytes.length)return uri
+  const c=document.createElement('canvas');c.width=width;c.height=height
+  const ctx=c.getContext('2d'),image=ctx.createImageData(width,height)
+  for(let i=160,j=0;i<bytes.length;i+=3){
+   image.data[j++]=bytes[i];image.data[j++]=bytes[i+1];image.data[j++]=bytes[i+2];image.data[j++]=255
+  }
+  ctx.putImageData(image,0,0);return c.toDataURL()
+ }
+ function create(doc,seed){
+  check(doc.pages.length&&!doc.masters?.length,'Detach master pages first')
+  const {w:width,h:height}=doc.pages[0]
+  const base=seed?stream(seed):record('header')
+  const table=seed?records(base).slice(0,20).map(i=>base.slice(i,i+16)):Array.from({length:20},()=>new Uint8Array(16))
+  const {put,finish,offCandidate}=builder(base,table)
+  const part=(id,len)=>base.slice(l(table[id],4),l(table[id],4)+len)
+  if(seed)check(table.length===20&&table[0][1]===24&&u(table[1],2)===1&&u(table[2],2)===0&&u(table[8],2)===10,'Unexpected blank publication')
+  const global=seed?part(0,2496):record('global'),colors=[],fonts=[],pages=[],blocks=[]
+  if(seed){
+   colors.push('None','Registration','#ffffff','#000000','#ff0000','#00ff00','#0000ff','Cyan','Magenta','Yellow')
+   fonts.push('Times New Roman')
+  }
+  function color(s){
+   s=ink(s)
+   if(!colors.includes(s))colors.push(s)
+   check(colors.length<=255,'Too many colors')
+   return colors.indexOf(s)
+  }
+  function font(name){
+   check(name&&raw(name).length<64,'Unsupported font name')
+   if(!fonts.includes(name))fonts.push(name)
+   return fonts.indexOf(name)
+  }
+  function coord(b,i,n){check(Math.abs(n*20)<=32767,'Page coordinates too large');w(b,i,n*20)}
+  global[0]&=~3
+  w(global,46,doc.pages.length)
+  for(const [i,n] of [-width/2,-height/2,width/2,height/2].entries())coord(global,54+2*i,n)
+  function guides(bytes,offset,page,master=false){
+   const m=page.margins||{left:Math.min(45,width/6),right:Math.min(45,width/6),top:Math.min(54,height/6),bottom:Math.min(54,height/6)}
+   const bounds=[m.left-width/2,m.top-height/2,width/2-m.right,height/2-m.bottom]
+   for(const [i,v] of [...bounds,...bounds].entries())coord(bytes,offset+i*2,v)
+   if(!master)return
+   for(const pos of [offset-416,offset-332]){
+    coord(bytes,pos,bounds[0]);coord(bytes,pos+2,bounds[2])
+   }
+  }
+  if(seed){
+   coord(global,2322,-width/2);coord(global,2324,-height/2)
+   guides(global,2234,doc.pages[0])
+   const master=l(table[17],4)
+   for(const i of [484,992])guides(base,master+i,doc.pages[0],true)
+   w(global,48,doc.pages.length)
+   global.set(global.slice(54,62),62)
+  }
+  put(0,24,1,global)
+  if(!seed)for(const [i,type] of [0,0,0,0,16,37,25,20,21,48,25,42,40,7,46,49,6,47,25,25].entries())if(type)put(i,type,0,new Uint8Array())
+  color('#ffffff');color('#000000');font('Arial')
+  let objectId=0
+  for(const p of doc.pages){
+   check(!p.art&&p.w===width&&p.h===height,'Imported artwork or mixed page sizes require Save As')
+   const pg=seed?part(1,472):record('page'),sid=table.length,shapes=[]
+   table.push(new Uint8Array(16))
+   if(seed){
+    d(pg,468,pages.length+1)
+    pg.fill(0,8,16)
+    guides(pg,448,p,true)
+   }
+   w(pg,2,sid);pages.push(pg)
+   for(const f of p.frames){
+    check(!f.mask&&!f.radius&&!f.href&&!f.nonprinting&&!f.layer&&(!f.tabStop||f.tabStop===36)&&!f.forceJustify&&!f.hyphenate&&(!f.horizontalScale||f.horizontalScale===100)&&!f.gray&&(f.brightness??100)===100&&(f.contrast??100)===100,'This frame uses features the PMD writer cannot preserve')
+    check(['text','box','circle','line','image'].includes(f.kind)&&!f.angle&&!f.wrap,'Unsupported shape, image, rotation or wrap')
+    check(!f.strokeType||f.strokeType==='solid','Dashed and dotted strokes require Save As')
+    const text=f.kind==='text',line=f.kind==='line'
+    const sh=record(text?'shape':'rect')
+    sh[0]=text?1:line?3:f.kind==='circle'?5:4
+    for(const [i,v] of [f.x-width/2,f.y-height/2,f.x+f.w-width/2,f.y+(line?0:f.h)-height/2].entries())coord(sh,6+i*2,v)
+    d(sh,28,free);d(sh,254,++objectId)
+    if(text){
+     check(!f.strokeWidth&&(!f.fill||f.fill==='transparent'),'Text frame border or fill requires Save As')
+     const bytes=encodeText(f),block=record('block'),start=table.length
+     blocks.push(block);d(sh,32,blocks.length);d(block,32,blocks.length)
+     for(let j=0;j<6;j++)w(block,j*2,start+j)
+     const props=record('props'),lines=record('lines')
+     w(props,0,bytes.length);w(lines,0,bytes.length)
+     if(seed){
+      const ctx=document.createElement('canvas').getContext('2d')
+      let extent=0,em=0
+      for(const r of runsOf(f)){
+       ctx.font=(r.italic?'italic ':'')+(r.bold?'bold ':'')+r.size+'px '+JSON.stringify(r.font)
+       extent+=ctx.measureText(r.text).width
+       em=Math.max(em,r.size)
+      }
+      const advance=Math.round(24*em)
+      w(props,10,f.w*20);w(props,12,advance);w(props,14,advance)
+      w(lines,6,advance);w(lines,8,Math.round(em*16));w(lines,12,Math.min(65535,extent*20));w(lines,14,f.w*20)
+      w(sh,48,advance)
+     }
+     put(start,27,1,props);put(start+1,9,1,lines);put(start+2,13,bytes.length,bytes)
+     const chars=runsOf(f).map(r=>{
+      check(!r.tracking&&!r.rise&&!r.strike&&(!r.caps||r.caps==='normal'),'Advanced character formatting requires Save As')
+      const ch=record('chars')
+      w(ch,0,r.text.length);w(ch,2,font(r.font));w(ch,4,r.size*10);w(ch,8,color(r.color||'#000000'))
+      w(ch,10,(r.bold?1:0)|(r.italic?2:0)|(r.underline?4:0));return ch
+     })
+     put(start+3,28,chars.length,join(chars))
+     const paras=[],styles=[]
+     for(const segment of f.text.match(/[^\n]*\n|[^\n]+$/g)){
+      const para=record('para'),style=record('style')
+      w(para,0,segment.length);para[3]=({left:0,right:1,center:2,justify:3})[f.align]||0
+      for(const [offset,key] of [[10,'leftIndent'],[12,'firstLine'],[14,'rightIndent']]){
+       const twips=Math.round((f[key]||0)*20)
+       check(twips>=-32768&&twips<=32767,'Indent outside PMD range')
+       w(para,offset,twips&65535)
+      }
+      w(style,0,segment.length);paras.push(para);styles.push(style)
+     }
+     put(start+4,11,paras.length,join(paras));put(start+5,12,styles.length,join(styles))
+    }else if(f.kind==='image'){
+     const {header,pixels}=f.bitmap
+     sh[0]=6;w(sh,48,table.length)
+     put(table.length,14,header.length,header)
+     if(pixels.length<=65535)put(table.length,14,pixels.length,pixels)
+     else{
+      const n=Math.ceil(pixels.length/60000),sub=new Uint8Array(n*10)
+      const first=pad(offCandidate(),64)
+      for(let j=0;j<n;j++){
+       sub[10*j+1]=14;w(sub,10*j+2,Math.min(60000,pixels.length-60000*j))
+       d(sub,10*j+4,first+sub.length+j*60000);w(sub,10*j+8,65535)
+      }
+      put(table.length,1,n,join([sub,pixels]))
+      table.at(-1)[10]=3;table.at(-1)[11]=14
+     }
+    }else if(line){
+     sh[4]=color(f.stroke||f.color);w(sh,38,0);sh[46]=0;w(sh,48,(f.strokeWidth??f.h)*5);sh[51]=100
+    }else{
+     sh[4]=color(f.fill&&f.fill!=='transparent'?f.fill:f.color);sh[38]=f.fill==='transparent'?0:2;sh[224]=100
+     sh[40]=color(f.stroke||'#000000');w(sh,35,(f.strokeWidth||0)*5);sh[44]=100
+    }
+    shapes.push(sh)
+   }
+   put(sid,25,shapes.length,join(shapes))
+  }
+  put(1,5,pages.length,join(pages));put(2,26,blocks.length,join(blocks))
+  put(3,19,fonts.length,join(fonts.map((name,i)=>{const b=seed?part(3,94):new Uint8Array(94);b.fill(0,0,64);b.set(raw(name));return b})))
+  put(8,21,colors.length,join(colors.map((s,i)=>{
+   if(seed&&i<10)return part(8,2100).slice(i*210,i*210+210)
+   const b=new Uint8Array(210);b.set(raw(s));b[34]=24;b[36]=2;b.set(s.slice(1).match(/../g).map(v=>parseInt(v,16)),38);return b
+  })))
+  if(seed){
+   while(table.length%32)table.push(new Uint8Array(16))
+   base.fill(0,54,74)
+  }
+  return finish()
+ }
+
+ function revise(bytes,changes){
+  const base=stream(bytes),offsets=records(base)
+  const table=offsets.map(i=>base.slice(i,i+16))
+  const {put,finish}=builder(base,table)
+  for(const {before,frame} of changes){
+   const pattern=raw(before),replacement=encodeText(frame)
+   const hits=table.flatMap((r,i)=>r[1]===13&&u(r,2)===pattern.length&&pattern.every((v,k)=>base[l(r,4)+k]===v)?[i]:[])
+   check(hits.length===1,'Story is split across records or has more than one match')
+   const id=hits[0]
+   const blocks=table.filter(r=>r[1]===26)
+   const refs=blocks.flatMap(r=>Array.from({length:u(r,2)},(_,i)=>l(r,4)+36*i)).filter(off=>u(base,off+4)===id)
+   check(refs.length===1,'Shared story')
+   const block=refs[0],diff=replacement.length-pattern.length
+   let head=0,tail=0
+   while(head<Math.min(pattern.length,replacement.length)&&pattern[head]===replacement[head])head++
+   while(tail<Math.min(pattern.length,replacement.length)-head&&pattern[pattern.length-1-tail]===replacement[replacement.length-1-tail])tail++
+   const oldEnd=pattern.length-tail
+   check(!before.slice(head,oldEnd).includes('\n')&&!frame.text.slice(head,replacement.length-tail).includes('\n'),'Changing paragraph breaks requires Save As')
+   for(const [j,type,size] of [[0,27,0],[1,9,0],[3,28,30],[4,11,80],[5,12,0]]){
+    const seq=u(base,block+2*j),rec=table[seq]
+    if(seq===65535||!rec||!u(rec,2))continue
+    check(rec[1]===type,'Split style records')
+    const n=u(rec,2),off=l(rec,4)
+    if(!size&&n>1){
+     if(type===9)continue
+     check(false,'Multi-part style records')
+    }
+    let length=0,updated=false
+    for(let i=0;i<n;i++){
+     const pos=off+i*size,count=u(base,pos)
+     if(!updated&&head>=length&&oldEnd<=length+count&&(head<length+count||i===n-1)){
+      check(count+diff>0,'Deleting an entire formatting run requires Save As')
+      w(base,pos,count+diff);updated=true
+     }
+     length+=count
+    }
+    check(updated,'Edit crosses a formatting boundary')
+   }
+   put(id,13,replacement.length,replacement)
+  }
+  return finish()
+ }
+ async function exportNew(){
+  const publication=structuredClone(doc)
+  for(const [i,p] of publication.pages.entries()){
+   if(p.art){
+    const svg=new DOMParser().parseFromString(p.art,'image/svg+xml').documentElement
+    check(svg.localName==='svg','Unreadable imported artwork')
+    const background=Array.from(svg.children,node=>{
+     const css=node.style,points=node.getAttribute('points')?.trim().split(/[ ,]+/).map(Number)||[]
+     const [x,y,x2,y2,x3,y3,x4,y4]=points
+     check(node.localName==='polygon'&&!node.hasAttribute('transform')&&points.length===8&&x===x4&&x2===x3&&y===y2&&y3===y4&&x2>x&&y3>y&&
+      (!css.strokeDasharray||css.strokeDasharray==='none')&&!css.opacity,'Cannot rebuild this imported graphic. Save an Akshara publication to retain the artwork')
+     const paint=v=>{
+      if(v==='none')return 'transparent'
+      const ctx=document.createElement('canvas').getContext('2d')
+      check(/^#|^rgb\(/.test(v),'Unsupported paint')
+      ctx.fillStyle=v;return ctx.fillStyle
+     }
+     const fill=paint(css.fill),stroke=paint(css.stroke)
+     return {kind:'box',x,y,w:x2-x,h:y3-y,fill,color:fill==='transparent'?'#000000':fill,stroke:stroke==='transparent'?'#000000':stroke,strokeWidth:stroke==='transparent'?0:parseFloat(css.strokeWidth)}
+    })
+    p.frames.unshift(...background);delete p.art
+   }
+   const master=masterPage(doc.pages[i])
+   if(master){check(!master.art,'Imported master artwork');p.frames.unshift(...master.frames)}
+   p.frames=p.frames.filter(f=>f.kind!=='text'||f.text||f.strokeWidth||f.fill&&f.fill!=='transparent')
+   for(const f of p.frames)if(f.kind==='image')await raster(f)
+  }
+  delete publication.masters
+  let seed
+  if(window.aksharaDesktop){
+   const response=await fetch('/pmd-blank')
+   if(response.status===200){
+    const bytes=new Uint8Array(await response.arrayBuffer())
+    const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('')
+    if(digest==='f71142059e434a3957c32443a15bceaca71fb7c7af39a677042845905c2ba3f2')seed=bytes
+   }
+  }
+  if(window.aksharaDesktop)check(seed,'The supported local PageMaker blank template was not found. The old writer could crash PageMaker and has been disabled for new Windows publications')
+  const bytes=create(publication,seed)
+  const parsed=await readPublication(new File([bytes],'publication.pmd'))
+  check(parsed.next.pages.length===publication.pages.length,'Page count did not round trip')
+  for(const [i,p] of publication.pages.entries()){
+   const page=parsed.next.pages[i],frames=p.frames.filter(f=>f.kind==='text')
+   check(Math.abs(page.w-p.w)<.15&&Math.abs(page.h-p.h)<.15&&frames.length===page.frames.length,'Page geometry did not round trip')
+   const artwork=new DOMParser().parseFromString(page.art,'image/svg+xml')
+   check(artwork.querySelectorAll('polygon,polyline,ellipse,line,path').length>=p.frames.filter(f=>['line','box','circle'].includes(f.kind)).length,'Missing graphic on re-import')
+   const pictures=p.frames.filter(f=>f.kind==='image')
+   if(pictures.length)check((page.art.match(/data:image\/png;base64/g)||[]).length===pictures.length,'Picture could not be reopened')
+   for(const [j,f] of frames.entries()){
+    const result=page.frames[j]
+    check(['leftIndent','firstLine','rightIndent'].every(k=>Math.abs((f[k]||0)-(result[k]||0))<.051),'Paragraph indents did not round trip')
+    check(result.text===f.text&&['x','y','w','h'].every(k=>Math.abs(f[k]-result[k])<.2),'Text or frame bounds did not round trip')
+    for(const [k,run] of runsOf(f).entries()){
+     const actual=runsOf(result)[k]
+     check(actual&&['bold','italic','underline'].every(k=>!!actual[k]===!!run[k])&&actual.text===run.text&&actual.font===run.font&&Math.abs(actual.size-run.size)<.11&&actual.color===ink(run.color||'#000000'),'Character formatting did not round trip')
+    }
+   }
+  }
+  return bytes
+ }
+ return {create,exportNew,revise,stream,decodeRaster}
+})()

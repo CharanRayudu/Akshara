@@ -1,0 +1,335 @@
+'use strict'
+// Geometry is expressed in points before the page transform.
+function framePaint(node,body,f){
+ const shape=f.shape||f.kind,line=shape==='line'
+ const width=f.strokeWidth??(line?f.h:0)
+ if(!line&&f.fill!==undefined)body.style.backgroundColor=f.fill
+ if(line)body.style.backgroundColor='transparent'
+ if(!width)return
+ const svgName='http://www.w3.org/2000/svg'
+ const svg=document.createElementNS(svgName,'svg')
+ svg.classList.add('frameStroke')
+ const kind=line?'line':shape==='circle'?'ellipse':shape==='polygon'?'polygon':'rect'
+ const path=document.createElementNS(svgName,kind)
+ const attrs={rect:{width:'100%',height:'100%',rx:f.radius||0},ellipse:{cx:'50%',cy:'50%',rx:'50%',ry:'50%'},line:{x1:0,y1:'50%',x2:'100%',y2:'50%'},polygon:{points:polygonPoints(f).map(p=>p.join(',')).join(' ')}}
+ if(kind==='polygon'){
+  svg.setAttribute('viewBox','0 0 100 100')
+  svg.setAttribute('preserveAspectRatio','none')
+  path.setAttribute('vector-effect','non-scaling-stroke')
+ }
+ for(const [k,v] of Object.entries(attrs[kind]))path.setAttribute(k,v)
+ path.setAttribute('fill','none')
+ path.setAttribute('stroke',f.stroke||(line?f.color:'#000000'))
+ path.setAttribute('stroke-width',width)
+ if(f.strokeType==='dash')path.setAttribute('stroke-dasharray',width*4+' '+width*2)
+ if(f.strokeType==='dot'){
+  path.setAttribute('stroke-dasharray','0 '+width*2.5)
+  path.setAttribute('stroke-linecap','round')
+ }
+ svg.append(path);node.append(svg)
+}
+function settingsForm(title,html,apply){
+ const form=el('form','publicationSettings')
+ form.innerHTML='<h2>'+title+'</h2>'+html+'<p role="alert"></p><button class="primary">Apply</button>'
+ form.onsubmit=e=>{
+  e.preventDefault()
+  const result=apply(new FormData(form))
+  if(result)form.querySelector('[role=alert]').textContent=result
+  else if($('popup').open)$('popup').close()
+ }
+ $('contents').replaceChildren(form);$('popup').showModal()
+ return form
+}
+function paintDialog(first){
+ const f=current()
+ if(!f)return note('Select a frame or a line first')
+ const shape=['circle','box','polygon'].includes(f.kind),line=f.kind==='line'
+ const form=settingsForm('Stroke and Fill',`
+  <fieldset><legend>Stroke</legend>
+  <label>Weight · pt<input type="number" name="weight" min="0" max="100" step="any" required></label>
+  <label>Pattern<select name="pattern"><option value="solid">Solid</option><option value="dash">Dashed</option><option value="dot">Dotted</option></select></label>
+  <label>Color<input name="ink" type="color"></label></fieldset>
+  <fieldset id="fillSettings"><legend>Fill</legend>
+  <label>Color<input name="paint" type="color"></label>
+  <label>Transparent<input type="checkbox" name="clear"></label></fieldset>`,v=>{
+   change(()=>{
+    f.strokeWidth=+v.get('weight');f.strokeType=v.get('pattern');f.stroke=v.get('ink')
+    if(line)f.color=f.stroke
+    else {
+     f.fill=v.has('clear')?'transparent':v.get('paint')
+     if(shape&&f.fill!=='transparent')f.color=f.fill
+    }
+   })
+  })
+ const c=form.elements
+ c.weight.value=f.strokeWidth??(line?f.h:0)
+ c.pattern.value=f.strokeType||'solid'
+ c.ink.value=f.stroke||(line?f.color:'#000000')
+ c.paint.value=f.fill&&f.fill!=='transparent'?f.fill:shape?f.color:'#ffffff'
+ c.clear.checked=f.fill==='transparent'||(!shape&&!f.fill)
+ c.paint.oninput=()=>c.clear.checked=false
+ $('fillSettings').hidden=line
+ ;(first==='fill'&&!line?c.paint:c.weight).focus()
+}
+function characterDialog(){
+ const s=activeState()
+ if(!s)return note('Select text or place a caret first')
+ const form=settingsForm('Character specifications',`
+ <label>Tracking · 1/1000 em<input type="number" name="tracking" min="-250" max="1500" required></label>
+ <label>Baseline shift · pt<input type="number" name="rise" min="-144" max="144" step="any" required></label>
+ <label>Kerning<select name="kern"><option value="auto">Automatic</option><option value="normal">Font metrics</option><option value="none">Off</option></select></label>
+ <label>Capitalization<select name="caps"><option value="normal">Normal</option><option value="small-caps">Small caps</option><option value="uppercase">All caps</option></select></label>
+ <label>Strikethrough<input name="strike" type="checkbox"></label>`,v=>{
+  const props={tracking:+v.get('tracking'),rise:+v.get('rise'),kern:v.get('kern'),caps:v.get('caps'),strike:v.has('strike')}
+  const {start,end,f}=s
+  $('popup').close()
+  if(start!==end){
+   remember()
+   putRuns(f,[...sliceRuns(f,0,start),...sliceRuns(f,start,end).map(r=>({...r,...props})),...sliceRuns(f,end,f.text.length)])
+  }else if(!f.text){remember();Object.assign(f,props)}
+  showEdit(s,start,end,{...s.style,...props})
+ })
+ const c=form.elements
+ c.tracking.value=s.style.tracking||0;c.rise.value=s.style.rise||0
+ c.kern.value=s.style.kern||'auto';c.caps.value=s.style.caps||'normal'
+ c.strike.checked=!!s.style.strike
+}
+function separateCopy(f){
+ const copy=structuredClone(f)
+ delete copy.chain;delete copy.order;delete copy.autoflow
+ return copy
+}
+function chainOf(f){
+ return doc.pages.flatMap((p,i)=>p.frames.map((frame,j)=>({frame,i,j})))
+  .filter(t=>f.chain?t.frame.chain===f.chain:t.frame===f)
+  .sort((a,b)=>a.frame.order-b.frame.order)
+}
+function textFlowDialog(auto=false){
+ const f=current()
+ if(f?.kind!=='text'||f.cell)return note('Select a text frame outside a table')
+ const chain=chainOf(f),targets=[]
+ const form=settingsForm('Link text frames',`
+  <p>Text flows through the linked frames in order. Existing destination text follows the source.</p>
+  <label>Append frame<select name="target"><option value="">Keep current frames</option></select></label>
+  <label>Autoflow onto new pages<input type="checkbox" name="automatic"></label>`,v=>{
+   const target=targets[v.get('target')]
+   const id=f.chain||crypto.randomUUID()
+   if(!target&&!f.chain&&!v.has('automatic'))return 'Select a destination or enable Autoflow.'
+   remember()
+   if(target)chain.push(target)
+   chain.forEach(({frame},order)=>Object.assign(frame,{chain:id,order,autoflow:v.has('automatic')}))
+   $('popup').close();reflow(f);render()
+  })
+ form.elements.automatic.checked=auto||!!f.autoflow
+ doc.pages.forEach((p,i)=>p.frames.forEach((frame,j)=>{
+  if(frame.kind!=='text'||frame.cell||frame.chain||frame===f)return
+  form.elements.target.add(new Option('Page '+(i+1)+' · Frame '+(j+1)+' · '+(frame.text.slice(0,18)||'Empty'),String(targets.length)))
+  targets.push({frame,i,j})
+ }))
+ if(!auto&&targets.length)form.elements.target.value='0'
+}
+function unlinkFrames(){
+ const f=current()
+ if(!f?.chain)return note('Select a linked frame')
+ change(()=>chainOf(f).forEach(({frame})=>{delete frame.chain;delete frame.order;delete frame.autoflow}))
+ note('Story separated at the current frame breaks')
+}
+function splitAtFit(probe,body,f,story,pos){
+ position(probe,{x:0,y:0,w:f.w,h:f.h})
+ body.dir=f.direction||'auto'
+ body.style.lineHeight=f.leading||1.4
+ body.style.textAlign=f.align||'start'
+ const fits=end=>{
+  const part={...f};putRuns(part,sliceRuns(story,pos,end));paintStory(body,part,wrapPage(f))
+  return body.scrollHeight<=body.clientHeight&&body.scrollWidth<=body.clientWidth
+ }
+ let low=pos,high=Math.min(story.text.length,pos+128)
+ while(fits(high)){
+  low=high
+  if(low===story.text.length)return low
+  high=Math.min(story.text.length,pos+2*(low-pos))
+ }
+ while(high-low>1){
+  const mid=Math.floor((low+high)/2)
+  if(fits(mid))low=mid
+  else high=mid
+ }
+ if(low===pos)return pos
+ const prefix=story.text.slice(pos,low)
+ const word=Math.max(prefix.lastIndexOf(' '),prefix.lastIndexOf('\n'),prefix.lastIndexOf('\t'))
+ if(word>=0&&!/\s/.test(story.text[low]))return pos+word+1
+ return new Intl.Segmenter().segment(story.text).containing(low)?.index??low
+}
+function reflow(f,caret){
+ if(!f?.chain)return
+ const items=chainOf(f)
+ const story={};putRuns(story,items.flatMap(t=>runsOf(t.frame)))
+ const cursor=caret===undefined?null:items.slice(0,items.findIndex(t=>t.frame===f)).reduce((n,t)=>n+t.frame.text.length,caret)
+ const probe=el('div','frame flowProbe'),body=el('div','body')
+ probe.append(body);document.body.append(probe)
+ let pos=0,added=0,focus
+ try{
+  for(let k=0;k<items.length;k++){
+   const t=items[k],part=t.frame
+   let end=story.text.length
+   if(pos<end&&(k<items.length-1||f.autoflow)){
+    end=splitAtFit(probe,body,part,story,pos)
+    if(k===items.length-1&&end<story.text.length){
+     if(end>pos&&added<50){
+      const prev=doc.pages[t.i],m=marginsOf(prev),p=blank(prev.w,prev.h,m)
+      const next={...part,x:m.left,y:m.top,w:p.w-m.left-m.right,h:p.h-m.top-m.bottom,order:Math.max(...items.map(t=>t.frame.order))+1}
+      if(prev.master)p.master=prev.master
+      p.frames.push(next);items.push({frame:next,i:doc.pages.length,j:0});doc.pages.push(p);added++
+     }else {end=story.text.length;note('Overflow retained in the last frame. Check frame size.')}
+    }
+   }
+   putRuns(part,sliceRuns(story,pos,end))
+   if(cursor!==null&&!focus&&cursor<=end&&end>pos)focus={...t,caret:cursor-pos}
+   pos=end
+  }
+ }finally{probe.remove()}
+ return focus
+}
+function refreshStory(f){
+ if(!f?.chain)return
+ reflow(f);render()
+}
+
+function reflowAll(){
+ const done=new Set()
+ for(const p of doc.pages)for(const f of p.frames)if(f.chain&&!done.has(f.chain)){
+  done.add(f.chain);reflow(f)
+ }
+}
+function detachFrame(f){
+ const chain=chainOf(f),k=chain.findIndex(t=>t.frame===f)
+ const recipient=chain[k+1]||chain[k-1]
+ if(!recipient)return
+ const target=recipient.frame
+ putRuns(target,(chain[k+1]?[f,target]:[target,f]).flatMap(runsOf))
+ delete f.chain;delete f.order;delete f.autoflow
+ const rest=chainOf(target)
+ rest.forEach((t,i)=>t.frame.order=i)
+ const auto=target.autoflow
+ target.autoflow=false;reflow(target);target.autoflow=auto
+}
+$('paintFrame').onclick=()=>paintDialog('stroke')
+$('linkFrame').onclick=()=>textFlowDialog()
+
+// PMD correction mode keeps the original compound document and record lengths.
+// Only accept an edit if re-import reproduces every exposed page and text run.
+let sourcePMD
+function comparable(publication){
+ const copy=structuredClone(publication)
+ for(const p of copy.pages)for(const f of p.frames){
+  if(f.kind!=='text')continue
+  const runs=runsOf(f).map(r=>{
+   const style={...styleOf(r),text:r.text}
+   delete style.keyboard
+   for(const prop of ['bold','italic','underline','strike'])if(!style[prop])delete style[prop]
+   return style
+  })
+  for(const key of styles)delete f[key]
+  putRuns(f,runs)
+ }
+ return JSON.stringify(copy)
+}
+const winByte=new Map(Array.from({length:256},(_,i)=>[new TextDecoder('windows-1252').decode(Uint8Array.of(i)),i]))
+function pmdByte(c){
+ const n=c.charCodeAt(0)
+ if(n>=0xf021&&n<=0xf0ff)return n-0xf000
+ if(c==='\n')return 13
+ if(!winByte.has(c))throw Error('This character requires Unicode. Use Save As to keep it.')
+ return winByte.get(c)
+}
+async function checkedPMD(){
+ if(!sourcePMD||!doc.pages.some(p=>p.art))return PM.exportNew()
+ try{return await reviseSource(sourcePMD)}
+ catch(error){
+  if(!window.aksharaDesktop)throw error
+  return PM.exportNew()
+ }
+}
+async function reviseSource({file,original}){
+ const wanted=structuredClone(doc),trial=structuredClone(original),changes=[]
+ const fail='This PMD copy cannot preserve the edit. Use Save As for all layout, font or length changes.'
+ for(const [i,p] of trial.pages.entries())for(const [j,f] of p.frames.entries()){
+  const to=wanted.pages[i]?.frames[j]?.text
+  if(f.kind!=='text'||f.text===to)continue
+  if(f.cell||!to)throw Error(fail)
+  const before=f.text
+  if(before.length===to.length)for(let k=0;k<to.length;k++){
+   if(before[k]!==to[k]&&(pmdByte(before[k])<32||pmdByte(to[k])<32))throw Error(fail)
+  }
+  changes.push({f,before,to,frame:wanted.pages[i].frames[j]})
+  if(before.length===to.length)updateStoryText(f,to)
+  else{f.text=to;if(wanted.pages[i].frames[j].runs)f.runs=structuredClone(wanted.pages[i].frames[j].runs);else delete f.runs}
+ }
+ if(comparable(trial)!==comparable(wanted))throw Error(fail)
+ const bytes=new Uint8Array(await file.arrayBuffer())
+ if(!changes.length)return bytes
+ if(changes.some(c=>c.before.length!==c.to.length||c.before.length<4)){
+  const result=PM.revise(bytes,changes)
+  const check=await readPublication(new File([result],file.name))
+  if(comparable(check.next)!==comparable(wanted))throw Error('The revised PMD did not pass verification. Save As retains all edits.')
+  return result
+ }
+ if(changes.length>24)throw Error('Use Save As for edits across more than 24 frames.')
+ const expected=structuredClone(original)
+ for(const {before,to,f} of changes){
+  const pattern=Uint8Array.from(before,pmdByte),replacement=Uint8Array.from(to,pmdByte)
+  const p=trial.pages.findIndex(p=>p.frames.includes(f))
+  updateStoryText(expected.pages[p].frames[trial.pages[p].frames.indexOf(f)],to)
+  // A compound file may split a story across non-contiguous sectors.
+  // Restrict writes to changed bytes and verify the complete parsed publication.
+  const first=pattern.findIndex((b,k)=>b!==replacement[k])
+  const last=pattern.findLastIndex((b,k)=>b!==replacement[k])
+  if(first<0)throw Error(fail)
+  let valid=false,attempts=0
+  const tried=new Set(),expectedData=comparable(expected)
+  for(const radius of [pattern.length,24,8,3]){
+   const lo=Math.max(0,first-radius),hi=Math.min(pattern.length,last+radius+1)
+   const context=pattern.subarray(lo,hi)
+   for(let at=bytes.indexOf(context[0]);at!==-1;at=bytes.indexOf(context[0],at+1)){
+    if(!context.every((b,k)=>bytes[at+k]===b))continue
+    const offset=at+first-lo
+    if(tried.has(offset))continue
+    tried.add(offset)
+    if(++attempts>8)break
+    bytes.set(replacement.subarray(first,last+1),offset)
+    try{
+     const parsed=await readPublication(new File([bytes],file.name))
+     if(comparable(parsed.next)===expectedData){valid=true;break}
+    }catch{}
+    bytes.set(pattern.subarray(first,last+1),offset)
+   }
+   if(valid||attempts>8)break
+  }
+  if(!valid)throw Error('Could not verify the corrected PMD. Use Save As to preserve your edits.')
+ }
+ return bytes
+}
+function updateStoryText(f,text){
+ let pos=0
+ const runs=runsOf(f).map(r=>{
+  const start=pos;pos+=r.text.length
+  return {...r,text:text.slice(start,pos)}
+ })
+ putRuns(f,runs)
+}
+function chooseSaveFormat(){
+ dialog('Save As','Choose a format. A PMD copy cannot preserve every Akshara feature.')
+ const dest=$('contents')
+ dest.append(button('PageMaker 7 (.pmd)',()=>{$('popup').close();savePmdCopy()}),
+  button('Akshara (.akshara)',()=>{$('popup').close();$('save').click()}))
+}
+async function savePmdCopy(){
+ if(!window.aksharaDesktop)return dialog('Save as PMD','Use the Windows application to save PMDs.')
+ try{
+  note('Checking PMD copy…')
+  const bytes=await checkedPMD()
+  const response=await fetch('/save-pmd',{method:'POST',body:bytes})
+  if(!response.ok)throw Error(await response.text())
+  note(response.status===204?'Canceled':'PMD saved · '+await response.text())
+ }catch(e){dialog('Save as PMD',e.message)}
+}

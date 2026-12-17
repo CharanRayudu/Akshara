@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>Akshara • Publication Studio</title>
+<link rel="stylesheet" href="style.css">
+<div id="menus"></div><header><strong><i>అ</i> Akshara</strong><button id="fresh">New</button><button id="openFile">Open</button><button id="save">Save copy</button>
+<input id="title" aria-label="Publication name" value="Godavari"><button id="undo">↶ Undo</button><button id="redo">↷ Redo</button><button class="primary" id="printDoc">Print / PDF</button></header>
+<main>
+<aside id="pagePanel"><h3>Pages <button id="plus" title="Add page">＋</button></h3><div id="pages"></div>
+<button id="copyPage">Duplicate</button><button id="removePage">Remove</button></aside>
+<section><nav><button id="addText">T　Text</button><button id="photo">▧　Image</button><button id="box">□　Box</button><button id="circle">○　Ellipse</button><button id="margins">Margins…</button><button id="guides">Guides</button>
+<select id="zoom" aria-label="Zoom" title="Ctrl + / - or pinch"><option value="0">Fit page</option></select></nav>
+<div id="workspace"><div id="hRule"></div><div id="vRule"></div><div id="desk"><div id="board"><div id="sheet"></div></div></div><div id="tools"></div></div><div id="controlBar"></div>
+<footer><span id="status">Drag with T to draw a text frame</span><span id="info"></span></footer></section>
+<aside id="scripts"><h3>Script manager</h3>
+<select id="keys"><option value="system">System keyboard · All scripts</option><option value="apple">Telugu · Apple</option><option value="doe">Telugu · DOE Phonetic (InScript)</option></select>
+<div id="anu" hidden><label><span id="anuCount"></span><select id="anuFont"></select></label></div><div id="scaleInfo"></div><div id="inputStatus"></div><button id="chart">Keyboard guide</button><button id="loadFont">＋ Font</button>
+<hr><h3>Page size</h3><select id="paper"><option value="595,842">A4</option><option value="612,792">US Letter</option><option value="420,595">A5</option><option value="842,595">A4 Landscape</option><option value="" disabled>Imported size</option></select>
+<hr><h3 id="type">Frame</h3>
+<fieldset id="properties"><div class="grid" id="geometry"></div>
+<div id="typography">
+<label>Typeface<input id="font" list="fonts"></label>
+<datalist id="fonts"><option>Noto Serif Telugu</option><option>Nirmala UI</option><option>Gautami</option><option>Georgia</option><option>Arial</option><option>Times New Roman</option></datalist>
+<div class="grid"><label>Size · pt<input id="size" type="number" min="1"></label><label>Leading ×<input id="leading" type="number" min=".5" step=".1"></label></div>
+<button id="bold"><b>B</b></button><button id="italic"><em>I</em></button>
+<button id="underline"><u>U</u></button><select id="align"><option>left</option><option>center</option><option>right</option><option>justify</option></select>
+<select id="direction"><option value="auto">Auto direction</option><option value="rtl">Right to left</option><option value="ltr">Left to right</option></select></div>
+<label>Color<input type="color" id="color"></label>
+<button id="paintFrame">Stroke &amp; Fill…</button><button id="linkFrame">Link text…</button><button id="front">To front</button><button id="back">To back</button>
+<button id="clone">Duplicate</button><button id="remove">Delete</button>
+</fieldset></aside>
+</main><dialog id="help"><form method="dialog"><button>Close</button></form><h2>Keyboard guide</h2><div id="table"></div></dialog>
+<input hidden type="file" id="file"><dialog id="popup"><form method="dialog"><button>Close</button></form><div id="contents"></div></dialog><div id="output"></div><style id="printSize"></style><script src="layouts.js"></script><script src="app.js"></script><script src="legacy.js"></script><script src="publishing.js"></script><script src="pmd-writer.js"></script><script src="press.js"></script><script src="workspace.js"></script><script src="editor.js"></script></html>

@@ -1,0 +1,974 @@
+'use strict'
+// Formatting and keyboard state use UTF-16 offsets, independent of DOM span boundaries.
+let tool='text',selectionState=null,preferredAnu='anu-apple',preferredUnicode='system'
+const styles=['font','size','color','bold','italic','underline','keyboard','tracking','rise','kern','caps','strike']
+const bindings=new Map()
+try{for(const [font,layout] of Object.entries(JSON.parse(localStorage.getItem('anuBindings')||'{}')))bindings.set(font,layout)}catch{}
+function matchingKeyboard(style){
+ const id=style.keyboard||bindings.get(style.font)
+ if(id&&anu.keys[id.slice(4)])return id
+ return preferredAnu
+}
+const styleOf=r=>Object.fromEntries(styles.map(k=>[k,r[k]]))
+const runsOf=f=>f.runs?.length?f.runs:[{...styleOf(f),text:f.text}]
+function sliceRuns(f,from,to){
+ let offset=0,out=[]
+ for(const r of runsOf(f)){
+  const value=r.text.slice(Math.max(0,from-offset),Math.max(0,to-offset))
+  if(value)out.push({...r,text:value})
+  offset+=r.text.length
+ }
+ return out
+}
+function putRuns(f,runs){
+ const list=[]
+ for(const r of runs){
+  if(!r.text)continue
+  const last=list.at(-1)
+  if(last&&styles.every(k=>last[k]===r[k]))last.text+=r.text
+  else list.push({...r})
+ }
+ f.text=list.map(r=>r.text).join('')
+ if(list.length===1)Object.assign(f,styleOf(list[0]))
+ if(list.length>1)f.runs=list
+ else delete f.runs
+}
+function styleAt(f,pos){
+ for(const run of runsOf(f)){
+  if(pos<run.text.length)return styleOf(run)
+  pos-=run.text.length
+ }
+ return styleOf(runsOf(f).at(-1))
+}
+function readRange(body){
+ const s=getSelection()
+ if(!s.rangeCount||!body.contains(s.anchorNode)||!body.contains(s.focusNode))return null
+ const r=s.getRangeAt(0),prefix=document.createRange()
+ prefix.selectNodeContents(body);prefix.setEnd(r.startContainer,r.startOffset)
+ const start=prefix.toString().length
+ return {start,end:start+r.toString().length}
+}
+function selectRange(body,start,end=start){
+ body.focus({preventScroll:true})
+ const walker=document.createTreeWalker(body,NodeFilter.SHOW_TEXT)
+ const nodes=[];while(walker.nextNode())nodes.push(walker.currentNode)
+ function at(n){
+  for(const t of nodes){if(n<=t.length)return [t,n];n-=t.length}
+  return [body,body.childNodes.length]
+ }
+ const range=document.createRange()
+ range.setStart(...at(start));range.setEnd(...at(end))
+ const s=getSelection();s.removeAllRanges();s.addRange(range)
+}
+function fontForKeyboard(){
+ if(legacyMode())return $('anuFont').value||'AnupamaThin'
+ return ['system','apple','doe'].includes($('keys').value)?'Noto Serif Telugu':'Nirmala UI'
+}
+function syncControls(state){
+ const {style,start,end}=state
+ const legacy=anu.fonts.has(style.font)
+ if(legacy)$('anuFont').value=style.font
+ for(const k of ['font','size','color'])$(k).value=style[k]??''
+ for(const k of ['bold','italic','underline'])$(k).classList.toggle('on',!!style[k])
+ $('inputStatus').textContent=(end>start?(end-start)+' selected':'Typing')+' · '+style.font
+ for(const [id,k] of [['barFont','font'],['barSize','size']])if($(id))$(id).value=style[k]
+}
+function capture(body,force=false){
+ const f=current(),range=readRange(body)
+ if(!range||!f||f.kind!=='text')return selectionState
+ if(!force&&selectionState?.body===body&&selectionState.start===range.start&&selectionState.end===range.end)return selectionState
+ const style=styleAt(f,range.start===range.end?Math.max(0,range.start-1):range.start)
+ const legacy=anu.fonts.has(style.font)
+ if(legacy&&anu.keys.apple)$('keys').value=matchingKeyboard(style)
+ if(!legacy){
+  if(style.keyboard&&!style.keyboard.startsWith('anu-'))$('keys').value=style.keyboard
+  else if(legacyMode())$('keys').value=['Arial','Times','Times New Roman','Courier'].includes(style.font)?'system':preferredUnicode
+ }
+ selectionState={body,f,...range,style}
+ syncControls(selectionState)
+ return selectionState
+}
+document.addEventListener('selectionchange',()=>{
+ const body=document.activeElement
+ if(body.matches('#sheet .selected .body')&&!body.composing)capture(body)
+})
+function activeState(){
+ const body=$('sheet').querySelector('.selected [contenteditable]')
+ if(!body)return null
+ if(body===document.activeElement)capture(body)
+ if(selectionState?.body===body)return selectionState
+ const f=current()
+ return selectionState={body,f,start:0,end:f.text.length,style:styleOf(f)}
+}
+function showEdit(s,start,end,style){
+ if(s.f.chain){
+  const focus=reflow(s.f,start)
+  if(focus&&start===end){
+   if(focus.frame!==s.f){
+    index=focus.i;sel=focus.j;render()
+    s={...s,f:focus.frame,body:$('sheet').querySelector('.selected .body')}
+   }
+   start=end=focus.caret
+  }
+  for(const item of chainOf(s.f)){
+   if(item.i!==index||item.frame===s.f)continue
+   const body=$('sheet').querySelector('[data-i="'+item.j+'"] .body')
+   if(body)paintStory(body,item.frame)
+  }
+  end=Math.min(end,s.f.text.length);start=Math.min(start,end)
+ }
+ paintStory(s.body,s.f)
+ selectRange(s.body,start,end)
+ selectionState={...s,start,end,style}
+ syncControls(selectionState)
+ note(s.body.scrollHeight>s.body.clientHeight?'Text overflows · enlarge frame':'Editing text')
+ scheduleThumbs()
+}
+let timer
+function scheduleThumbs(){
+ clearTimeout(timer);timer=setTimeout(thumbs,180)
+}
+function insert(s,value,erase=0){
+ const {f,start,end,style}=s
+ const at=Math.max(0,start-erase)
+ remember(true)
+ putRuns(f,[...sliceRuns(f,0,at),{...style,keyboard:$('keys').value,text:value},...sliceRuns(f,end,f.text.length)])
+ if(!f.text)Object.assign(f,style)
+ showEdit(s,at+value.length,at+value.length,style)
+}
+function formatText(key,value){
+ const s=activeState()
+ if(!s)return
+ const {body,f,start,end}=s
+ const style={...s.style,[key]:value??!s.style[key]}
+ if(key==='font'){
+  const legacy=anu.fonts.has(value)
+  delete style.keyboard
+  if(legacy)$('keys').value=matchingKeyboard(style)
+  if(!legacy&&legacyMode())$('keys').value=preferredUnicode
+ }
+ body.combo=null
+ if(end>start){
+  remember()
+  const middle=sliceRuns(f,start,end).map(r=>{
+   if(key==='font')delete r.keyboard
+   return {...r,[key]:style[key]}
+  })
+  putRuns(f,[...sliceRuns(f,0,start),...middle,...sliceRuns(f,end,f.text.length)])
+ }else if(!f.text){remember();f[key]=style[key]}
+ showEdit(s,start,end,style)
+}
+function chooseKeyboard(){
+ const mode=$('keys').value
+ if(legacyMode()){if(!mode.includes('_'))preferredAnu=mode}
+ else preferredUnicode=mode
+ const s=activeState()
+ $('keys').value=mode
+ if(!s)return
+ const legacy=anu.fonts.has(s.style.font)
+ const style={...s.style}
+ if(legacyMode()&&!legacy)style.font=fontForKeyboard()
+ if(!legacyMode()&&(legacy||!['system','apple','doe'].includes(mode)))style.font=mode==='system'?'Arial':fontForKeyboard()
+ style.keyboard=mode
+ if(legacyMode()){
+  bindings.set(style.font,mode)
+  try{localStorage.setItem('anuBindings',JSON.stringify(Object.fromEntries(bindings)))}catch{}
+ }
+ if(!s.f.text)s.f.font=style.font
+ s.body.combo=null
+ showEdit(s,s.start,s.end,style)
+ $('keys').value=mode
+ if(mode.includes('_'))note('Beta layout · Select a matching legacy font and verify output')
+}
+$('keys').onchange=chooseKeyboard
+$('anuFont').onchange=()=>formatText('font',$('anuFont').value)
+for(const k of ['bold','italic','underline'])$(k).onclick=()=>formatText(k)
+for(const k of ['size','color','font']){
+ const old=$(k).onchange
+ $(k).onchange=()=>{
+  if(current()?.kind!=='text')return old()
+  if($(k).value)formatText(k,k==='size'?Math.max(1,+$(k).value):$(k).value)
+ }
+}
+function keyInput(e){
+ if(e.isComposing||e.metaKey||(!e.getModifierState('AltGraph')&&(e.ctrlKey||e.altKey)))return
+ const body=e.currentTarget,s=capture(body)
+ if(!s)return
+ if(e.key.length!==1){
+  if(e.key!=='Shift')body.combo=null
+  if(e.key==='Tab'){e.preventDefault();insert(s,'\t')}
+  return
+ }
+ const key=e.key
+ if(legacyMode()){
+  const rules=anu.keys[$('keys').value.slice(4)],prev=body.combo
+  const prior=prev&&prev.at===s.start&&s.start===s.end?prev.key:''
+  const sequence=prior+key
+  const pair=prior&&rules[sequence]
+  body.combo=null
+  const codes=pair||rules[key]
+  if(!codes&&key===' ')return
+  e.preventDefault()
+  if(!codes){insert(s,key);return}
+  let erase=0,text=''
+  for(const c of codes){
+   if(c===8){if(text)text=text.slice(0,-1);else erase++}
+   else text+=String.fromCharCode(c>32?0xf000+c:c)
+  }
+  insert(s,text,Math.min(erase,pair?prev.count:0))
+  const count=pair?Math.max(0,prev.count-erase)+text.length:text.length
+  if(!pair||Object.keys(rules).some(k=>k.length>sequence.length&&k.startsWith(sequence))){
+   body.combo={key:pair?sequence:key,at:selectionState.start,count}
+  }
+  return
+ }
+ const mode=$('keys').value
+ let out=keyboards[mode]?.[(e.getModifierState('AltGraph')?'alt:':'')+key]
+ if(!out)return
+ e.preventDefault()
+ let erase=0
+ if(mode==='apple'&&s.start===s.end){
+  const left=s.f.text.slice(0,s.start)
+  if(/[క-హ]$/.test(left)&&out in signs)out=signs[out]
+  else if(/[ా-ౌ]$/.test(left)&&out==='్'){body.pending=left.at(-1);erase=1}
+  else if(left.endsWith('్')&&/[క-హ]/.test(out))out+=body.pending||''
+  if(!erase)body.pending=''
+ }
+ if(out)insert(s,out,erase)
+}
+function bindText(body,f,i){
+ body.contentEditable='plaintext-only';body.spellcheck=false
+ body.onfocus=()=>{select(i);capture(body)}
+ body.onpointerdown=()=>{body.combo=null;body.pending='';selectionState=null}
+ body.onkeydown=keyInput
+ body.onblur=()=>{if(current()===f)capture(body);body.combo=null}
+ body.onkeyup=()=>{if(!body.composing&&current()===f)capture(body)}
+ body.onpointerup=()=>{if(current()===f)capture(body)}
+ body.onbeforeinput=e=>{
+  if(e.isComposing||body.composing||!e.cancelable)return
+  const s=capture(body)
+  if(!s)return
+  const type=e.inputType
+  if(type==='insertText'||type==='insertLineBreak'||type==='insertParagraph'){
+   e.preventDefault();insert(s,type==='insertText'?e.data||'':'\n')
+  }else if(type.startsWith('delete')){
+   e.preventDefault()
+   let {start,end}=s
+   if(start===end){
+    const segments=new Intl.Segmenter(undefined,{granularity:type.includes('Word')?'word':'grapheme'}).segment(f.text)
+    if(type.endsWith('Backward'))start=segments.containing(start-1)?.index??start
+    else{const seg=segments.containing(end);if(seg)end=seg.index+seg.segment.length}
+   }
+   if(start!==end)insert({...s,start,end},'')
+  }
+ }
+ body.oncopy=e=>copySelection(e,body,false)
+ body.oncut=e=>copySelection(e,body,true)
+ body.onpaste=e=>{e.preventDefault();pasteText(capture(body),e.clipboardData.getData('text/plain'))}
+ // Leave the operating system IME in control until composition ends.
+ body.oncompositionstart=()=>{body.composing=true;body.original=capture(body)}
+ body.oncompositionend=e=>{
+  body.composing=false
+  if(body.original)insert(body.original,e.data||'')
+  body.original=null
+ }
+ body.oninput=()=>{
+  if(body.composing)return
+  const value=body.innerText
+  if(value===f.text)return
+  let start=0,tail=0
+  while(start<f.text.length&&value[start]===f.text[start])start++
+  while(tail<Math.min(value.length,f.text.length)-start&&value.at(-tail-1)===f.text.at(-tail-1))tail++
+  insert({body,f,start,end:f.text.length-tail,style:styleAt(f,start)},value.slice(start,value.length-tail))
+ }
+}
+
+// Recover ruled tables when a closed rectangle, interior rules and a tabbed
+// story agree. Leave unrelated art untouched. Keep content as editable frames.
+function recoverTable(p){
+ if(!p.art||p.frames.some(f=>f.cell))return false
+ const xml=new DOMParser().parseFromString(p.art,'image/svg+xml')
+ const elements=name=>Array.from(xml.getElementsByTagNameNS('http://www.w3.org/2000/svg',name))
+ const lines=elements('line')
+ const border=elements('polygon').find(n=>n.getAttribute('points')?.trim().split(/[\s,]+/).length===8)
+ if(!border||lines.length<3)return false
+ const coords=border.getAttribute('points').trim().split(/[\s,]+/).map(Number)
+ if(coords.length!==8)return false
+ const [x,y,x2,, ,y2]=coords
+ if(!(x2>x&&y2>y))return false
+ const inner=lines.filter(n=>+n.getAttribute('x1')>=x-2&&+n.getAttribute('y1')>=y-2&&+n.getAttribute('x2')<=x2+2&&+n.getAttribute('y2')<=y2+2)
+ const xs=[x,x2],ys=[y,y2]
+ for(const line of inner){
+  const [a,b,c,d]=['x1','y1','x2','y2'].map(k=>+line.getAttribute(k))
+  if(Math.abs(a-c)<2)xs.push((a+c)/2)
+  if(Math.abs(b-d)<2)ys.push((b+d)/2)
+ }
+ if(xs.length<3||ys.length<3)return false
+ xs.sort((a,b)=>a-b);ys.sort((a,b)=>a-b)
+ for(const n of [border,...inner]){n.removeAttribute('style');n.setAttribute('fill','none');n.setAttribute('stroke','#151515');n.setAttribute('stroke-width','0.8')}
+ p.art=new XMLSerializer().serializeToString(xml)
+ const f=p.frames.find(f=>f.kind==='text'&&f.y<=y&&f.y+f.h>=y2&&f.text.includes('\t'))
+ if(!f||xs.length!==6||ys.length!==4)return true
+ const rows=Array.from(f.text.matchAll(/[^\n]+/g))
+ const first=rows.findIndex(m=>m[0].includes('\t')&&m[0].trim().split(/\s{2,}|\t/).length===5)
+ if(first<0)return true
+ const table=[]
+ for(const row of rows.slice(first)){
+  if(!row[0].includes('\t'))break
+  const fields=Array.from(row[0].matchAll(/\S+(?: \S+)*/g),m=>({start:row.index+m.index,text:m[0]}))
+  const total=fields.length===2&&row[0].startsWith('\t')
+  if(fields.length===(total?2:4)){
+   const last=fields.pop(),cut=last.text.indexOf(' ')
+   if(cut<1)return true
+   fields.push({start:last.start,text:last.text.slice(0,cut)},{start:last.start+cut+1,text:last.text.slice(cut+1)})
+  }
+  if(fields.length!==(total?3:5))return true
+  table.push({fields,total,row})
+  if(total)break
+ }
+ if(table.length<3||!table.at(-1).total)return true
+ for(const line of inner){
+  const a=+line.getAttribute('x1'),b=+line.getAttribute('y1')
+  if(Math.abs(a-line.getAttribute('x2'))<2){
+   const x0=xs.find(v=>Math.abs(a-v)<2)
+   line.setAttribute('x1',x0);line.setAttribute('x2',x0)
+   line.setAttribute('y1',y);line.setAttribute('y2',xs.indexOf(x0)<3?ys[2]:y2)
+  }else{
+   const y0=ys.find(v=>Math.abs(b-v)<2)
+   line.setAttribute('y1',y0);line.setAttribute('y2',y0)
+   line.setAttribute('x1',x);line.setAttribute('x2',x2)
+  }
+ }
+ const parts=[]
+ function part(start,end,left,top,width,height,cell=false){
+  while(start<end&&/\s/.test(f.text[start]))start++
+  while(end>start&&/\s/.test(f.text[end-1]))end--
+  if(start===end)return
+  const block={...f,x:left,y:top,w:width,h:height,align:'center',leading:cell?1.04:1.13,cell,fitRatio:1}
+  putRuns(block,sliceRuns(f,start,end))
+  parts.push(block)
+ }
+ part(0,table[0].row.index,f.x,f.y,f.w,y-f.y-1)
+ const rowHeight=(ys[2]-ys[1])/(table.length-2)
+ table.forEach(({fields,total},i)=>{
+  const top=total?ys[2]:i?ys[1]+(i-1)*rowHeight:y
+  const height=total?y2-ys[2]:i?rowHeight:ys[1]-y
+  fields.forEach(({start,text},j)=>{
+   const col=total?j+2:j
+   const left=total&&!j?x:xs[col]
+   const pad=Math.max(1,(height-21)/2)
+   part(start,start+text.length,left+2,top+pad,xs[col+1]-left-4,height-2*pad,true)
+  })
+ })
+ const last=table.at(-1).row
+ part(last.index+last[0].length,f.text.length,f.x,y2+4,f.w,f.y+f.h-y2-4)
+ // Do not split a story if any non-spacing character would be lost.
+ if(parts.map(f=>f.text).join('').replace(/\s/g,'')!==f.text.replace(/\s/g,''))return true
+ p.art=new XMLSerializer().serializeToString(xml)
+ p.frames.splice(p.frames.indexOf(f),1,...parts)
+ return true
+}
+let boardKey,boardMetrics
+function layoutBoard(){
+ const d=$('desk'),p=page(),w=p.w*scale,h=p.h*scale
+ const x=Math.ceil(Math.max(d.clientWidth,.8*w,...p.frames.map(f=>-f.x*scale+60)))
+ const y=Math.ceil(Math.max(250,d.clientHeight*.6,...p.frames.map(f=>-f.y*scale+60)))
+ const right=Math.max(x,...p.frames.map(f=>(f.x+f.w-p.w)*scale+60))
+ const bottom=Math.max(y,...p.frames.map(f=>(f.y+f.h-p.h)*scale+60))
+ const reset=boardKey!==p||scale!==boardMetrics?.scale
+ const dx=x-(boardMetrics?.x||0),dy=y-(boardMetrics?.y||0)
+ boardKey=p;boardMetrics={x,y,scale}
+ Object.assign($('board').style,{width:x+w+right+'px',height:y+h+bottom+'px'})
+ Object.assign($('sheet').style,{left:x+'px',top:y+'px'})
+ if(reset){d.scrollLeft=x-Math.max(24,(d.clientWidth-w)/2);d.scrollTop=y-23}
+ else{d.scrollLeft+=dx;d.scrollTop+=dy}
+ rulers()
+}
+function rulers(){
+ if(!boardMetrics)return
+ const d=$('desk')
+ for(const horiz of [true,false]){
+  const axis=horiz?'left':'top',r=$(horiz?'hRule':'vRule')
+  const origin=horiz?boardMetrics.x-d.scrollLeft+view.zeroX*scale:boardMetrics.y-d.scrollTop+view.zeroY*scale
+  const step=72*scale
+  r.style.setProperty('--step',step+'px')
+  r.style.backgroundPosition=horiz?origin+'px bottom':'right '+origin+'px'
+  r.replaceChildren()
+  for(let i=Math.floor(-origin/step);i*step+origin<(horiz?d.clientWidth:d.clientHeight);i++){
+   const label=el('span','');label.textContent=i;label.style[axis]=origin+step*i+2+'px';r.append(label)
+  }
+ }
+ rulerMarks()
+}
+$('desk').onscroll=rulers
+function setTool(name){
+ tool=name
+ if(tool!=='pointer')picked.clear()
+ markGroup()
+ $('workspace').dataset.tool=name
+ for(const btn of $('tools').querySelectorAll('button'))btn.classList.toggle('on',btn.dataset.tool===name)
+}
+
+
+// Publication workspace
+function button(label,action,title=label){
+ const b=el('button','');b.textContent=label;b.title=title;b.onclick=action;return b
+}
+const levels=[5,10,12.5,25,33.333,50,66.667,75,100,125,150,200,300,400,600,800,1200,1600]
+const zoomMenu=$('zoom')
+for(const level of levels)zoomMenu.add(new Option(+level.toFixed(1)+'%',String(level/75)))
+const customZoom=new Option()
+customZoom.hidden=true
+zoomMenu.add(customZoom)
+function zoomAt(percent,point){
+ const d=$('desk'),bounds=d.getBoundingClientRect(),sheet=$('sheet')
+ const x=point?.clientX??bounds.left+d.clientWidth/2
+ const y=point?.clientY??bounds.top+d.clientHeight/2
+ const before=sheet.getBoundingClientRect()
+ const px=(x-before.left)/scale,py=(y-before.top)/scale
+ if(!percent){zoomMenu.value='0';boardKey=null;fit();return}
+ const value=Math.min(1600,Math.max(5,percent))/75
+ if(!levels.includes(percent)){
+  customZoom.value=String(value)
+  customZoom.textContent=+(value*75).toFixed(1)+'%'
+ }
+ zoomMenu.value=String(value)
+ fit()
+ const after=sheet.getBoundingClientRect()
+ d.scrollLeft+=after.left+px*scale-x
+ d.scrollTop+=after.top+py*scale-y
+ rulers()
+}
+zoomMenu.onchange=()=>zoomAt(Number(zoomMenu.value)*75)
+function zoomStep(delta,point){
+ const pct=scale*75
+ zoomAt(delta>0?levels.find(v=>v>pct+.01)??1600:levels.findLast(v=>v<pct-.01)??5,point)
+}
+window.addEventListener('keydown',e=>{
+ if(!(e.ctrlKey||e.metaKey)||e.altKey||e.isComposing||document.querySelector('dialog[open]'))return
+ const k=e.key
+ let action
+ if(['+','='].includes(k)||e.code==='NumpadAdd')action=()=>zoomStep(1)
+ else if(['-','_','−'].includes(k)||e.code==='NumpadSubtract')action=()=>zoomStep(-1)
+ else if(k==='0'||k==='1')action=()=>zoomAt(Number(k)*100)
+ else return
+ e.preventDefault();e.stopPropagation();closeMenus();action()
+},true)
+// Chromium delivers precision touchpad pinch as a cancellable Ctrl-wheel.
+window.addEventListener('wheel',e=>{
+ if(!(e.ctrlKey||e.metaKey)||!e.deltaY)return
+ e.preventDefault()
+ if(!$('desk').contains(e.target))return
+ const units=e.deltaMode===1?16:e.deltaMode===2?300:1
+ zoomAt(scale*75*Math.exp(Math.max(-.6,Math.min(.6,-e.deltaY*units*.004))),e)
+},{capture:true,passive:false})
+let touchDistance=0
+function pinch(e){
+ if(e.touches.length!==2){touchDistance=0;return}
+ e.preventDefault()
+ const [a,b]=e.touches,d=Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)
+ if(touchDistance&&d)zoomAt(scale*75*d/touchDistance,{clientX:(a.clientX+b.clientX)/2,clientY:(a.clientY+b.clientY)/2})
+ touchDistance=d
+}
+for(const name of ['touchstart','touchmove','touchend','touchcancel'])
+ $('desk').addEventListener(name,pinch,{passive:false})
+function go(n){$('pages').children[n]?.click()}
+function dialog(title,text){
+ const h=el('h2',''),p=el('p','')
+ h.textContent=title;p.textContent=text
+ $('contents').replaceChildren(h,p);$('popup').showModal()
+}
+function togglePanel(id){
+ const panel=$(id)
+ if(['colors','styles'].includes(id)&&$('scripts').hidden){
+  $('scripts').hidden=false;panel.hidden=false
+ }else panel.hidden=!panel.hidden
+ if(!panel.hidden)panel.scrollIntoView({block:'nearest'})
+ fit()
+}
+function focusControl(id){
+ const input=$(id)
+ if(input.matches(':disabled')||id==='leading'&&current()?.kind!=='text'){
+  note('Select a suitable frame first');return
+ }
+ input.closest('aside,#controlBar').hidden=false
+ fit();input.focus();input.scrollIntoView({block:'nearest'})
+ if(input.tagName==='INPUT'&&input.type!=='color')input.select()
+}
+function selectStory(){
+ const s=activeState()
+ if(!s){note('Choose a text frame first');return}
+ setTool('text');selectRange(s.body,0,s.f.text.length);capture(s.body,true)
+}
+function clearSelection(){
+ const s=tool==='text'&&activeState()
+ if(!s){$('remove').click();return}
+ if(s.end>s.start)insert(s,'')
+ else note('Select text to clear or use the pointer to delete a frame')
+}
+function saveMaster(){
+ const name=prompt('Save current page as a master. Use {{page}} in a text frame for automatic numbering.','A-Master')?.trim()
+ if(!name)return
+ const existing=doc.masters?.find(m=>m.name===name)
+ if(existing&&!confirm('Replace '+name+' on all pages using it?'))return
+ const {master,...source}=page()
+ const snapshot=structuredClone(source)
+ change(()=>{
+  if(existing)existing.page=snapshot
+  else (doc.masters??=[]).push({name,page:snapshot})
+ })
+ note('Saved master '+name)
+}
+function masterDialog(){
+ if(!doc.masters?.length){
+  dialog('Master pages','Design a page first. Use {{page}} in a text frame to show the page number. Choose Layout → Save Page as Master, then apply it to the destination pages.')
+  return
+ }
+ const form=el('form','masterForm'),title=el('h2',''),list=el('select','')
+ title.textContent='Apply Master Pages'
+ list.setAttribute('aria-label','Master page')
+ list.add(new Option('None',''))
+ for(const {name} of doc.masters)list.add(new Option(name,name))
+ list.value=page().master||doc.masters[0].name
+ form.append(title,list)
+ const fields=['From page','Through page'].map(label=>{
+  const input=el('input',''),wrap=el('label','')
+  Object.assign(input,{type:'number',min:1,max:doc.pages.length,required:true,value:index+1})
+  wrap.append(label,input);form.append(wrap);return input
+ })
+ const [from,to]=fields,warning=el('p','')
+ const all=button('All pages',()=>{from.value=1;to.value=doc.pages.length})
+ all.type='button'
+ const apply=el('button','primary')
+ apply.textContent='Apply'
+ form.append(warning,all,apply)
+ form.onsubmit=e=>{
+  e.preventDefault()
+  const pages=doc.pages.slice(+from.value-1,+to.value)
+  const source=doc.masters.find(m=>m.name===list.value)?.page
+  if(!pages.length){warning.textContent='Enter an ascending range.';return}
+  if(source&&pages.some(p=>p.w!==source.w||p.h!==source.h)){
+   warning.textContent='Choose pages with the same size as the master.';return
+  }
+  $('popup').close()
+  change(()=>{for(const p of pages){
+   if(source)p.master=list.value
+   else delete p.master
+  }})
+ }
+ $('contents').replaceChildren(form);$('popup').showModal()
+}
+function copyMasterGuides(){
+ const source=doc.masters?.find(m=>m.name===page().master)?.page
+ if(!source){note('Apply a master to this page first');return}
+ guide=true
+ change(()=>Object.assign(page(),{margins:{...marginsOf(source)},columns:source.columns||1,guides:structuredClone(source.guides||[])}))
+}
+function masterPage(p){
+ const master=doc.masters?.find(m=>m.name===p.master)?.page
+ if(!master)return
+ const source=structuredClone(master),number=String(doc.pages.indexOf(p)+1)
+ for(const f of source.frames){
+  if(f.kind!=='text'||!f.text.includes('{{page}}'))continue
+  const runs=[]
+  let pos=0
+  for(const match of f.text.matchAll(/\{\{page\}\}/g)){
+   runs.push(...sliceRuns(f,pos,match.index),{...styleAt(f,match.index),text:number})
+   pos=match.index+8
+  }
+  putRuns(f,[...runs,...sliceRuns(f,pos,f.text.length)])
+ }
+ return source
+}
+function drawMaster(root,p){
+ const source=masterPage(p)
+ if(!source)return
+ const layer=draw(source,false,true)
+ layer.classList.add('masterLayer')
+ root.append(layer)
+}
+function sortPages(){
+ const n=Number(prompt('Move current page to position (1–'+doc.pages.length+')',index+1))
+ if(!Number.isInteger(n)||n<1||n>doc.pages.length||n===index+1)return
+ change(()=>{
+  const [p]=doc.pages.splice(index,1)
+  index=n-1;doc.pages.splice(index,0,p)
+ })
+}
+let query=''
+function findText(next=false){
+ const search=next&&query?query:prompt('Find text in this publication',query)
+ if(!search)return
+ query=search
+ const cursor=activeState()
+ for(let j=0;j<=doc.pages.length;j++){
+  const i=(index+j)%doc.pages.length,frames=doc.pages[i].frames
+  for(let k=j===0?Math.max(0,sel):0;k<frames.length;k++){
+   const f=frames[k]
+   if(f.kind!=='text')continue
+   const start=f.text.indexOf(search,!j&&k===sel&&cursor?cursor.end:0)
+   if(start<0)continue
+   go(i);setTool('text');select(k)
+   const body=$('sheet').querySelector('.selected .body')
+   selectRange(body,start,start+search.length);capture(body,true)
+   body.scrollIntoView({block:'nearest',inline:'nearest'});return
+  }
+ }
+ note('No matching text')
+}
+function replaceAll(){
+ const search=prompt('Find exact text in all pages',query)
+ if(!search)return
+ query=search
+ const value=prompt('Replace all occurrences with (empty deletes matches)')
+ if(value===null||value===search)return
+ let count=0
+ for(const p of doc.pages)for(const f of p.frames){
+  if(f.kind!=='text'||!f.text.includes(search))continue
+  if(!count)remember()
+  const runs=[]
+  let pos=0
+  for(let at;(at=f.text.indexOf(search,pos))>=0;){
+   runs.push(...sliceRuns(f,pos,at),{...styleAt(f,at),text:value})
+   pos=at+search.length;count++
+  }
+  putRuns(f,[...runs,...sliceRuns(f,pos,f.text.length)])
+ }
+ if(count){reflowAll();render()}
+ note(count+' replacements')
+}
+const menus={
+ File:[['New…','fresh','Ctrl+N'],['Open…','openFile','Ctrl+O'],['Save As…','save','Ctrl+S'],['Save as PMD…',savePmdCopy],['Place…','photo','Ctrl+D'],['Document Setup…',()=>focusControl('paper')],['Open sample cover',()=>change(()=>{doc={name:'Godavari',pages:[structuredClone(demo)]};index=0;sel=-1})],['Color Separations…',separationsDialog],['Print…','printDoc','Ctrl+P']],
+ Edit:[['Undo','undo','Ctrl+Z'],['Redo','redo','Ctrl+Y'],['Cut',()=>clipboard('cut'),'Ctrl+X'],['Copy',()=>clipboard('copy'),'Ctrl+C'],['Paste',pasteObject,'Ctrl+V'],['Clear',clearSelection],['Select All',selectStory,'Ctrl+A'],['Duplicate','clone']],
+ Layout:[['Autoflow…',()=>textFlowDialog(true)],['Save Page as Master…',saveMaster],['Apply Master Pages…',masterDialog],['Copy Master Guides',copyMasterGuides],['Margin Guides…',marginDialog],['Column Guides…',columnGuides],['Clear Ruler Guides',()=>change(()=>page().guides=[])],['Go to Page…',goDialog,'Ctrl+G'],['First Page',()=>go(0),'Ctrl+Home'],['Previous Page',()=>go(index-1),'PgUp'],['Next Page',()=>go(index+1),'PgDn'],['Last Page',()=>go(doc.pages.length-1),'Ctrl+End'],['Insert Pages…',()=>{const count=Number(prompt('Blank pages to insert',1));if(Number.isInteger(count)&&count>0&&count<=100)change(()=>{const p=page();doc.pages.splice(++index,0,...Array.from({length:count},()=>blank(p.w,p.h,p.margins)));sel=-1})}],['Sort Pages…',sortPages],['Duplicate Page','copyPage'],['Remove Page','removePage']],
+ Type:[['Character…',characterDialog],['Font…',()=>focusControl('barFont')],['Size…',()=>focusControl('barSize')],['Leading…',()=>focusControl('leading')],['Bold','bold','Ctrl+B'],['Italic','italic','Ctrl+I'],['Underline','underline','Ctrl+U'],...['left','center','right','justify'].map(a=>['Align '+a,()=>{if(current()?.kind==='text')change(()=>{current().align=a;reflow(current())})}])],
+ Element:[['Group',()=>groupSelection(),'Ctrl+Alt+G'],['Ungroup',()=>groupSelection(true),'Ctrl+Alt+Shift+G'],['Text Wrap…',wrapDialog],['Stroke…',()=>paintDialog('stroke')],['Fill…',()=>paintDialog('fill')],['Link Text Frames…',()=>textFlowDialog()],['Unlink Story',unlinkFrames],['Align Objects…',alignObjects],['Rotate…',rotateSelection],['Reset crop',()=>{if(current()?.kind==='image')change(()=>delete current().crop)}],['Bring to Front','front'],['Bring Forward',()=>arrange('up')],['Send Backward',()=>arrange('down')],['Send to Back','back'],['Fill / Text Color…',()=>$('color').click()],['Duplicate','clone'],['Remove','remove']],
+ Utilities:[['Find…',findText,'Ctrl+F'],['Find Next',()=>findText(true),'F3'],['Change All…',replaceAll,'Ctrl+H'],['Word Count',()=>{const t=doc.pages.flatMap(p=>p.frames.map(f=>f.text||'')).join(' ').trim();dialog('Publication statistics',doc.pages.length+' pages · '+(t.match(/\S+/g)||[]).length+' words · '+t.length+' characters')}],['Script Manager',()=>{$('scripts').hidden=false;$('keys').focus();fit()}],['Keyboard Guide','chart'],['Load Font…','loadFont']],
+ View:[['Fit in Window',()=>zoomAt(0),'Ctrl+0'],['Actual Size',()=>zoomAt(100),'Ctrl+1'],['Zoom In',()=>zoomStep(1),'Ctrl++'],['Zoom Out',()=>zoomStep(-1),'Ctrl+-'],['Fit Width',()=>{zoomAt(($('desk').clientWidth-48)*75/page().w);$('desk').scrollLeft=boardMetrics.x-24}],['Show / Hide Guides','guides'],['Show / Hide Rulers',()=>$('workspace').classList.toggle('noRules')]],
+ Window:[['Dock Control Palette',()=>dockBar()],['Show / Hide Colors',()=>togglePanel('colors')],['Show / Hide Styles',()=>togglePanel('styles')],['Show / Hide Toolbox',()=>togglePanel('tools')],['Show / Hide Control Palette',()=>togglePanel('controlBar')],['Show / Hide Script Manager',()=>togglePanel('scripts')],['Show / Hide Pages',()=>togglePanel('pagePanel')]],
+ Help:[['Using Akshara',()=>dialog('Editing a publication','Choose T to edit characters or draw a text frame. Choose the arrow to move objects onto the pasteboard. Shift-click multiple objects to group, align or distribute them. Use Element → Text Wrap on a graphic and File → Color Separations for ink plates. Select characters to format them, or set the font at a caret for new typing. Only artwork inside the page prints.')],['Keyboard Guide','chart'],['Shortcuts',()=>dialog('Keyboard and mouse','Ctrl + plus or minus zooms. Ctrl + 0 fits the page. Ctrl + 1 shows 100%. Pinch or use Ctrl + wheel over the page. Alt-click with the magnifier zooms out. Page Up and Page Down switch pages. Ctrl + G jumps to a page. Ctrl + A selects text in the active frame. Ctrl + X, C and V cut, copy and paste. F3 repeats a search.')],['About Akshara',()=>dialog('Akshara','Desktop publishing · Rust and WebView2. PMD import is approximate. Save editable copies as .akshara.')]]
+}
+let copied=null,clipText=null
+function copySelection(e,body,cut){
+ const s=capture(body)
+ if(!s||s.start===s.end)return
+ e.preventDefault()
+ copied=null
+ clipText={text:s.f.text.slice(s.start,s.end),runs:sliceRuns(s.f,s.start,s.end)}
+ e.clipboardData.setData('text/plain',clipText.text)
+ if(cut)insert(s,'')
+}
+function pasteText(s,value){
+ if(!s||!value)return
+ const text=value.replace(/\r\n?/g,'\n')
+ if(text!==clipText?.text){insert(s,text);return}
+ const {f,start,end}=s
+ remember()
+ putRuns(f,[...sliceRuns(f,0,start),...structuredClone(clipText.runs),...sliceRuns(f,end,f.text.length)])
+ const offset=start+text.length
+ const style=styleAt(f,offset-1)
+ showEdit(s,offset,offset,style)
+ capture(s.body,true)
+}
+function clipboard(action){
+ const s=activeState()
+ if(tool==='text'&&s){
+  if(s.end===s.start){note('Select text first');return}
+  selectRange(s.body,s.start,s.end)
+  document.execCommand(action);copied=null
+ }else if(current()){
+  clipText=null;copied=structuredClone(selectedFrames())
+  if(action==='cut')$('remove').click()
+ }
+}
+async function pasteObject(){
+ if(copied&&!(tool==='text'&&activeState())){copyFrames(copied,12);return}
+ const s=activeState()
+ if(!s&&clipText?.runs.length){
+  const f=frame('text',40,40,Math.max(40,page().w-80),80)
+  putRuns(f,structuredClone(clipText.runs));copyFrames([f],0);return
+ }
+ if(s){
+  try{
+   const value=await navigator.clipboard.readText()
+   if(s.body.isConnected&&current()===s.f)pasteText(s,value)
+  }catch{
+   selectRange(s.body,s.start,s.end)
+   if(!document.execCommand('paste'))note('Press Ctrl+V to paste from the system clipboard')
+  }
+ }
+}
+configureMenus(menus)
+function closeMenus(){hideFlyout();for(const menu of $('menus').children)menu.open=false}
+for(const [title,list] of Object.entries(menus)){
+ const menu=el('details',''),summary=el('summary',''),items=el('div','menuItems')
+ menu.ontoggle=()=>{
+  hideFlyout();if(!menu.open)return
+  items.style.left=Math.max(0,Math.min(menu.offsetLeft,innerWidth-items.offsetWidth-3))+'px'
+ }
+ summary.textContent=title;summary.onclick=()=>{for(const other of $('menus').children)if(other!==menu)other.open=false}
+ summary.onmouseenter=()=>{if($('menus').querySelector('details[open]')){closeMenus();menu.open=true}}
+ for(const [name,action,shortcut] of list){
+  const b=button(name,()=>{closeMenus();typeof action==='string'?$(action).click():action()})
+  if(shortcut){const span=el('span','');span.textContent=shortcut;b.append(span)}
+  if(action?.choices)attachFlyout(b,action)
+  else b.onmouseenter=hideFlyout
+  items.append(b)
+ }
+ menu.append(summary,items);$('menus').append(menu)
+}
+document.addEventListener('pointerdown',e=>{if(!$('menus').contains(e.target)&&!flyout.contains(e.target))closeMenus()})
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'){closeMenus();setTool('text')}
+ if(document.querySelector('dialog[open]')||e.isComposing)return
+ if(e.key==='F3'){e.preventDefault();findText(true);return}
+ if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='g'){e.preventDefault();goDialog();return}
+ if(!e.target.matches('input,textarea,select')&&['PageUp','PageDown'].includes(e.key)){
+  e.preventDefault();go(index+(e.key==='PageUp'?-1:1));return
+ }
+ if(!e.target.matches('input,textarea,select')&&(e.ctrlKey||e.metaKey)&&['Home','End'].includes(e.key)&&!e.target.isContentEditable){
+  e.preventDefault();go(e.key==='Home'?0:doc.pages.length-1);return
+ }
+ if(e.target.matches('input,textarea,select'))return
+ if(e.ctrlKey||e.metaKey){
+  const k=e.key.toLowerCase(),id={n:'fresh',d:'photo',b:'bold',i:'italic',u:'underline'}[k]
+  if(id){e.preventDefault();$(id).click()}
+  if(k==='a'&&e.shiftKey){e.preventDefault();runCommand(menus.Edit.find(a=>a[0]==='Deselect All')[1]);return}
+  if(k==='a'&&current()?.kind==='text'){
+   e.preventDefault();const s=activeState();setTool('text');selectRange(s.body,0,s.f.text.length);capture(s.body,true)
+  }
+  if(k==='h'){e.preventDefault();replaceAll()}
+  if(k==='f'){e.preventDefault();findText()}
+  if(!e.target.isContentEditable&&['x','c','v'].includes(k)){e.preventDefault();k==='v'?pasteObject():clipboard(k==='x'?'cut':'copy')}
+ }else if(!e.target.isContentEditable&&current()){
+  if(e.key==='Delete')$('remove').click()
+  if(e.key.startsWith('Arrow')){
+   if(selectedFrames().some(f=>f.locked)){e.preventDefault();return}
+   e.preventDefault()
+   change(()=>{const n=e.shiftKey?10:1;for(const item of selectedFrames()){item.x+=n*((e.key==='ArrowRight')-(e.key==='ArrowLeft'));item.y+=n*((e.key==='ArrowDown')-(e.key==='ArrowUp'))}reflowAll()})
+  }
+ }
+})
+for(const [id,glyph,title] of [
+ ['pointer','➤','Pointer'],['text','T','Text'],['rotate','↻','Rotate'],['crop','⌗','Crop image'],
+ ['line','╲','Line'],['straight','━','Constrained line'],['box','□','Rectangle'],['box-frame','⊠','Rectangle frame'],
+ ['circle','○','Ellipse'],['circle-frame','⊗','Ellipse frame'],['polygon','⬡','Polygon'],['polygon-frame','⎔','Polygon frame'],
+ ['hand','✋','Hand'],['zoom','⌕','Zoom']]){
+ const btn=button(glyph,()=>setTool(id),title)
+ btn.dataset.tool=id;$('tools').append(btn)
+}
+setTool('text')
+const board=$('board'),desk=$('desk')
+board.addEventListener('pointerdown',e=>{
+ if(e.pointerType==='touch'){e.stopPropagation();return}
+ if(e.button!==0)return
+ if(tool==='hand'||tool==='zoom'){
+  e.preventDefault();e.stopPropagation()
+  if(tool==='zoom'){zoomStep(e.altKey?-1:1,e);return}
+  const x=desk.scrollLeft,y=desk.scrollTop
+  board.setPointerCapture(e.pointerId)
+  board.onpointermove=m=>{desk.scrollLeft=x+e.clientX-m.clientX;desk.scrollTop=y+e.clientY-m.clientY}
+  board.onlostpointercapture=()=>board.onpointermove=null
+  return
+ }
+ if(e.target.closest('.frame'))return
+ select(-1)
+ if(['pointer','rotate','crop'].includes(tool))return
+ e.preventDefault();e.stopPropagation()
+ const rect=$('sheet').getBoundingClientRect(),startX=(e.clientX-rect.left)/scale,startY=(e.clientY-rect.top)/scale
+ const ghost=el('div','rubber')
+ $('sheet').firstChild.append(ghost);board.setPointerCapture(e.pointerId)
+ const bounds=m=>{
+  const dx=(m.clientX-e.clientX)/scale,dy=(m.clientY-e.clientY)/scale
+  return {x:startX+Math.min(0,dx),y:startY+Math.min(0,dy),w:Math.abs(dx),h:Math.abs(dy)}
+ }
+ board.onpointermove=m=>position(ghost,bounds(m))
+ board.onpointerup=m=>{
+  const {x,y,w,h}=bounds(m)
+  if(w<4&&h<4)return
+  const line=['line','straight'].includes(tool)
+  const f=frame(line?'line':tool,x,y,Math.max(w,12),Math.max(h,16),'',18,tool==='text'||line?'#000000':'#7792ae')
+  if(tool.endsWith('-frame')){f.kind='image';f.shape=tool.split('-')[0]}
+  if(line){
+   const dx=m.clientX-e.clientX,dy=m.clientY-e.clientY
+   f.x=startX;f.y=startY;f.h=1;f.w=Math.hypot(dx,dy)/scale
+   f.angle=Math.atan2(dy,dx)*180/Math.PI
+   if(tool==='straight')f.angle=Math.round(f.angle/45)*45
+  }
+  add(f)
+ }
+ board.onlostpointercapture=()=>{ghost.remove();board.onpointermove=null;board.onpointerup=null}
+},true)
+const bar=$('controlBar')
+bar.innerHTML='<b> T </b><input id="barFont" list="fonts" aria-label="Character font"><input id="barSize" type="number" min="1" aria-label="Character size"><span>pt</span>'
+$('barFont').onchange=()=>{if($('barFont').value)formatText('font',$('barFont').value)}
+$('barSize').onchange=()=>formatText('size',Math.max(1,+$('barSize').value))
+for(const id of ['bold','italic','underline','align'])bar.append($(id))
+bar.append($('geometry'))
+
+
+function cropImage(img,f){
+ img.style.objectFit='cover'
+ img.style.transform='translate('+f.crop.x+'px,'+f.crop.y+'px) scale(1.28)'
+}
+function columnGuides(){
+ const count=Number(prompt('Columns (1–12)',page().columns||1))
+ if(!Number.isInteger(count)||count<1||count>12)return
+ guide=true;change(()=>page().columns=count)
+}
+function drawGuides(root,p){
+ const m=marginsOf(p)
+ root.style.setProperty('--margins',[m.top,m.right,m.bottom,m.left].map(n=>n+'px').join(' '))
+ const guides=[...(p.guides||[])]
+ for(let i=1;i<(p.columns||1);i++)guides.push({axis:'x',pos:m.left+(p.w-m.left-m.right)*i/p.columns})
+ for(const {axis,pos} of guides){
+  const line=el('div','guideLine')
+  Object.assign(line.style,axis==='x'?{top:'0',left:pos+'px',height:'100%',width:'1px'}:{left:'0',top:pos+'px',width:'100%',height:'1px'})
+  root.append(line)
+ }
+}
+for(const [id,axis] of [['hRule','y'],['vRule','x']]){
+ const ruler=$(id)
+ ruler.onpointerdown=e=>{
+  if(view.lockGuides)return
+  ruler.setPointerCapture(e.pointerId)
+  ruler.onpointerup=m=>{
+   const r=$('sheet').getBoundingClientRect()
+   const pos=(axis==='x'?m.clientX-r.left:m.clientY-r.top)/scale
+   if(pos<0||pos>(axis==='x'?page().w:page().h))return
+   guide=true;change(()=>{(page().guides??=[]).push({axis,pos})})
+  }
+ }
+}
+function palette(id,title){
+ const panel=el('div',''),heading=el('h3','')
+ panel.id=id;heading.textContent=title;panel.append(heading);$('scripts').append(panel)
+ return panel
+}
+const colors=palette('colors','Colors')
+for(const color of ['#000000','#ffffff','#00a4df','#e51c78','#ffe300','#ed2224','#149341','#1d38a3','#777777']){
+ const swatch=button('',()=>{
+  if(current()?.kind==='text')formatText('color',color)
+  else if(current())change(()=>{current().color=color;delete current().fill;if(current().kind==='line')current().stroke=color})
+ },color)
+ swatch.style.background=color;colors.append(swatch)
+}
+const presets=palette('styles','Styles')
+for(const [title,size,bold,italic] of [['Body text',12,false,false],['Heading 1',24,true,false],['Heading 2',18,true,false],['Caption',10,false,true]]){
+ presets.append(button(title,()=>{
+  formatText('size',size);formatText('bold',bold);formatText('italic',italic)
+ }))
+}
+
+
+function marginsOf(p){
+ const h=Math.min(45,p.w/6),v=Math.min(54,p.h/6)
+ return p.margins||{left:h,right:h,top:v,bottom:v}
+}
+function prepareLayouts(publication){
+ let changed=false
+ for(const p of publication.pages){
+  const main=p.frames.find(f=>f.imported&&f.w>=p.w*.65&&f.x>=0&&f.x+f.w<=p.w)
+  if(!p.margins&&main){
+   p.margins={left:main.x,right:Math.round((p.w-main.x-main.w)*100)/100,top:36,bottom:36}
+  }
+  for(const f of p.frames){
+   if(!f.imported||f.cell||f.headingAlign||f.align!=='center')continue
+   const pos=f.text.indexOf('\n')
+   const [head,body]=f.paragraphs||[]
+   const split=head?.align==='center'&&head.length===pos+1&&body?.align!=='center'&&body
+   // Older imports kept only the first alignment. Recognize a short, separately
+   // styled heading followed by a long, tabbed body and leave ordinary labels alone.
+   const earlier=!head&&pos>0&&pos<60&&f.runs?.[0].text.length===pos&&f.text.length>500&&f.text.includes('\t')
+   if(split||earlier){
+    f.headingAlign='center';f.align=body?.align||'justify'
+    f.fitRatio=1;changed=true
+   }
+  }
+ }
+ const reference=publication.pages.find(p=>p.margins&&p.frames.some(f=>f.imported))
+ if(reference)for(const p of publication.pages){
+  if(!p.margins&&p.w===reference.w&&p.h===reference.h)p.margins={...reference.margins}
+ }
+ return changed
+}
+function goDialog(){
+ const form=el('form','pageJump')
+ form.innerHTML='<h2>Go to Page</h2><label>Page <input type="number" required id="pageNumber" min="1"></label><button>Go</button>'
+ const input=form.querySelector('input')
+ input.max=doc.pages.length;input.value=index+1
+ form.onsubmit=e=>{e.preventDefault();$('popup').close();go(+input.value-1)}
+ $('contents').replaceChildren(form);$('popup').showModal();input.select()
+}
+function marginDialog(){
+ const p=page(),m=marginsOf(p),form=el('form','marginDialog')
+ form.innerHTML='<h2>Margin Guides</h2><p>Values in points · 72 pt = 1 inch</p><div class="grid"></div>'
+ for(const key of ['top','bottom','left','right']){
+  const label=el('label',''),input=el('input','')
+  input.type='number';input.required=true;input.min='0';input.step='any'
+  input.name=key;input.value=m[key]
+  label.append(key[0].toUpperCase()+key.slice(1),input);form.querySelector('.grid').append(label)
+ }
+ form.insertAdjacentHTML('beforeend','<label><input name="all" type="checkbox"> All pages</label><label><input name="resizeFrames" type="checkbox"> Resize text frames that span both side margins</label><p role="alert"></p><button>Apply</button>')
+ form.onsubmit=e=>{
+  e.preventDefault()
+  const values=new FormData(form)
+  const next=Object.fromEntries(['left','right','top','bottom'].map(k=>[k,Number(values.get(k))]))
+  const pages=values.has('all')?doc.pages:[p]
+  if(pages.some(pg=>next.left+next.right>=pg.w||next.top+next.bottom>=pg.h)){
+   form.querySelector('[role=alert]').textContent='Leave some space inside the margins.';return
+  }
+  $('popup').close()
+  guide=true
+  change(()=>{
+   for(const pg of pages){
+    const old=marginsOf(pg)
+    if(values.has('resizeFrames'))for(const f of pg.frames){
+     if(f.kind!=='text'||f.cell||Math.abs(f.x-old.left)>1||Math.abs(pg.w-f.x-f.w-old.right)>1)continue
+     f.x=next.left;f.w=pg.w-next.left-next.right
+    }
+    pg.margins={...next}
+   }
+  })
+  note(values.has('resizeFrames')?'Margins applied · Check text wrapping before printing':'Margin guides applied')
+ }
+ $('contents').replaceChildren(form);$('popup').showModal()
+}
+$('margins').onclick=marginDialog
+const grip=button('⠿  Type',()=>{},'Drag to float the control palette · Double-click to dock')
+grip.id='grip'
+bar.prepend(grip)
+function dockBar(){
+ bar.classList.remove('floating');bar.style.cssText=''
+ bar.hidden=false
+ try{localStorage.removeItem('palettePosition')}catch{}
+ fit()
+}
+function floatBar(x,y){
+ bar.classList.add('floating')
+ bar.style.left=Math.max(0,Math.min(innerWidth-bar.offsetWidth,x))+'px'
+ bar.style.top=Math.max(0,Math.min(innerHeight-bar.offsetHeight,y))+'px'
+}
+grip.ondblclick=dockBar
+grip.onpointerdown=e=>{
+ if(e.button!==0)return
+ e.preventDefault()
+ const r=bar.getBoundingClientRect()
+ grip.setPointerCapture(e.pointerId)
+ let moved=false
+ grip.onpointermove=m=>{
+  if(!moved&&Math.hypot(m.clientX-e.clientX,m.clientY-e.clientY)<4)return
+  floatBar(r.left+m.clientX-e.clientX,r.top+m.clientY-e.clientY)
+  if(!moved){moved=true;fit()}
+ }
+ grip.onlostpointercapture=()=>{
+  grip.onpointermove=null
+  if(moved)try{localStorage.setItem('palettePosition',JSON.stringify([bar.offsetLeft,bar.offsetTop]))}catch{}
+ }
+}
+window.addEventListener('resize',()=>{if(bar.classList.contains('floating'))floatBar(bar.offsetLeft,bar.offsetTop)})
+try{
+ const pos=JSON.parse(localStorage.getItem('palettePosition'))
+ if(Array.isArray(pos)&&pos.length===2&&pos.every(Number.isFinite))floatBar(...pos)
+}catch{}
+

@@ -1,0 +1,162 @@
+'use strict'
+// Font resources stay in the user's AnuSM directory, outside saved publications.
+const anu = {fonts:new Map(),keys:{}}
+const resources = fetch('/legacy').then(r=>r.json()).then(data=>{
+ anu.keys=data.keys
+ data.fonts.forEach((name,i)=>{
+  const face=new FontFace(name,'url(/font/'+i+')')
+  document.fonts.add(face)
+  anu.fonts.set(name,face)
+  $('fonts').append(new Option(name))
+  $('anuFont').append(new Option(name,name))
+ })
+ if(!anu.fonts.size)return
+ $('anuFont').value=anu.fonts.has('AnupamaThin')?'AnupamaThin':data.fonts[0]
+ $('anu').hidden=false
+ $('anuCount').textContent=data.fonts.length+' local Anu fonts'
+ for(const [id,name] of Object.entries({apple:'Apple',doe:'DOE Phonetic',modular:'Modular (beta)',roma:'Roma (beta)'})){
+  if(anu.keys[id])$('keys').append(new Option('Anu 6 · '+name,'anu-'+id))
+ }
+ for(const id of Object.keys(anu.keys).filter(k=>k.includes('_')).sort()){
+  $('keys').append(new Option('Anu 6 · '+id.replace('_',' ')+' (beta)','anu-'+id))
+ }
+}).catch(()=>note('Anu resources unavailable'))
+const legacyMode=()=>$('keys').value.startsWith('anu-')
+function textStyle(node,run,ratio=1){
+ Object.assign(node.style,{fontFamily:JSON.stringify(run.font)+', "Nirmala UI", AksharaFallback, "Noto Sans Armenian", "Noto Sans Brahmi", "Noto Sans Ethiopic", "Noto Sans Georgian", "Noto Sans Hebrew", "Noto Sans Khmer", "Noto Sans Lao", "Noto Sans Myanmar", sans-serif',
+  fontSize:run.size*ratio+'px',fontWeight:run.bold?'bold':'normal',
+  fontStyle:run.italic?'italic':'normal',color:run.color,
+  letterSpacing:run.tracking?run.tracking/1000+'em':'normal',fontKerning:run.kern||'auto',
+  verticalAlign:run.rise?run.rise*ratio+'px':'baseline',fontVariantCaps:run.caps==='small-caps'?'small-caps':'normal',
+  textTransform:run.caps==='uppercase'?'uppercase':'none',
+  textDecoration:[run.underline?'underline':'',run.strike?'line-through':''].join(' ').trim()||'none'})
+}
+// Only known script names and hashes can select a remote resource. Never send text.
+const extraHashes={
+ "Armenian": "wzMqv+KYAYUX1/W2h6nA9ckvFj6pJY8jk06qepN49A4=",
+ "Brahmi": "nFu2HvhCcB6o59ueY8zApVhfC5DhQ2e4HM0s2wogriM=",
+ "Ethiopic": "46gcpm621rGlCih8HboYGVVB9p4Jhvi0mkJliqWS/w0=",
+ "Georgian": "s2q2HL3YIP/TL5V/cE9b8MU2Veggt6ZAAQkQWJGaEaY=",
+ "Hebrew": "p/oW//snvtsGCghmJnwp6YWa65whzDP1s6r26wYuyoU=",
+ "Khmer": "XB7AaDUvHh/o56MhgjA2DQVOEE03fvQMBCOxfDTDwlk=",
+ "Lao": "SmTUCFCZCZKRPUvkSy6HqT1S92iCwfDAdV7csS7FeqI=",
+ "Myanmar": "ndK8dqgiqXTvzoA6SwcwLRTQHVwfqeM6JY0VqctROn0="
+}
+const scriptPatterns=Object.keys(extraHashes).map(name=>[name,new RegExp('\\p{Script='+name+'}','u')])
+const languageJobs=new Map()
+async function loadLanguage(name){
+ const family='NotoSans'+name
+ const url='https://raw.githubusercontent.com/notofonts/noto-fonts/main/hinted/ttf/'+family+'/'+family+'-Regular.ttf'
+ const options={integrity:'sha256-'+extraHashes[name],credentials:'omit',referrerPolicy:'no-referrer'}
+ let cache
+ try{cache=await caches.open('akshara-languages-v1')}catch{}
+ const key=url+'?digest='+encodeURIComponent(extraHashes[name])
+ const saved=await cache?.match(key).catch(()=>null)
+ const reply=saved||await fetch(url,{...options,signal:AbortSignal.timeout(10000)})
+ if(!reply.ok)throw Error('Font unavailable')
+ const bytes=await reply.arrayBuffer()
+ const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))
+ if(btoa(String.fromCharCode(...hash))!==extraHashes[name]){
+  await cache?.delete(key)
+  throw Error('Invalid language font')
+ }
+ const face=await new FontFace('Noto Sans '+name,bytes).load()
+ document.fonts.add(face)
+ $('fonts').append(new Option(face.family))
+ if(!saved)await cache?.put(key,new Response(bytes)).catch(()=>{})
+}
+function ensureLanguages(text){
+ if(!window.aksharaDesktop||!text)return
+ for(const [name,pattern] of scriptPatterns){
+  if(languageJobs.has(name)||!pattern.test(text))continue
+  const job=loadLanguage(name).catch(()=>{
+   note(name+' · Using system fonts until the language font is available')
+   setTimeout(()=>languageJobs.delete(name),60000)
+  })
+  languageJobs.set(name,job)
+ }
+}
+function paintStory(body,f,wrapSource=wrapPage(f)){
+ paragraphStyle(body,f)
+ ensureLanguages(f.text)
+ const ratio=f.fitRatio||1
+ textStyle(body,f,ratio)
+ body.replaceChildren()
+ function append(parent,runs){
+  for(const r of runs){
+   const span=document.createElement('span')
+   span.textContent=r.text;span.dataset.font=r.font
+   textStyle(span,r,ratio);parent.append(span)
+  }
+ }
+ if(f.headingAlign&&f.text.includes('\n')){
+  const boundary=f.text.indexOf('\n')+1
+  const heading=el('span','storyHeading')
+  heading.style.textAlign=f.headingAlign
+  append(heading,sliceRuns(f,0,boundary))
+  body.append(heading)
+  append(body,sliceRuns(f,boundary,f.text.length))
+ }else if(f.runs?.length)append(body,f.runs)
+ else if(f.rise)append(body,[f])
+ else body.textContent=f.text
+ wrapStory(body,f,wrapSource)
+ if(!f.tabStop&&f.imported&&f.text.includes('\t')){
+  body.style.tabSize='1.35em'
+  body.style.textJustify='inter-word'
+ }
+}
+function legacyChart(t){
+ const mode=$('keys').value.slice(4),rules=anu.keys[mode]
+ const title=document.createElement('p')
+ title.textContent='Local Anu 6 · Normal and Shift · '+Object.keys(rules).length+' rules'
+ t.append(title)
+ for(const row of ['1234567890-=','qwertyuiop[]',"asdfghjkl;'","zxcvbnm,./"]){
+  const line=el('div','')
+  for(const k of row){
+   const cap=el('kbd','');cap.append(k)
+   for(const key of [k,shifts[baseKeys.indexOf(k)]||k.toUpperCase()]){
+    const glyph=el('div','')
+    glyph.style.fontFamily=JSON.stringify($('anuFont').value)
+    glyph.style.fontSize='25px'
+    glyph.textContent=(rules[key]||[]).filter(c=>c>32).map(c=>String.fromCharCode(c+0xf000)).join('')||'–'
+    cap.append(glyph)
+   }
+   line.append(cap)
+  }
+  t.append(line)
+ }
+ if(['apple','doe'].includes(mode))t.append('తెలుగు   →   '+(mode==='apple'?'s u a i x i':'l z n g i g'))
+}
+// Fit once on import. Preserve the original type sizes and expose any adjustment.
+async function fitStories(publication,importing){
+ await resources
+ const fonts=new Set()
+ for(const p of publication.pages)for(const f of p.frames){
+  for(const r of f.runs||[f])if(anu.fonts.has(r.font))fonts.add(r.font)
+ }
+ await Promise.all([...fonts].map(name=>anu.fonts.get(name).load()))
+ if(!importing)return 0
+ const probe=el('div','frame')
+ probe.style.cssText='position:fixed;visibility:hidden;left:-25000px;top:0'
+ document.body.append(probe)
+ let fitted=0
+ try{
+  for(const p of publication.pages)for(const f of p.frames){
+   if(!f.imported)continue
+   const body=el('div','body')
+   probe.style.width=f.w+'px';probe.style.height=f.h+'px'
+   body.style.lineHeight=f.leading;body.style.textAlign=f.align
+   probe.replaceChildren(body)
+   paintStory(body,f)
+   const over=()=>body.scrollHeight>body.clientHeight||body.scrollWidth>body.clientWidth||!!(f.cell&&body.scrollHeight>body.clientHeight)
+   if(!over())continue
+   let lo=.25,hi=1
+   for(let i=0;i<8;i++){
+    f.fitRatio=(lo+hi)/2;paintStory(body,f)
+    if(over())hi=f.fitRatio;else lo=f.fitRatio
+   }
+   f.fitRatio=lo;fitted++
+  }
+ }finally{probe.remove()}
+ return fitted
+}

@@ -1,0 +1,321 @@
+'use strict'
+let picked=new Set(),pickedPage
+function siblings(f){
+ return f?.group?page().frames.filter(t=>t.group===f.group):f?[f]:[]
+}
+function selectedFrames(){
+ if(tool==='text')return current()?[current()]:[]
+ if(pickedPage===page()&&picked.has(current()))return page().frames.filter(f=>picked.has(f))
+ return siblings(current())
+}
+function pickFrame(i,shift){
+ const f=page().frames[i]
+ if(!shift||pickedPage!==page()||!current())picked.clear()
+ else if(!picked.size)for(const item of siblings(current()))picked.add(item)
+ pickedPage=page()
+ const remove=shift&&picked.has(f)
+ for(const item of siblings(f))remove?picked.delete(item):picked.add(item)
+ select(remove?page().frames.indexOf([...picked].at(-1)):i)
+}
+function markGroup(){
+ const included=new Set(selectedFrames())
+ for(const n of $('sheet').querySelectorAll('.frame[data-i]')){
+  const f=page().frames[+n.dataset.i]
+  n.classList.toggle('coSelected',f!==current()&&included.has(f))
+ }
+ if(included.size>1)$('type').textContent=included.size+' objects selected'
+}
+function groupSelection(undo=false){
+ const items=selectedFrames()
+ if(undo?!items.some(f=>f.group):items.length<2)return note('Use the pointer and Shift-click objects to select a group')
+ const id=crypto.randomUUID()
+ change(()=>{for(const f of items)if(undo)delete f.group;else f.group=id})
+}
+function copyFrames(source,offset){
+ const groups=new Map()
+ const copies=source.map(f=>{
+  const c=separateCopy(f)
+  if(c.group){
+   if(!groups.has(c.group))groups.set(c.group,crypto.randomUUID())
+   c.group=groups.get(c.group)
+  }
+  c.x+=offset;c.y+=offset;return c
+ })
+ change(()=>{
+  sel=page().frames.push(...copies)-copies.length
+  pickedPage=page();picked=new Set(copies)
+  if(copies.some(c=>c.wrap))reflowAll()
+ })
+}
+function arrange(action){
+ const items=selectedFrames(),f=current()
+ if(!items.length)return
+ change(()=>{
+  const frames=page().frames
+  if(action==='remove')for(const item of items)if(item.chain)detachFrame(item)
+  const rest=frames.filter(x=>!items.includes(x))
+  const at=action==='front'?rest.length:action==='back'?0:action==='up'?Math.min(rest.length,frames.indexOf(items.at(-1))-items.length+2):Math.max(0,frames.indexOf(items[0])-1)
+  if(action!=='remove')rest.splice(at,0,...items)
+  page().frames=rest;sel=rest.indexOf(f)
+  if(items.some(item=>item.wrap))reflowAll()
+ })
+}
+function wrapDialog(){
+ const f=current()
+ if(!f||f.kind==='text')return note('Select a graphic to wrap text around it')
+ const form=settingsForm('Text Wrap',`
+ <label>Boundary<select name="mode"><option value="off">None</option><option value="box">Bounding box</option><option value="contour">Shape contour</option><option value="skip">Jump over object</option></select></label>
+ <label>Keep text on<select name="side"><option value="auto">Larger side</option><option value="left">Left</option><option value="right">Right</option></select></label>
+ <label>Clearance · pt<input type="number" step="any" min="0" max="288" name="gap" required></label>`,v=>{
+  change(()=>{
+   if(v.get('mode')==='off')delete f.wrap
+   else f.wrap={mode:v.get('mode'),side:v.get('side'),gap:+v.get('gap')}
+   reflowAll()
+  })
+ })
+ form.elements.mode.value=f.wrap?.mode||'box';form.elements.side.value=f.wrap?.side||'auto';form.elements.gap.value=f.wrap?.gap??6
+}
+// Exclude each graphic's silhouette using in-flow floats. The empty spans
+// contribute no characters to the selection, clipboard or saved story.
+function wrapStory(body,f,p){
+ if(!p||f.cell)return
+ const obstacles=p.frames.filter(g=>g.wrap&&!hiddenLayer(g)&&g.kind!=='text')
+ if(!obstacles.length)return
+ const count=Math.max(2,Math.min(1600,Math.ceil(f.h/2)))
+ const left=new Float32Array(count+1),right=new Float32Array(count+1)
+ for(const g of obstacles){
+  const {mode,side,gap}=g.wrap
+  const angle=(g.angle||0)*Math.PI/180,c=Math.abs(Math.cos(angle)),s=Math.abs(Math.sin(angle))
+  const rx=(g.w*c+g.h*s)/2+gap,ry=(g.h*c+g.w*s)/2+gap
+  const cx=g.x+g.w/2-f.x,cy=g.y+g.h/2-f.y
+  if(cx+rx<=0||cx-rx>=f.w||cy+ry<=0||cy-ry>=f.h)continue
+  const fromLeft=side==='right'||(side==='auto'&&cx<=f.w/2)
+  const arr=fromLeft?left:right
+  for(let i=0;i<=count;i++){
+   const t=Math.abs(i*f.h/count-cy)/ry
+   if(t>1)continue
+   const shape=g.shape||g.kind
+   const extent=mode==='contour'&&!g.angle?shape==='circle'?Math.sqrt(1-t*t):shape==='polygon'?1-t/2:1:1
+   const width=mode==='skip'?f.w:(fromLeft?cx:f.w-cx)+rx*extent
+   arr[i]=Math.max(arr[i],Math.min(f.w,width))
+  }
+ }
+ for(const [side,arr] of [['left',left],['right',right]]){
+  const w=Math.max(...arr)
+  if(w<=0)continue
+  const edge=side==='left'?0:w,points=[edge+'px 0']
+  arr.forEach((n,i)=>points.push((side==='left'?n:w-n).toFixed(2)+'px '+(100*i/count).toFixed(3)+'%'))
+  points.push(edge+'px 100%')
+  const float=el('span','wrapContour')
+  float.contentEditable='false';float.setAttribute('aria-hidden','true')
+  Object.assign(float.style,{float:side,width:w+'px',height:f.h+'px',shapeOutside:'polygon('+points.join(',')+')',pointerEvents:'none'})
+  body.prepend(float)
+ }
+}
+function wrapPage(f){return doc.pages.find(p=>p.frames.includes(f))}
+function finishFrameMove(items){
+ if(items.some(f=>f.wrap)){reflowAll();render()}
+ else if(items.some(f=>f.chain)){reflowAll();render()}
+ else{thumbs();layoutBoard()}
+}
+document.addEventListener('keydown',e=>{
+ if(tool!=='pointer'||!e.ctrlKey||!e.altKey||e.key.toLowerCase()!=='g'||document.querySelector('dialog[open]'))return
+ e.preventDefault();e.stopImmediatePropagation();groupSelection(e.shiftKey)
+},true)
+
+// Print separations are independent page trees. They never change the document.
+let separationActive=false
+function basicInk(r,g,b){
+ const v=Math.max(r,g,b)
+ return v?[r,g,b].map(x=>Math.round(255*(1-x/v))).concat(255-v):[0,0,0,255]
+}
+async function convertRGB(rgb,profile){
+ const ink=new Uint8Array(rgb.length/3*4)
+ if(!profile){
+  for(let i=0;i<rgb.length;i+=3)ink.set(basicInk(rgb[i],rgb[i+1],rgb[i+2]),i/3*4)
+ }else{
+  for(let i=0;i<rgb.length;i+=3*262144){
+   const part=rgb.subarray(i,i+3*262144)
+   const response=await fetch('/inks',{method:'POST',body:new Blob([profile,'\0',part])})
+   if(!response.ok)throw Error(await response.text())
+   const values=new Uint8Array(await response.arrayBuffer())
+   if(values.length!==part.length/3*4)throw Error('Incomplete ICC result')
+   ink.set(values,i/3*4)
+  }
+ }
+ return ink
+}
+function processColor(str){
+ if(/^#[a-f0-9]{6}$/i.test(str))return str.toLowerCase()
+ const c=str.match(/^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/)
+ if(c)return '#'+c.slice(1).map(n=>(+n).toString(16).padStart(2,'0')).join('')
+ return null
+}
+const hexBytes=color=>color.slice(1).match(/../g).map(v=>parseInt(v,16))
+async function renderPlates(options){
+ const {channels,profile,spot,marks,pages}=options
+ const pad=marks?30:0,names=['Cyan','Magenta','Yellow','Black','Spot '+spot]
+ const output=document.createDocumentFragment()
+ let css=''
+ for(const [pageIndex,p] of pages){
+  const original=draw(p),colors=new Set(),images=new Map()
+  function walk(tree,color){
+   for(const n of tree.querySelectorAll('*')){
+    for(const prop of ['color','backgroundColor','stroke','fill']){
+     const hex=processColor(n.style[prop])
+     if(hex)n.style[prop]=color(hex)
+    }
+    for(const prop of ['fill','stroke']){
+     const hex=processColor(n.getAttribute(prop)||'')
+     if(hex)n.setAttribute(prop,color(hex))
+    }
+    if(n.tagName==='IMG'&&n.src.startsWith('data:image/svg+xml;charset=utf-8,')){
+     const xml=decodeURIComponent(n.src.slice(n.src.indexOf(',')+1))
+     if(/<image\b/i.test(xml))throw Error('Imported artwork includes embedded pictures. Check separations in a prepress PDF tool.')
+     n.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(xml.replace(/(fill|stroke|color)(\s*[:=]\s*["']?)(#[\da-f]{6})/ig,(all,k,sep,hex)=>k+sep+color(hex.toLowerCase())))
+    }
+   }
+  }
+  walk(original,hex=>{colors.add(hex);return hex})
+  const palette=[...colors],values=await convertRGB(Uint8Array.from(palette.flatMap(hexBytes)),profile)
+  const inks=new Map(palette.map((hex,i)=>{
+   let components=Array.from(values.subarray(i*4,i*4+4))
+   if(hex==='#000000')components=[0,0,0,255]
+   if(hex==='#ffffff')components=[0,0,0,0]
+   return [hex,hex===spot?[0,0,0,0,255]:[...components,0]]
+  }))
+  for(const img of original.querySelectorAll('img')){
+   if(img.src.startsWith('data:image/svg')||images.has(img.src))continue
+   await img.decode()
+   const canvas=document.createElement('canvas')
+   if(img.naturalWidth*img.naturalHeight>24000000)throw Error('Reduce image size before separating this page.')
+   canvas.width=img.naturalWidth;canvas.height=img.naturalHeight
+   const ctx=canvas.getContext('2d')
+   ctx.drawImage(img,0,0)
+   const image=ctx.getImageData(0,0,canvas.width,canvas.height),rgba=image.data
+   const rgb=new Uint8Array(rgba.length/4*3)
+   for(let i=0,j=0;i<rgba.length;i+=4){rgb[j++]=rgba[i];rgb[j++]=rgba[i+1];rgb[j++]=rgba[i+2]}
+   const converted=await convertRGB(rgb,profile)
+   images.set(img.src,channel=>{
+    for(let i=0;i<rgba.length;i+=4)rgba[i]=rgba[i+1]=rgba[i+2]=channel===4?255:255-converted[i+channel]
+    ctx.putImageData(image,0,0);return canvas.toDataURL()
+   })
+  }
+  const width=p.w+2*pad,height=p.h+2*pad
+  css+='@page plate'+pageIndex+'{size:'+width+'pt '+height+'pt;margin:0}'
+  for(const k of channels){
+   const root=original.cloneNode(true),wrapper=el('div','printPage plate')
+   walk(root,hex=>{
+    const v=255-inks.get(hex)[k]
+    return 'rgb('+v+','+v+','+v+')'
+   })
+   for(const img of root.querySelectorAll('img'))if(images.has(img.src))img.src=images.get(img.src)(k)
+   Object.assign(wrapper.style,{page:'plate'+pageIndex,position:'relative',width:width+'pt',height:height+'pt',overflow:'hidden'})
+   Object.assign(root.style,{position:'absolute',top:pad+'pt',left:pad+'pt',transform:'scale('+(96/72)+')'})
+   wrapper.append(root)
+   if(marks){
+    const label=el('span','plateLabel')
+    label.textContent='Page '+(pageIndex+1)+'   /   '+names[k]+'   /   '+(profile||'Process CMYK')
+    wrapper.append(label)
+    for(const x of [pad,width-pad])for(const y of [pad,height-pad]){
+     const cross=el('span','register')
+     Object.assign(cross.style,{left:(x===pad?x-14:x+14)+'pt',top:(y===pad?y-14:y+14)+'pt'})
+     wrapper.append(cross)
+     for(const vertical of [false,true]){
+      const rule=el('span','trim')
+      Object.assign(rule.style,{left:(x+(vertical?0:x===pad?-17:4))+'pt',top:(y+(!vertical?0:y===pad?-17:4))+'pt',width:(vertical?.4:13)+'pt',height:(vertical?13:.4)+'pt'})
+      wrapper.append(rule)
+     }
+    }
+   }
+   output.append(wrapper)
+  }
+ }
+ $('printSize').textContent=css
+ $('output').replaceChildren(output)
+}
+function separationsDialog(){
+ const form=settingsForm('Color Separations',`
+ <label>Pages<select name="scope"><option value="current">Current page</option><option value="all">All pages</option></select></label>
+ <label>Output profile<select name="profile"><option value="">Basic CMYK</option></select></label>
+ <fieldset><legend>Print plates</legend>`+['Cyan','Magenta','Yellow','Black'].map((n,i)=>'<label>'+n+'<input name="channel" value="'+i+'" type="checkbox" checked></label>').join('')+`
+ <label>Spot ink<input type="checkbox" name="channel" value="4"></label>
+ <label>Spot swatch<input type="color" name="spot" value="#e51c78"></label></fieldset>
+ <label>Registration and trim marks<input type="checkbox" name="marks" checked></label>
+ <p>One sheet per ink per page. Spot matches exact text and vector colors. Pure black uses K only. Print at 100% with background graphics enabled.</p>`,data=>{
+  const channels=data.getAll('channel').map(Number)
+  if(!channels.length)return 'Choose a plate.'
+  const spot=channels.includes(4)?data.get('spot'):null
+  if(spot==='#ffffff'||spot==='#000000')return 'Choose a spot color other than black or paper.'
+  const pages=[...doc.pages.entries()].filter(([i])=>data.get('scope')==='all'||i===index)
+  const settings={pages,channels,profile:data.get('profile'),spot,marks:data.has('marks')}
+  $('popup').close()
+  printPlates(settings)
+ })
+ if(window.aksharaDesktop)fetch('/profiles').then(r=>r.json()).then(profiles=>{
+  for(const name of profiles)form.elements.profile.add(new Option(name,name))
+  if(profiles.includes('RSWOP.icm'))form.elements.profile.value='RSWOP.icm'
+ }).catch(()=>note('Windows profiles unavailable · Basic CMYK only'))
+}
+async function printPlates(options){
+ if(separationActive)return
+ separationActive=true
+ try{
+  note('Preparing plates…')
+  await renderPlates(options)
+  await Promise.all([...$('output').querySelectorAll('img')].map(i=>i.decode()))
+  await document.fonts.ready
+  window.print()
+ }catch(e){
+  separationActive=false;$('output').replaceChildren();dialog('Separation failed',e.message)
+ }
+}
+function alignObjects(){
+ if(selectedFrames().some(f=>f.locked))return note('Position locked')
+ const items=selectedFrames()
+ if(items.length<2)return note('Shift-click two or more objects with the pointer')
+ settingsForm('Align Objects',`
+ <label>Horizontal<select name="x"><option value="">Unchanged</option><option value="start">Left</option><option value="center">Center</option><option value="end">Right</option><option value="space">Equal gaps</option></select></label>
+ <label>Vertical<select name="y"><option value="">Unchanged</option><option value="start">Top</option><option value="center">Middle</option><option value="end">Bottom</option><option value="space">Equal gaps</option></select></label>
+ <label>Relative to<select name="ref"><option value="selection">Selection</option><option value="page">Page</option><option value="margin">Margins</option></select></label>`,v=>{
+  if(!v.get('x')&&!v.get('y'))return 'Choose a direction.'
+  change(()=>{
+   const m=marginsOf(page())
+   for(const [axis,size,before,after] of [['x','w','left','right'],['y','h','top','bottom']]){
+    const mode=v.get(axis),ref=v.get('ref')
+    if(!mode)continue
+    const a=ref==='selection'?Math.min(...items.map(t=>t[axis])):ref==='margin'?m[before]:0
+    const b=ref==='selection'?Math.max(...items.map(t=>t[axis]+t[size])):page()[size]-(ref==='margin'?m[after]:0)
+    const gap=(b-a-items.reduce((n,t)=>n+t[size],0))/(items.length-1)
+    let pos=a
+    for(const t of [...items].sort((u,v)=>u[axis]-v[axis])){
+     t[axis]=mode==='space'?pos:mode==='start'?a:mode==='end'?b-t[size]:(a+b-t[size])/2
+     pos+=t[size]+gap
+    }
+   }
+   reflowAll()
+  })
+ })
+}
+function rotateSelection(){
+ if(selectedFrames().some(f=>f.locked))return note('Position locked')
+ const items=selectedFrames()
+ if(!items.length)return
+ const single=items.length===1
+ const a=prompt(single?'Angle in degrees':'Rotate selection by degrees',single?current().angle||0:0)
+ if(a===null||!Number.isFinite(+a))return
+ const x=(Math.min(...items.map(f=>f.x))+Math.max(...items.map(f=>f.x+f.w)))/2
+ const y=(Math.min(...items.map(f=>f.y))+Math.max(...items.map(f=>f.y+f.h)))/2
+ const angle=Number(a)*Math.PI/180
+ change(()=>{
+  for(const f of items){
+   if(single){f.angle=+a;continue}
+   const w=f.kind==='line'?0:f.w/2,h=f.h/2
+   const dx=f.x+w-x,dy=f.y+h-y
+   f.x=x+Math.cos(angle)*dx-Math.sin(angle)*dy-w
+   f.y=y+Math.sin(angle)*dx+Math.cos(angle)*dy-h
+   f.angle=(f.angle||0)+Number(a)
+  }
+  reflowAll()
+ })
+}

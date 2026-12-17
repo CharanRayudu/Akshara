@@ -1,0 +1,82 @@
+Akshara for Windows x64
+
+Choose File > Open to import a PageMaker document. Save an editable .akshara copy.
+Check every page before printing. Some PMD content may be missing or shifted.
+Choose Text, then choose Anu 6 Apple or DOE Phonetic from Script Manager.
+Use an English US physical layout. Type suaixi with Apple or lzngig with DOE.
+Choose System for installed Windows keyboards. The legacy Anu fonts are app-local.
+Use Ctrl + plus/minus, Ctrl + mouse wheel or pinch. Ctrl + 0 fits the page.
+Page Up and Page Down change pages. Ctrl + G jumps to a page.
+Ctrl + Page Up / Down revisits previously viewed pages. Ctrl + Shift + 0
+shows the pasteboard. Drag with the Hand tool or middle mouse button.
+Hold Space while dragging outside text. Drag the ruler corner to move zero.
+Double-click the ruler corner to reset. Drag the blue toolbox or Type grip
+to move a palette. Use Window to show layers and hyperlinks.
+To repair application files, rerun setup. Remove Akshara from Windows Settings > Apps.
+
+Language fonts
+Built-in keyboards work offline. When Armenian, Brahmi, Ethiopic, Georgian,
+Hebrew, Khmer, Lao or Myanmar text is first displayed, Akshara requests the
+corresponding Noto font from raw.githubusercontent.com. Only the font URL is
+requested. Document contents stay local. The font is checked and cached for
+future use. If offline, system fonts are used. This does not add Windows IMEs.
+
+Stroke and fill
+Select an object and choose Element > Stroke or Fill. Enter weight in points,
+set a line pattern and choose a color. A zero weight hides the stroke.
+Transparent removes a fill. Type > Character adjusts tracking, baseline,
+kerning, strikethrough and capitalization for a selection or new typing.
+
+Threaded stories
+Select the first frame and choose Element > Link Text Frames. Pick a destination.
+Layout > Autoflow can append pages when the final frame fills. Existing text
+in the destination follows the source. Unlink Story keeps the current breaks.
+Check overflow in the last frame. Flow adds at most 50 pages per operation.
+Use Save As for an editable .akshara file.
+
+Grouping and alignment
+Use the Pointer and Shift-click two or more objects. Element > Group (Ctrl+Alt+G)
+keeps them together. Ungroup uses Ctrl+Alt+Shift+G. Element > Align Objects can
+align edges or centers and distribute gaps relative to a selection, page or margins.
+Use the Text tool to edit a single text frame within a group.
+
+Text Wrap
+Select a graphic and choose Element > Text Wrap. Choose a rectangular boundary,
+a shape contour or a full-width jump. Choose which side holds text and set the
+clearance in points. Contours follow unrotated ellipses and hexagons. Rotated
+objects use bounding boxes. Check linked frames and overset text before printing.
+
+Color Separations
+File > Color Separations produces individual grayscale sheets in the print dialog.
+Choose an installed Windows CMYK ICC profile appropriate for your printer, or
+Basic CMYK for a formula-based proof. RSWOP is selected when available. Choose
+individual channels and optionally one exact spot swatch for text and vector art.
+Black text uses K only. Pictures use process inks. Select 100% output, print
+backgrounds and use a paper size that fits the extra 30 pt on every side for
+registration and crop marks. Turn marks off for trim-size sheets. These are
+knockout plates. There is no trapping, halftone screening or PDF/X certification.
+
+Open multiple publications with File > Open. Switch with Ctrl+Tab or the tabs.
+Use the pointer to copy frames and the text tool to copy selected characters.
+Drag the ruler triangles for first-line, left and right indents.
+Ctrl+M and Ctrl+Shift+M indent and outdent. The red X deletes selected frames.
+
+Save as PMD
+Use File > Save As > PageMaker 7 to export under a new name. Keep an editable
+.akshara master. New Windows PMDs require the supported PageMaker 7.0.1
+ShellNew template installed locally. The installer does not redistribute it.
+Save and close the file in Adobe before opening it in Akshara. Importing a
+publication while it was still open in Adobe led to a recovery prompt.
+A two-page sample with editable text and a red rectangle passed a round trip
+through PageMaker 7.0.1 and Akshara. The return edit replaced five characters
+with five others. Check every page before production. Earlier output from
+the old writer crashed PageMaker. Close other publications before testing.
+New PMDs support equal-sized pages, Windows-1252 or legacy Anu text, basic
+character formatting, unrotated boxes, ellipses, horizontal lines and opaque
+rectangular pictures. Linked text, masters and groups become individual objects.
+Use .akshara for Unicode, complex effects, rotated or cropped pictures, wraps,
+advanced typography and unsupported records. The new writer limits individual
+text frames to 65535 bytes and the compound stream to approximately 6.7 MiB.
+Imported PMDs support verified same-length edits and some changes of length
+within a single formatting run in an unambiguous text record. Complex stories,
+changed layouts and reconstructed cells can require saving as .akshara.

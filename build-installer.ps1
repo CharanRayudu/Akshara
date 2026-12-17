@@ -1,0 +1,42 @@
+param([string]$SigningThumbprint)
+function Set-AksharaSignature([string]$File){
+    if (!$SigningThumbprint){return}
+    $cert=Get-Item -LiteralPath "Cert:\CurrentUser\My\$SigningThumbprint"
+    if (!$cert.HasPrivateKey -or $cert.NotAfter -lt (Get-Date)){throw 'Invalid signing key'}
+    $result=Set-AuthenticodeSignature -FilePath $File -Certificate $cert -HashAlgorithm SHA256 -IncludeChain Signer
+    $read=Get-AuthenticodeSignature -LiteralPath $File
+    if ($read.SignerCertificate.Thumbprint -ne $SigningThumbprint -or $read.Status -notin 'Valid','UnknownError','NotTrusted'){throw "Signature failed on $File ($($read.Status))"}
+    Write-Host $File $read.SignerCertificate.Subject $read.Status $read.StatusMessage
+}
+$ErrorActionPreference='Stop'
+Set-Location -LiteralPath $PSScriptRoot
+$compiler = Join-Path $PWD 'packaging\compiler\ISCC.exe'
+if (!(Test-Path $compiler)) { $compiler=(Get-Command ISCC.exe).Source }
+$runtime=Join-Path $PWD 'packaging\WebView2-x64.exe'
+if (!(Test-Path $runtime)) {
+    Invoke-WebRequest -UseBasicParsing -Uri 'https://go.microsoft.com/fwlink/?linkid=2124701' -OutFile $runtime
+}
+$sig=Get-AuthenticodeSignature -LiteralPath $runtime
+if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notlike 'CN=Microsoft Corporation,*' -or (Get-Item $runtime).Length -lt 100MB) {
+    throw 'Expected a Microsoft-signed offline x64 WebView2 package'
+}
+if (Test-Path '.cargo\bin\cargo.exe') {
+    $env:RUSTUP_HOME = "$PSScriptRoot\.rustup"
+    $env:CARGO_HOME = "$PSScriptRoot\.cargo"
+    $env:Path = "$env:CARGO_HOME\bin;C:\msys64\ucrt64\bin;$env:Path"
+}
+cargo build --release --locked --offline
+if ($LASTEXITCODE) {throw 'Rust build failed'}
+$fonts=Get-ChildItem -LiteralPath 'Telugu typing\AnuSM\ttf' -Filter '*.ttf' -File
+if ($fonts.Count -ne 105) {throw 'Expected 105 licensed Anu fonts'}
+foreach ($lang in @('telugu','hindi','tamil','kannada')) {
+    $count=@{telugu=4;hindi=1;tamil=5;kannada=4}[$lang]
+    foreach ($i in 1..$count) {
+        if (!(Test-Path -LiteralPath "Telugu typing\AnuSM\$($lang)_$i.key")) {throw "Missing $lang table $i"}
+    }
+}
+Set-AksharaSignature 'target\release\akshara.exe'
+& $compiler /Q 'packaging\setup.iss'
+if ($LASTEXITCODE) {throw 'Setup build failed'}
+Set-AksharaSignature 'Release\Akshara-Setup-x64.exe'
+Get-FileHash -LiteralPath 'Release\Akshara-Setup-x64.exe' | Format-List

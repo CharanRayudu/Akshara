@@ -1,0 +1,155 @@
+"""Test only the workspace release executable with an isolated WebView2 profile."""
+import os, sys, socket, subprocess, tempfile, time
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore_cleanup_errors=True) as profile:
+    with socket.socket() as s:
+        s.bind(('127.0.0.1',0))
+        port=s.getsockname()[1]
+    env=dict(os.environ,LOCALAPPDATA=profile,WEBVIEW2_USER_DATA_FOLDER=profile,
+             WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f'--remote-debugging-port={port} --remote-debugging-address=127.0.0.1')
+    executable=Path(sys.argv[1] if len(sys.argv)>1 else 'target/release/akshara.exe').resolve()
+    env['PATH']=os.environ['SystemRoot']+r'\System32;'+os.environ['SystemRoot']
+    proc=subprocess.Popen([str(executable)],env=env,cwd=profile)
+    try:
+        for i in range(50):
+            try:
+                browser=pw.chromium.connect_over_cdp(f'http://127.0.0.1:{port}',timeout=1000)
+                break
+            except Exception:
+                time.sleep(.2)
+        else:
+            raise RuntimeError('No test window')
+        for i in range(60):
+            tab=next((p for c in browser.contexts for p in c.pages if 'akshara.localhost' in p.url),None)
+            if tab:
+                break
+            browser.new_browser_cdp_session().send("Target.getTargets")
+            time.sleep(.1)
+        tab.set_default_timeout(5000)
+        tab.wait_for_selector('#addText')
+        ev=tab.evaluate
+        assert tab.locator('header .commandIcon').count()==29
+        tab.click('#addText')
+        kb=tab.keyboard
+        kb.type('Testing space')
+        assert ev('current().text')=='Testing space'
+        for _ in range(6):kb.press('Backspace')
+        for key,expected in [('Control+1',100),('Control+=',125),('Control+-',100),('Control+NumpadAdd',125),('Control+NumpadSubtract',100)]:
+            kb.press(key)
+            assert ev('Math.round(scale*75)')==expected,key
+        kb.type('XYZ')
+        assert ev('current().text')=='TestingXYZ'
+        print('WebView2 shortcuts and caret passed')
+        assert ev('''async()=>{
+            Object.assign(current(),{leftIndent:15,rightIndent:8,firstLine:-4})
+            const bytes=await checkedPMD()
+            return bytes.length>0
+        }''')
+        print('Default text and native PMD paragraph indents passed')
+        cdp=tab.context.new_cdp_session(tab)
+        x,y=ev("()=>{let r=desk.getBoundingClientRect();return [Math.round(r.x+r.width/2),Math.round(r.y+r.height/2)]}")
+        tab.mouse.move(x,y)
+        kb.down('Control')
+        tab.mouse.wheel(0,-60)
+        kb.up('Control')
+        tab.wait_for_timeout(350)
+        assert ev('scale>100/75 && visualViewport.scale===1')
+        for amount in [1.35,.7]:
+            before=ev('scale')
+            cdp.send('Input.synthesizePinchGesture',dict(x=x,y=y,scaleFactor=amount,gestureSourceType='mouse'))
+            tab.wait_for_timeout(350)
+            after=ev('scale')
+            print('Pinch',amount,before,after)
+            assert (after-before)*(amount-1)>0 and ev('visualViewport.scale')==1
+        if len(sys.argv)>1:
+            assert ev('async()=>{await resources;return Object.keys(anu.keys).length}')==14
+            assert ev('async()=> (await Promise.all([...anu.fonts.values()].map(f=>f.load()))).length')==105
+            assert ev('async()=> (await Promise.all([...document.fonts].filter(f=>f.family==="AksharaFallback").map(f=>f.load()))).length')==11
+            print('105 fonts, 14 keyboard tables and 11 offline fallback faces loaded')
+            tab.on('console',lambda m:print(m.type,m.text[:110]) if m.type=='error' else None)
+            result=ev('''async()=>{
+                ensureLanguages("א")
+                await languageJobs.get("Hebrew")
+                return [isSecureContext, [...document.fonts].some(f=>f.family==='Noto Sans Hebrew'), document.getElementById('status').textContent]
+            }''')
+            print('Optional language',result)
+            assert result[1],result
+            tab.context.set_offline(True)
+            assert ev('''async()=>{languageJobs.delete("Hebrew");await loadLanguage("Hebrew");return true}''')
+            tab.context.set_offline(False)
+            with tab.expect_file_chooser() as fc:
+                tab.click('#openFile')
+            fc.value.set_files(str(Path('sample.pmd').resolve()))
+            for _ in range(80):
+                if ev("doc.name==='sample'"):break
+                tab.wait_for_timeout(100)
+            assert ev("doc.name==='sample' && doc.pages.length>0"),ev("$('status').textContent")
+            assert ev('''async()=>{
+                const f=page().frames[0]
+                updateStoryText(f,'Hallo')
+                const bytes=await checkedPMD()
+                const result=await readPublication(new File([bytes],'roundtrip.pmd'))
+                return result.next.pages[0].frames[0].text==='Hallo'
+            }''')
+            print('Optional font cache, PMD import and in-memory desktop PMD correction passed')
+            assert ev('''async()=>{
+                const profiles=await (await fetch('/profiles')).json()
+                if(!profiles.includes('RSWOP.icm'))return false
+                const f=frame('text',40,40,280,80,'Publication',14,'#000000')
+                f.font='Arial'
+                doc={name:'Sample',pages:[blank(),blank()]};index=0;sel=-1
+                page().frames=[f,frame('box',80,120,200,100,'',0,'#ff0000')]
+                const t=frame('text',60,60,200,100,'Page two',14)
+                t.font='Arial'
+                doc.pages[1].frames=[t]
+                const bytes=await checkedPMD()
+                const stream=PM.stream(bytes)
+                const toc=new DataView(stream.buffer,stream.byteOffset,stream.length).getUint32(48,true)
+                const table=new DataView(stream.buffer,stream.byteOffset+toc)
+                for(const [slot,count] of [[7,6],[14,16384],[17,2]]){
+                    if(table.getUint16(slot*16+2,true)!==count)throw Error('Missing native publication defaults')
+                }
+                const offset=i=>table.getUint32(i*16+4,true)
+                const globals=new DataView(stream.buffer,stream.byteOffset+offset(0))
+                if(globals.getUint16(48,true)!==2)throw Error('Adobe page count mismatch')
+                for(const axis of [54,56,58,60]){
+                    if(globals.getInt16(axis,true)!==globals.getInt16(axis+8,true))throw Error('Mismatched page origins')
+                }
+                const pages=new DataView(stream.buffer,stream.byteOffset+offset(1))
+                if(pages.getUint32(468,true)===pages.getUint32(940,true))throw Error('Duplicate page IDs')
+                const parsed=await readPublication(new File([bytes],'created.pmd'))
+                await renderPlates({pages:[[0,page()]],channels:[0,1,2,3],profile:'RSWOP.icm',marks:true})
+                return parsed.next.pages.length===2&&parsed.next.pages[1].frames[0].text==='Page two'&&
+                    $('output').children.length===4&&$('output').children[3].querySelector('.body').style.color==='rgb(0, 0, 0)'
+            }''')
+            print('Desktop PMD creation and Windows RSWOP plates passed')
+        if len(sys.argv)>2:
+            with tab.expect_file_chooser() as fc:
+                tab.click('#openFile')
+            fc.value.set_files(str(Path(sys.argv[2]).resolve()))
+            for _ in range(100):
+                if ev("doc.pages[0].frames[0]?.text==='Akshara native Adobe'"):break
+                tab.wait_for_timeout(80)
+            assert ev("doc.pages[0].frames[0]?.text==='Akshara native Adobe'")
+            ev("()=>{setTool('text');select(0);const b=$('sheet').querySelector('.selected .body');selectRange(b,15,20);capture(b,true)}")
+            kb.type('Final')
+            assert ev("""async()=>{
+                const b=await checkedPMD()
+                const {next}=await readPublication(new File([b],'return.pmd'))
+                return next.pages[0].frames[0].text==='Akshara native Final' && next.pages[1].frames[0].text==='Second page'
+            }""")
+            print('Desktop edit of PageMaker-saved two-page fixture passed')
+            assert ev('''async()=>{
+                page().frames.push(frame('text',40,300,260,70,'Pasted copy'))
+                const bytes=await checkedPMD()
+                return bytes.length>0
+            }''')
+            print('Layout rebuild with imported rectangle and added text passed')
+        ev('dirty=false')
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            proc.wait(timeout=10)
+        time.sleep(.6)

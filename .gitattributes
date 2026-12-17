@@ -1,0 +1,6 @@
+* text=auto
+*.pmd binary
+*.ttf binary
+*.ico binary
+*.rgba binary
+*.xz binary

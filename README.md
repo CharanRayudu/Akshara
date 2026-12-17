@@ -1,0 +1,127 @@
+# Akshara for Windows x64
+
+Double-click Akshara.exe or drop a PMD or .akshara file onto it. Keep WebView2Loader.dll and the ucrt64 directory alongside the executable. Windows x64 and Microsoft Edge WebView2 Runtime are required. The Rust desktop application uses WebView2 to display the bundled HTML/JavaScript editor and a C++ libpagemaker helper for imports. It runs locally without Python, a browser tab or a web server. Use trusted files only.
+
+## Single-file Windows installer
+
+Share only Release/Akshara-Setup-x64.exe. Setup targets x64 Windows 10 version 2004 and later or Windows 11. It installs under the current user's LocalAppData, creates Desktop and Start menu shortcuts, registers Open With for .akshara, and checks WebView2. Setup includes the Microsoft offline runtime installer, converter libraries, 105 licensed Anu fonts and 14 key tables. The old ZIP is a separate build without Anu resources. See packaging/QuickStart.txt for offline and optional language support.
+
+To build this installer from the workspace run build-installer.ps1 with the local Rust toolchain, Inno Setup 6.7.4, prepared PMD binaries and licensed resources present. The script checks the Microsoft signature and includes the standalone WebView2 installer. The distribution EXE needs a code-signing certificate to display a verified publisher.
+
+## Zoom and navigation
+
+Use Ctrl + Plus or Ctrl + Equals to zoom in and Ctrl + Minus to zoom out. The number pad works too. Ctrl + 0 fits the page. Ctrl + 1 shows actual size. Pinch or use Ctrl + wheel over the page or pasteboard. Two-finger scrolling pans. Click with the magnifier to zoom in, or Alt-click to zoom out. Use Page Up, Page Down and Ctrl + G to navigate.
+
+## Reusable pages
+
+Design a page, optionally typing {{page}} in a text frame. Choose Layout → Save Page as Master. On another page choose Layout → Apply Master Pages and set the range. Choose None to remove a master. Master artwork appears behind local frames. Use Copy Master Guides to copy the margins and guides separately. To update a master, save the edited design under the same name. The original design page is still a normal printable page. Remove it if it was only a template.
+
+## First publication
+
+1. Start with a blank page, or choose File → Open sample cover. Choose page size before placing objects. The plus button adds a blank page.
+2. Choose Text and select a keyboard. Use an English US system layout for the built-in maps. Type **suaixi** in Apple or **lzngig** in DOE to produce **తెలుగు**. Use the keyboard guide for Shift combinations. Choose System keyboard for Windows IMEs, including other languages. Set direction per frame.
+3. Choose the arrow to move objects on or off the page. Choose T to draw a text frame or edit existing text. The blue cross moves a frame, and its lower handle resizes it. Only the part inside the page prints. Coordinates and sizes are in points. Text that exceeds the frame is clipped. Check every page before printing.
+4. Save copy opens a Windows dialog for an editable .akshara file with placed images. Local fonts added via + Font are session-only. Load them again on another launch. Print / PDF uses the WebView2 print dialog. Check paper size, background graphics and margins.
+5. Open sample.pmd for a real import example. Save under a new name. Saving over an existing file requires confirmation.
+
+## Anu 6 on this computer
+
+The editor reads fonts and key tables from `Telugu typing/AnuSM` beside Start.cmd. Keep this folder in place. When moving the ZIP, supply your local AnuSM folder at the same relative location. No driver, Anu executable or system font installation is required. The ZIP excludes private documents and Anu assets.
+
+Select **Anu 6 · Apple** or **Anu 6 · DOE Phonetic** before adding a new text frame. Choose the Anu family in the local font list. The Apple sequence **suaixi** and DOE sequence **lzngig** produce తెలుగు. The separate Telugu layouts at the top of the list are Unicode. Choose a keyboard at the caret to mix Unicode, English and legacy typing in one frame. The app remembers the legacy keyboard chosen for a font. Choose System keyboard for English. Switching fonts alone does not convert encodings. Legacy text uses private-use characters and needs the same fonts when reopened. PDF text extraction and search may be unreliable.
+
+The editor reads four Telugu, four Kannada, five Tamil and one Hindi legacy key table when present. The numeric layouts and Modular and Roma are experimental. Confirm that you have the right fonts for each script. Loading a font does not establish script coverage. Extended combinations and full composition behavior are unverified. No background key capture is used.
+
+## Multiple publications and indents
+
+Open each file in the same window using File → Open. Tabs are numbered so you can distinguish two copies with the same name. Switch with Ctrl+Tab or Ctrl+Shift+Tab. Each tab keeps its own undo history. Use the pointer for whole frames and the text tool for selected characters. Ctrl+C and Ctrl+V work between tabs.
+
+The red ticks track the pointer. The shaded ruler ranges mark the selected frame. Drag the upper triangle for the first line and the two lower triangles for the left and right indents. Ctrl+M and Ctrl+Shift+M adjust the left indent. The red × above the selection deletes the selected objects. Undo with Ctrl+Z.
+
+## Workspace
+Drag the blue Type grip to float the control palette. Double-click it or choose Window → Dock Control Palette to return it to the bottom. Layout → Margin Guides sets all four margins for the current page or the publication. Guides do not print. The optional resize setting adjusts the width of frames aligned to both side margins. Review text wrapping afterward.
+
+Page Up and Page Down move between pages. Ctrl+G jumps to a page. Outside text, Ctrl+Home and Ctrl+End jump to the first and last pages. Inside text, they move to the beginning and end of the frame. Ctrl+A selects all text in the active frame. Ctrl+C, Ctrl+X and Ctrl+V retain character formatting within Akshara. External plain text uses the insertion point style.
+
+The top menu, two-column toolbox, rulers, page controls, palettes and pasteboard follow the PageMaker 7 workspace. Drag from a ruler to create a guide. Use Layout for column guides. Draw a frame with a crossed shape, then double-click it to place a picture. Drag with Crop to reposition or use Element → Reset crop. This is not a complete reproduction. See the color separation and PMD instructions below.
+
+## Compatibility and implementation plan
+
+REA had no original application available. Its PE inspection confirmed the local x64 converter uses librevenge and librevenge-stream. No Adobe or Anu binaries were included.
+
+- The modified libpagemaker collector returns text bytes, geometry and style runs separately from artwork. Import preserves mixed fonts and CR line breaks. Alignment uses the first paragraph. Text may be reduced to fit the source bounds. Select a frame to check its fit percentage. Select characters before applying font, size, color, bold, italic or underline. At a caret those settings apply to new typing. With a frame selected using the arrow they apply to the frame. Alignment and leading are frame-wide. Graphics remain an SVG background. Matching ruled tables with five columns and a total can be split into editable cells. Check every cell against the source before relying on an export.
+- Verify layout, page order, blank pages, linked graphics and spelling against original prints. PMD creation has limits. PageMaker compatibility and automatic Unicode conversion are incomplete. The importer targets PageMaker 6–7 with a 128 MB and 30 second limit.
+- Run python test_studio.py for the public fixture or python test_legacy.py with the two local test publications, Playwright, PyMuPDF and Chrome installed. Both private documents passed edit, save, reopen and PDF page count checks. The nine-page import has no recovered content on page 7. Treat exports as proofs.
+
+## Building from the project workspace
+
+The public repository excludes private publications, signing keys, Adobe software and licensed Anu files. For a Windows x64 build, install Rust with the x86_64-pc-windows-gnu target and MSYS2 UCRT64 GCC with windres. Put UCRT64 on PATH. Set CARGO_HOME to your Cargo directory. Install Boost and librevenge with headers, import libraries and runtime DLLs in the workspace ucrt64 directory, including their dependencies. The installer also expects their license files under ucrt64/share/licenses.
+
+Extract the included libpagemaker-0.0.5.tar.xz into the root, preserving the tracked modified collector (restore it with git restore libpagemaker-0.0.5/src/lib/PMDCollector.cpp after extraction on a clean checkout). Run .\build.ps1 to produce ucrt64/bin/pmd2svg.exe. Run .\build-rust.ps1 with the GNU toolchain active, then python test_tabs.py with Python Playwright and Chrome installed. The optional installer build requires the separately licensed resources listed in build-installer.ps1.
+
+Close the Rust app before rebuilding. Run .\build-rust.ps1 in PowerShell. The project-local Rust GNU toolchain uses MSYS2 UCRT64 and the locked Cargo dependencies. To run tests, dot-source the build script to set the environment, then run cargo test --release -- --include-ignored with the original test publications present. The older Python editor remains available separately via python studio.py.
+
+## Sources
+
+- https://dev-www.libreoffice.org/src/libpagemaker-0.0.5.tar.xz (MPL, source included). Built with MSYS2 UCRT64 GCC, Boost 1.93 and librevenge 0.0.7. See build.ps1 in the source workspace.
+- https://github.com/LibreOffice/core/tree/master/writerperfect/qa/unit/data/draw/libpagemaker/pass (shapes.pmd)
+- https://github.com/google/fonts/tree/main/ofl/notoseriftelugu (OFL.txt)
+- https://github.com/keymanapp/keyboards/tree/master/release/basic (Keyman-LICENSE.md, generated maps via keyboards.py)
+- https://www.apt-browse.org/browse/ubuntu/trusty/main/all/m17n-contrib/1.1.14-1/file/usr/share/m17n/te-apple.mim (Apple key reference)
+- https://www.anufonts.com/buyonline.html (vendor)
+
+Stroke and fill
+Select an object and choose Element > Stroke or Fill. Enter weight in points,
+set a line pattern and choose a color. A zero weight hides the stroke.
+Transparent removes a fill. Type > Character adjusts tracking, baseline,
+kerning, strikethrough and capitalization for a selection or new typing.
+
+Threaded stories
+Select the first frame and choose Element > Link Text Frames. Pick a destination.
+Layout > Autoflow can append pages when the final frame fills. Existing text
+in the destination follows the source. Unlink Story keeps the current breaks.
+Check overflow in the last frame. Flow adds at most 50 pages per operation.
+Use Save As for an editable .akshara file.
+
+Grouping and alignment
+Use the Pointer and Shift-click two or more objects. Element > Group (Ctrl+Alt+G)
+keeps them together. Ungroup uses Ctrl+Alt+Shift+G. Element > Align Objects can
+align edges or centers and distribute gaps relative to a selection, page or margins.
+Use the Text tool to edit a single text frame within a group.
+
+Text Wrap
+Select a graphic and choose Element > Text Wrap. Choose a rectangular boundary,
+a shape contour or a full-width jump. Choose which side holds text and set the
+clearance in points. Contours follow unrotated ellipses and hexagons. Rotated
+objects use bounding boxes. Check linked frames and overset text before printing.
+
+Color Separations
+File > Color Separations produces individual grayscale sheets in the print dialog.
+Choose an installed Windows CMYK ICC profile appropriate for your printer, or
+Basic CMYK for a formula-based proof. RSWOP is selected when available. Choose
+individual channels and optionally one exact spot swatch for text and vector art.
+Black text uses K only. Pictures use process inks. Select 100% output, print
+backgrounds and use a paper size that fits the extra 30 pt on every side for
+registration and crop marks. Turn marks off for trim-size sheets. These are
+knockout plates. There is no trapping, halftone screening or PDF/X certification.
+
+## Save as PMD
+Use File > Save As > PageMaker 7 to export under a new name. Keep an editable
+.akshara master. New Windows PMDs require the supported PageMaker 7.0.1
+ShellNew template installed locally. The installer does not redistribute it.
+Save and close the file in Adobe before opening it in Akshara. Importing a
+publication while it was still open in Adobe led to a recovery prompt.
+A two-page sample with editable text and a red rectangle passed a round trip
+through PageMaker 7.0.1 and Akshara. The return edit replaced five characters
+with five others. Check every page before production. Earlier output from
+the old writer crashed PageMaker. Close other publications before testing.
+New PMDs support equal-sized pages, Windows-1252 or legacy Anu text, basic
+character formatting, unrotated boxes, ellipses, horizontal lines and opaque
+rectangular pictures. Linked text, masters and groups become individual objects.
+Use .akshara for Unicode, complex effects, rotated or cropped pictures, wraps,
+advanced typography and unsupported records. The new writer limits individual
+text frames to 65535 bytes and the compound stream to approximately 6.7 MiB.
+Simple imported text layouts and plain rectangular artwork can be rebuilt after frame changes. Akshara checks the result by reopening it before showing the Windows save dialog. Keep an .akshara master for all edits.
+Imported PMDs support verified same-length edits and some changes of length
+within a single formatting run in an unambiguous text record. Complex stories,
+changed layouts and reconstructed cells can require saving as .akshara.
