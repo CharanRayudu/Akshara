@@ -32,6 +32,8 @@ def convert(data):
         frames = texts[len(pages)]
         pages.append(dict(w=width,h=height,art=ET.tostring(page,encoding='unicode'),frames=frames,
                           emptyImport=not frames and not len(page)))
+    if b'AK pasteboard' in proc.stderr.splitlines() and len(pages)>1:
+        pages[0]['pasteboard']=pages.pop()
     if not pages:
         raise ValueError('No pages recovered.')
     return pages

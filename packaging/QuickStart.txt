@@ -77,6 +77,13 @@ mixed page sizes and some imported artwork cannot be written. The current
 writer limits text frames to 65535 bytes and new PMDs to about 6.7 MiB.
 If saving fails, keep the window open while resolving the reported issue.
 
+Choose Help > About Akshara for the installed version.
+The X and Y palette fields track the pointer over the sheet and pasteboard.
+Move to the palette to edit a selected frame in points.
+With the text tool, choose alignment for the current paragraph or selection.
+Use Enter between paragraphs. The pointer tool aligns the whole frame.
+Ctrl+Shift+0 shows the pasteboard including shared PMD text outside the page.
+
 View > Ruler Units switches between inches, centimeters and points.
 Ticks adapt to zoom. The footer shows X and Y from the ruler origin
 and the smallest visible division. Snap to Rulers uses that interval.

@@ -187,6 +187,7 @@ const PM = (()=>{
   put(0,24,1,global)
   if(!seed)for(const [i,type] of [0,0,0,0,16,37,25,20,21,48,25,42,40,7,46,49,6,47,25,25].entries())if(type)put(i,type,0,new Uint8Array())
   color('#ffffff');color('#000000');font('Arial')
+  const boardShapes=[]
   let objectId=0
   for(const p of doc.pages){
    check(!p.art&&p.w===width&&p.h===height,'Imported artwork or mixed page sizes cannot be represented in this PMD')
@@ -235,10 +236,10 @@ const PM = (()=>{
       w(ch,10,(r.bold?1:0)|(r.italic?2:0)|(r.underline?4:0));return ch
      })
      put(start+3,28,chars.length,join(chars))
-     const paras=[],styles=[]
+     const paras=[],styles=[],alignments=paragraphAlignments(f)
      for(const segment of f.text.match(/[^\n]*\n|[^\n]+$/g)){
       const para=record('para'),style=record('style')
-      w(para,0,segment.length);para[3]=({left:0,right:1,center:2,justify:3})[f.align]||0
+      w(para,0,segment.length);para[3]=({left:0,right:1,center:2,justify:3,force:4})[alignments[paras.length]]||0
       for(const [offset,key] of [[10,'leftIndent'],[12,'firstLine'],[14,'rightIndent']]){
        const twips=Math.round((f[key]||0)*20)
        check(twips>=-32768&&twips<=32767,'Indent outside PMD range')
@@ -268,10 +269,11 @@ const PM = (()=>{
      sh[4]=color(f.fill&&f.fill!=='transparent'?f.fill:f.color);sh[38]=f.fill==='transparent'?0:2;sh[224]=100
      sh[40]=color(f.stroke||'#000000');w(sh,35,(f.strokeWidth||0)*5);sh[44]=100
     }
-    shapes.push(sh)
+    if(f.pasteboard)boardShapes.push(sh);else shapes.push(sh)
    }
    put(sid,25,shapes.length,join(shapes))
   }
+  if(boardShapes.length)put(6,25,boardShapes.length,join(boardShapes))
   put(1,5,pages.length,join(pages));put(2,26,blocks.length,join(blocks))
   put(3,19,fonts.length,join(fonts.map((name,i)=>{const b=seed?part(3,94):new Uint8Array(94);b.fill(0,0,64);b.set(raw(name));return b})))
   put(8,21,colors.length,join(colors.map((s,i)=>{
@@ -289,7 +291,7 @@ const PM = (()=>{
   const base=stream(bytes),offsets=records(base)
   const table=offsets.map(i=>base.slice(i,i+16))
   const {put,finish}=builder(base,table)
-  for(const {before,frame} of changes){
+  for(const {before,frame,alignOnly} of changes){
    const pattern=raw(before),replacement=encodeText(frame)
    const hits=table.flatMap((r,i)=>r[1]===13&&u(r,2)===pattern.length&&pattern.every((v,k)=>base[l(r,4)+k]===v)?[i]:[])
    check(hits.length===1,'Story is split across records or has more than one match')
@@ -298,6 +300,31 @@ const PM = (()=>{
    const refs=blocks.flatMap(r=>Array.from({length:u(r,2)},(_,i)=>l(r,4)+36*i)).filter(off=>u(base,off+4)===id)
    check(refs.length===1,'Shared story')
    const block=refs[0],diff=replacement.length-pattern.length
+   if(alignOnly){
+    // A single 80-byte paragraph property run may span several hard returns.
+    // Split it at the requested boundaries and retain every other property.
+    const seq=u(base,block+8),rec=table[seq]
+    check(rec?.[1]===11&&u(rec,2)>0,'Split or missing paragraph properties')
+    const out=[],align=paragraphAlignments(frame)
+    let pos=0,line=0
+    for(let j=0;j<u(rec,2);j++){
+     const at=l(rec,4)+80*j,run=base.slice(at,at+80)
+     const end=pos+u(run,0)
+     check(end<=before.length,'Shared paragraph properties')
+     while(pos<end){
+      const br=before.indexOf('\n',pos)
+      const next=br<0?end:Math.min(br+1,end)
+      const part=run.slice()
+      w(part,0,next-pos)
+      part[3]=({left:0,right:1,center:2,justify:3,force:4})[align[line]]??run[3]
+      out.push(part);pos=next
+      if(br>=0&&pos===br+1)line++
+     }
+    }
+    check(pos===before.length,'Incomplete paragraph properties')
+    put(seq,11,out.length,join(out))
+    continue
+   }
    let head=0,tail=0
    while(head<Math.min(pattern.length,replacement.length)&&pattern[head]===replacement[head])head++
    while(tail<Math.min(pattern.length,replacement.length)-head&&pattern[pattern.length-1-tail]===replacement[replacement.length-1-tail])tail++
@@ -411,6 +438,8 @@ const PM = (()=>{
   await resources
   const publication=structuredClone(doc)
   for(const [i,p] of publication.pages.entries()){
+   check(!p.boardArt,'Cannot rebuild shared pasteboard artwork')
+   if(i)p.frames=p.frames.filter(f=>!f.pasteboard)
    if(p.art){
     const svg=new DOMParser().parseFromString(p.art,'image/svg+xml').documentElement
     check(svg.localName==='svg','Unreadable imported artwork')
@@ -444,7 +473,9 @@ const PM = (()=>{
   const parsed=await readPublication(new File([bytes],'publication.pmd'))
   check(parsed.next.pages.length===publication.pages.length,'Page count did not round trip')
   for(const [i,p] of publication.pages.entries()){
-   const page=parsed.next.pages[i],frames=p.frames.filter(f=>f.kind==='text')
+   const page=parsed.next.pages[i]
+   const frames=p.frames.filter(f=>f.kind==='text').sort((a,b)=>Number(!!a.pasteboard)-Number(!!b.pasteboard))
+   if(i)page.frames=page.frames.filter(f=>!f.pasteboard)
    check(Math.abs(page.w-p.w)<.15&&Math.abs(page.h-p.h)<.15&&frames.length===page.frames.length,'Page geometry did not round trip')
    const artwork=new DOMParser().parseFromString(page.art,'image/svg+xml')
    check(artwork.querySelectorAll('polygon,polyline,ellipse,line,path').length>=p.frames.filter(f=>['line','box','circle'].includes(f.kind)).length,'Missing graphic on re-import')
@@ -453,6 +484,9 @@ const PM = (()=>{
    for(const [j,f] of frames.entries()){
     const result=page.frames[j]
     check(['leftIndent','firstLine','rightIndent'].every(k=>Math.abs((f[k]||0)-(result[k]||0))<.051),'Paragraph indents did not round trip')
+    const stylesRead=paragraphAlignments(result)
+    const lineTexts=f.text.split('\n')
+    check(paragraphAlignments(f).every((a,n)=>!lineTexts[n]||stylesRead[n]===(a==='force'?'justify':a)),'Paragraph alignment did not round trip')
     check(result.text===f.text&&['x','y','w','h'].every(k=>Math.abs(f[k]-result[k])<.2),'Text or frame bounds did not round trip')
     for(const [k,run] of runsOf(f).entries()){
      const actual=runsOf(result)[k]

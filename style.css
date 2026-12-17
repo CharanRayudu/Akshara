@@ -252,3 +252,6 @@ section:has(#controlBar.floating),section:has(#controlBar[hidden]){grid-template
 .rulerReadout{font:11px Consolas,monospace;color:#133979;white-space:pre}
 @media(max-width:1120px){.rulerReadout:not(:empty)~#info{display:none}}
 
+.paragraphBreak{white-space:normal;font-size:0;line-height:0}
+#geometry input.livePosition{opacity:1;color:#163f88;background:#eef5ff;width:73px;appearance:textfield}
+.livePosition::-webkit-inner-spin-button{display:none}

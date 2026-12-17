@@ -96,7 +96,7 @@ function characterDialog(){
 }
 function separateCopy(f){
  const copy=structuredClone(f)
- delete copy.chain;delete copy.order;delete copy.autoflow
+ delete copy.pasteboard;delete copy.chain;delete copy.order;delete copy.autoflow
  return copy
 }
 function chainOf(f){
@@ -219,10 +219,15 @@ $('linkFrame').onclick=()=>textFlowDialog()
 // PMD correction mode keeps the original compound document and record lengths.
 // Only accept an edit if re-import reproduces every exposed page and text run.
 let sourcePMD
-function comparable(publication){
+function comparable(publication,normalizeAlignment=false){
  const copy=structuredClone(publication)
  for(const p of copy.pages)for(const f of p.frames){
   if(f.kind!=='text')continue
+  if(normalizeAlignment){
+   const lines=paragraphAlignments(f).map(a=>a==='force'?'justify':a)
+   for(const k of ['lineAlign','headingAlign','align','paragraphs','forceJustify','fitRatio'])delete f[k]
+   f.lineAlign=lines
+  }
   const runs=runsOf(f).map(r=>{
    const style={...styleOf(r),text:r.text}
    delete style.keyboard
@@ -255,7 +260,16 @@ async function reviseSource({file,original}){
  const fail='This PMD copy cannot preserve the edit. Check the layout, fonts and story lengths.'
  for(const [i,p] of trial.pages.entries())for(const [j,f] of p.frames.entries()){
   const to=wanted.pages[i]?.frames[j]?.text
-  if(f.kind!=='text'||f.text===to)continue
+  if(f.kind!=='text')continue
+  if(f.text===to){
+   const frame=wanted.pages[i].frames[j]
+   if(paragraphAlignments(f).join()!==paragraphAlignments(frame).join()){
+    if(f.cell||!f.text)throw Error(fail)
+    changes.push({f,before:f.text,to,frame,alignOnly:true})
+    f.lineAlign=paragraphAlignments(frame)
+   }
+   continue
+  }
   if(f.cell||!to)throw Error(fail)
   const before=f.text
   if(before.length===to.length)for(let k=0;k<to.length;k++){
@@ -265,13 +279,14 @@ async function reviseSource({file,original}){
   if(before.length===to.length)updateStoryText(f,to)
   else{f.text=to;if(wanted.pages[i].frames[j].runs)f.runs=structuredClone(wanted.pages[i].frames[j].runs);else delete f.runs}
  }
- if(comparable(trial)!==comparable(wanted))throw Error(fail)
+ const alignment=changes.some(c=>c.alignOnly)
+ if(comparable(trial,alignment)!==comparable(wanted,alignment))throw Error(fail)
  const bytes=new Uint8Array(await file.arrayBuffer())
  if(!changes.length)return bytes
- if(changes.some(c=>c.before.length!==c.to.length||c.before.length<4)){
+ if(alignment||changes.some(c=>c.before.length!==c.to.length||c.before.length<4)){
   const result=PM.revise(bytes,changes)
   const check=await readPublication(new File([result],file.name))
-  if(comparable(check.next)!==comparable(wanted))throw Error('The revised PMD did not pass verification. The file was left unchanged.')
+  if(comparable(check.next,alignment)!==comparable(wanted,alignment))throw Error('The revised PMD did not pass verification. The file was left unchanged.')
   return result
  }
  if(changes.length>24)throw Error('Edit at most 24 imported frames at a time.')

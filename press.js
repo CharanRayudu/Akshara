@@ -52,7 +52,10 @@ function arrange(action){
  if(!items.length)return
  change(()=>{
   const frames=page().frames
-  if(action==='remove')for(const item of items)if(item.chain)detachFrame(item)
+  if(action==='remove')for(const item of items){
+   if(item.chain)detachFrame(item)
+   if(item.pasteboard)for(const p of doc.pages)if(p!==page())p.frames=p.frames.filter(f=>f!==item)
+  }
   const rest=frames.filter(x=>!items.includes(x))
   const at=action==='front'?rest.length:action==='back'?0:action==='up'?Math.min(rest.length,frames.indexOf(items.at(-1))-items.length+2):Math.max(0,frames.indexOf(items[0])-1)
   if(action!=='remove')rest.splice(at,0,...items)
@@ -114,6 +117,10 @@ function wrapStory(body,f,p){
 }
 function wrapPage(f){return doc.pages.find(p=>p.frames.includes(f))}
 function finishFrameMove(items){
+ for(const f of items)if(f.pasteboard&&f.x<page().w&&f.y<page().h&&f.x+f.w>0&&f.y+f.h>0){
+  for(const p of doc.pages)if(p!==page())p.frames=p.frames.filter(other=>other!==f)
+  delete f.pasteboard
+ }
  if(items.some(f=>f.wrap)){reflowAll();render()}
  else if(items.some(f=>f.chain)){reflowAll();render()}
  else{thumbs();layoutBoard()}

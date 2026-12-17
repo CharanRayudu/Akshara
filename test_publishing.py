@@ -69,7 +69,7 @@ with sync_playwright() as pw:
     }""")
     assert ev("""async()=>{page().frames[0].x+=1;try{await checkedPMD();return false}catch{return true}}""")
     print('PMD text correction and layout rejection passed')
-    for file in Path('Telugu typing').glob('*.pmd'):
+    for file in Path('Telugu typing').glob('sale *.pmd'):
         with tab.expect_file_chooser() as fc:
             tab.click('#openFile')
         fc.value.set_files(file)

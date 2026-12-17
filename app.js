@@ -46,11 +46,18 @@ function draw(p,interactive=false,isMaster=false){
  if(interactive)root.classList.add('working')
  root.style.width=p.w+'px';root.style.height=p.h+'px'
  if(p.master&&!isMaster&&(!interactive||view.masters))drawMaster(root,p)
+ if(interactive&&p.boardArt){
+  const img=el('img','boardArt')
+  const expanded=p.boardArt.replace(/viewBox="[^"]*"/,'viewBox="'+[-3*p.w,-3*p.h,7*p.w,7*p.h].join(' ')+'"')
+  img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(expanded)
+  Object.assign(img.style,{position:'absolute',width:'700%',height:'700%',left:'-300%',top:'-300%',pointerEvents:'none'})
+  root.append(img)
+ }
  if(p.art){
   const img=el('img','');img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(p.art);img.style.position='absolute';root.append(img)
  }
  p.frames.forEach((f,i)=>{
-  if((f.nonprinting||hiddenLayer(f))&&!interactive)return
+  if((f.pasteboard||f.nonprinting||hiddenLayer(f))&&!interactive)return
   const node=el('div','frame'),body=el('div','body')
   position(node,f);root.append(node);node.append(body)
   if(f.angle)node.style.transform='rotate('+f.angle+'deg)'
@@ -157,7 +164,7 @@ function controls(){
  $('type').textContent=f?f.kind+' frame · pt'+(f.chain?' · Linked '+(f.order+1):''):'Select a frame'
  $('typography').hidden=f?.kind!=='text'
  $('scaleInfo').textContent=f?.fitRatio?'PMD text fitted to '+Math.round(f.fitRatio*100)+'%':''
- if(!f)return
+ if(!f){$('x').value=$('y').value='';return}
  if(f.kind==='text'&&$('anuFont').querySelector('option')&&anu.fonts.has(f.font))$('anuFont').value=f.font
  for(const k of ['x','y','w','h','font','size','leading','align','direction','color']){
   $(k).value=f[k]??({leading:1.4,align:'left',direction:'auto',color:'#000000'}[k]||'')
@@ -172,7 +179,7 @@ function thumbs(){
   const ratio=Math.min(86/p.w,125/p.h)
   small.style.transform='scale('+ratio+')';wrap.style.width=p.w*ratio+'px';wrap.style.height=p.h*ratio+'px'
   wrap.append(small);btn.append(wrap,String(i+1))
-  if(p.emptyImport&&!p.frames.length){
+  if(p.emptyImport&&!p.frames.some(f=>!f.pasteboard)){
    btn.append(' · Check');btn.title='No content recovered from this page'
   }
   btn.onclick=()=>{trackVisit(i);index=i;sel=-1;render();note(btn.title||'Page '+(i+1))};$('pages').append(btn)
@@ -201,7 +208,7 @@ window.onresize=fit
 $('guides').onclick=()=>{$('guides').classList.toggle('on',guide=!guide);render()}
 function change(fn){remember();fn();render()}
 for(const k of ['x','y','w','h']){
- const label=el('label',''),input=el('input','');input.type='number';input.id=k;label.append(k.toUpperCase(),input);$('geometry').append(label)
+ const label=el('label',''),input=el('input','');input.type='number';input.step='any';input.id=k;label.append(k.toUpperCase(),input);$('geometry').append(label)
 }
 for(const k of ['x','y','w','h','font','size','leading','align','direction','color']){
  $(k).onchange=()=>change(()=>{
@@ -325,6 +332,15 @@ async function readPublication(file){
   m.page.frames.every(f=>f&&(!f.src||/^data:image\/(png|jpeg|webp);base64,/.test(f.src)))
  )))throw Error('Invalid master pages')
  const repaired=next.pages.map(recoverTable).some(Boolean)
+ const board=next.pages[0].pasteboard
+ if(board){
+  delete next.pages[0].pasteboard
+  for(const f of board.frames)f.pasteboard=true
+  for(const p of next.pages){
+   p.frames.push(...board.frames)
+   if(board.art&&/<(?:svg:)?(?:polygon|rect|ellipse|path|line|image)\b/.test(board.art))p.boardArt=board.art
+  }
+ }
  const adapted=prepareLayouts(next)
  const fitted=await fitStories(next,repaired||adapted||!/\.akshara$/i.test(file.name))
  return {next,fitted}
@@ -340,7 +356,7 @@ async function openPublication(file){
  newTab(next,true);sourcePMD=origin
  rememberFile(file);lastSaved=structuredClone(next);savedOwner=doc
  dirty=false;paintTabs()
- const empty=doc.pages.flatMap((p,i)=>p.emptyImport&&!p.frames.length?[i+1]:[])
+ const empty=doc.pages.flatMap((p,i)=>p.emptyImport&&!p.frames.some(f=>!f.pasteboard)?[i+1]:[])
  const summary=/\.akshara$/i.test(file.name)?'Publication opened':'PMD imported · '+fitted+' frames resized to fit'
  note(summary+(empty.length?' · No content recovered on page '+empty.join(', '):' · Check layout'))
 }

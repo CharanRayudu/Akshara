@@ -32,6 +32,15 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
         tab.context.set_offline(True)
         ev=tab.evaluate
         assert tab.locator('header .commandIcon').count()==29
+        ev("menus.Help.find(entry=>entry[0]==='About Akshara')[1]()")
+        assert '0.7.1' in tab.inner_text('#contents h2')
+        ev("$('popup').close()")
+        x,y=ev("()=>{let r=$('sheet').getBoundingClientRect();return [r.left+75,r.top+75]}")
+        tab.mouse.move(x,y)
+        xy=ev("[$('x').value,$('y').value]")
+        tab.mouse.move(x+45,y+30)
+        assert all(xy[i]!=ev("[$('x').value,$('y').value]")[i] for i in range(2))
+        print('About version and live X/Y passed')
         tab.click('#addText')
         kb=tab.keyboard
         kb.type('Testing space')
@@ -166,6 +175,23 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
                 tab.wait_for_timeout(80)
             assert ev("doc.pages[0].frames[0]?.text==='Akshara PMD offline Adobe' && doc.pages[1].frames[0].text==='Page two'")
             print('Adobe 7 return marker confirmed offline')
+        if len(sys.argv)>4:
+            with tab.expect_file_chooser() as fc:
+                tab.click('#openFile')
+            fc.value.set_files(str(Path(sys.argv[4]).resolve()))
+            tab.locator('#pages button').nth(16).wait_for(timeout=30000)
+            tab.locator('#pages button').nth(10).click()
+            assert ev("doc.pages.length===17&&page().frames.filter(f=>f.text.includes('WITNESS')).length>=3")
+            assert ev("page().frames.some(f=>f.pasteboard&&f.x>page().w&&f.text.length===848)")
+            assert ev("""async()=>{
+                const f=doc.pages[3].frames[0]
+                f.lineAlign=paragraphAlignments(f);f.lineAlign[1]='right'
+                const bytes=await checkedPMD()
+                const {next}=await readPublication(new File([bytes],'update.pmd'))
+                return next.pages.length===17 && paragraphAlignments(next.pages[3].frames[0])[1]==='right' &&
+                  next.pages[10].frames.some(f=>f.pasteboard&&f.text.length===848)
+            }""")
+            print('Offline 17-page native save, paragraph edit, witnesses and shared pasteboard passed')
         ev('dirty=false')
     finally:
         if proc.poll() is None:

@@ -101,6 +101,7 @@ fn stories(stream: &str, anu: &Anu) -> Result<Vec<Vec<Value>>> {
             pages.push(vec![]);
             continue;
         }
+        if a.first() == Some(&"pasteboard") { continue; }
         let page = pages.last_mut().context("Missing page")?;
         match a.first().copied() {
             Some("box") if a.len() >= 5 => {
@@ -167,7 +168,8 @@ pub fn convert(root: &Path, data: &[u8], anu: &Anu) -> Result<Value> {
             "Damaged, encrypted or unsupported PageMaker file"
         ),
     }
-    let mut frames = stories(&fs::read_to_string(dir.join("text"))?, anu)?.into_iter();
+    let text = fs::read_to_string(dir.join("text"))?;
+    let mut frames = stories(&text, anu)?.into_iter();
     let xml = fs::read_to_string(dir.join("art"))?;
     let mut pages = vec![];
     // Ignore the converter's XHTML doctype without enabling DTD processing.
@@ -194,5 +196,10 @@ pub fn convert(root: &Path, data: &[u8], anu: &Anu) -> Result<Value> {
         !pages.is_empty() && frames.next().is_none(),
         "No matching PMD pages"
     );
+    if text.lines().any(|line| line == "AK pasteboard") {
+        ensure!(pages.len() > 1, "Missing page directory");
+        let board = pages.pop().unwrap();
+        pages[0]["pasteboard"] = board;
+    }
     Ok(Value::Array(pages))
 }

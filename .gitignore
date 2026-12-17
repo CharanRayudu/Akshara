@@ -49,6 +49,7 @@ __pycache__/
 !/libpagemaker-0.0.5/src/lib/
 /libpagemaker-0.0.5/src/lib/*
 !/libpagemaker-0.0.5/src/lib/PMDCollector.cpp
+!/libpagemaker-0.0.5/src/lib/PMDParser.cpp
 !/languages/
 /languages/*
 !/languages/NotoSans*.ttf

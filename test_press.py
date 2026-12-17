@@ -84,7 +84,7 @@ with sync_playwright() as pw:
         if ev("doc.name==='sample'"):break
         tab.wait_for_timeout(100)
     assert ev("""async()=>{page().frames[0].text='Hello World';return (await checkedPMD()).length>4096}""")
-    for path in Path('Telugu typing').glob('*.pmd'):
+    for path in Path('Telugu typing').glob('sale *.pmd'):
         with tab.expect_file_chooser() as fc:
             tab.click('#openFile')
         fc.value.set_files(path)

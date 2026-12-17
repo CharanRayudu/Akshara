@@ -318,7 +318,7 @@ function configureMenus(m){
  const type=(key,entries)=>entries.map(([name,value])=>[name,()=>formatText(key,value)])
  const preset=(key,entries)=>entries.map(value=>[value+'%',()=>modify({[key]:value},true)])
  const arrangeMenu=old.Element.slice(10,14)
- const align=['left','center','right','justify','Force Justify'].map(a=>[a,()=>modify({align:a==='Force Justify'?'justify':a,forceJustify:a==='Force Justify'},true)])
+ const align=['left','center','right','justify','Force Justify'].map(a=>[a,()=>alignParagraphs(a==='Force Justify'?'force':a)])
  const fonts=()=>Array.from(new Set([...Array.from($('fonts').options,o=>o.value),...anu.fonts.keys()])).map(f=>[f,()=>formatText('font',f)])
  const pdf=['Export PDF via Print…','printDoc'],html=['Export HTML…',exportHTML]
  m.File=[...old.File.slice(0,2),branch('Recent Publications',()=>recent.length?recent.map(f=>[f.name,()=>openPublication(f).catch(e=>alert(e.message))]):[['Open…','openFile']]),
@@ -592,12 +592,29 @@ $('info').before(rulerReadout)
 $('desk').addEventListener('pointermove',e=>{
  const b=$('sheet').getBoundingClientRect(),{points,tick}=rulerGrid()
  const x=((e.clientX-b.left)/scale-view.zeroX)/points,y=((e.clientY-b.top)/scale-view.zeroY)/points
+ // Mirror the pointer in the control palette. Only explicit field edits move frames.
+ if(!e.buttons){
+  for(const [id,v] of [['x',x],['y',y]]){
+   const field=$(id)
+   if(document.activeElement!==field){
+    field.value=v.toFixed(4);field.title='Pointer · '+rulerUnit
+    field.classList.add('livePosition')
+   }
+  }
+ }
  rulerReadout.textContent='X '+x.toFixed(4)+'  Y '+y.toFixed(4)+' '+rulerUnit+'  ·  Δ '+tick+' '+rulerUnit
  $('hRule').style.setProperty('--cursor',e.clientX-$('hRule').getBoundingClientRect().left+'px')
  $('vRule').style.setProperty('--cursor',e.clientY-$('vRule').getBoundingClientRect().top+'px')
  if(e.buttons)rulerMarks()
 })
 $('desk').addEventListener('pointerleave',()=>{
+ for(const id of ['x','y']){
+  const field=$(id)
+  if(field.classList.contains('livePosition')){
+   field.value=current()?.[id]??'';field.title='Frame position · pt'
+   field.classList.remove('livePosition')
+  }
+ }
  rulerReadout.textContent=''
  for(const id of ['hRule','vRule'])$(id).style.removeProperty('--cursor')
 })

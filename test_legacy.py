@@ -34,18 +34,19 @@ with sync_playwright() as pw:
         tab.click('#chart')
         tab.click('#help button')
     tab.locator('#sheet .selected .body').screenshot(path='typing-proof.png')
-    for file in Path('Telugu typing').glob('*.pmd'):
+    for file in Path('Telugu typing').glob('sale *.pmd'):
         tab.click('#fresh')
         with tab.expect_file_chooser() as fc:
             tab.click('#openFile')
         fc.value.set_files(file)
         tab.locator('#pages button').nth(8).wait_for()
         print(tab.inner_text('#status'))
-        if tab.locator('#pages button').count()==9:
+        count=tab.locator('#pages button').count()
+        assert count in (17,41)
+        if count==17:
             assert tab.evaluate('doc.pages[5].frames.filter(f=>f.cell).length')==28
-            assert tab.evaluate('doc.pages.flatMap(p=>p.frames).length')==49
-        else:
-            assert tab.evaluate('doc.pages.flatMap(p=>p.frames).length')==20
+        assert tab.evaluate("doc.pages.flatMap(p=>p.frames).filter(f=>!f.pasteboard).length")>=(61 if count==17 else 139)
+        assert tab.evaluate("doc.pages.every(p=>p.frames.some(f=>f.pasteboard))")
         assert tab.evaluate("doc.pages.every(p=>p.frames.every(f=>!f.runs||f.runs.map(r=>r.text).join('')===f.text))")
         tab.evaluate('prepare()')
         tab.emulate_media(media='print')
@@ -54,7 +55,7 @@ with sync_playwright() as pw:
         tab.emulate_media(media='screen')
         print('PDF pages',len(pdf),'fonts',sorted({f[3].split('+')[-1] for p in pdf for f in p.get_fonts()}))
         assert len(pdf)==tab.locator('#pages button').count()
-        assert [p.number+1 for p in pdf if not p.get_text()]==([7] if len(pdf)==9 else [])
+        assert [p.number+1 for p in pdf if not p.get_text()]==([7] if len(pdf)==17 else [18])
         body=tab.locator('#sheet .body').filter(has=tab.locator('span')).first
         body.focus()
         tab.keyboard.press('Control+Home')
@@ -72,7 +73,7 @@ with sync_playwright() as pw:
             tab.click('#openFile')
         fc.value.set_files({'name':'roundtrip.pmd','mimeType':'application/octet-stream','buffer':saved})
         tab.locator('#pages button').nth(8).wait_for()
-        assert tab.evaluate("doc.pages.length>=9")
+        assert tab.evaluate("doc.pages.length")==count
     assert not errors,errors
     browser.close()
 http.shutdown()

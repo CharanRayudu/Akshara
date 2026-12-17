@@ -36,6 +36,12 @@ Select **Anu 6 · Apple** or **Anu 6 · DOE Phonetic** before adding a new text 
 
 The editor reads four Telugu, four Kannada, five Tamil and one Hindi legacy key table when present. The numeric layouts and Modular and Roma are experimental. Confirm that you have the right fonts for each script. Loading a font does not establish script coverage. Extended combinations and full composition behavior are unverified. No background key capture is used.
 
+## Paragraphs and pasteboard
+
+Use the text tool and place the caret in a paragraph or select several paragraphs. Choose alignment in the palette or Type → Alignment. Enter starts a new paragraph. Automatically wrapped lines share the paragraph alignment. With the pointer tool, alignment applies to the whole frame.
+
+The control palette X and Y fields track the pointer in ruler units. Leave the canvas to edit selected frame coordinates in points. Ctrl+Shift+0 shows the pasteboard. Imported shared pasteboard objects are visible across pages and excluded from printing.
+
 ## Multiple publications and indents
 
 Open each file in the same window using File → Open. Tabs are numbered so you can distinguish two copies with the same name. Switch with Ctrl+Tab or Ctrl+Shift+Tab. Each tab keeps its own undo history. Use the pointer for whole frames and the text tool for selected characters. Ctrl+C and Ctrl+V work between tabs.
@@ -53,15 +59,15 @@ The top menu, two-column toolbox, rulers, page controls, palettes and pasteboard
 
 REA had no original application available. Its PE inspection confirmed the local x64 converter uses librevenge and librevenge-stream. No Adobe or Anu binaries were included.
 
-- The modified libpagemaker collector returns text bytes, geometry and style runs separately from artwork. Import preserves mixed fonts and CR line breaks. Alignment uses the first paragraph. Text may be reduced to fit the source bounds. Select a frame to check its fit percentage. Select characters before applying font, size, color, bold, italic or underline. At a caret those settings apply to new typing. With a frame selected using the arrow they apply to the frame. Alignment and leading are frame-wide. Graphics remain an SVG background. Matching ruled tables with five columns and a total can be split into editable cells. Check every cell against the source before relying on an export.
+- The modified libpagemaker collector returns text bytes, geometry and style runs separately from artwork. Import preserves mixed fonts and CR line breaks. Each paragraph has its own alignment. Text may be reduced to fit the source bounds. Select a frame to check its fit percentage. Select characters before applying font, size, color, bold, italic or underline. At a caret those settings apply to new typing. With a frame selected using the arrow they apply to the frame. Leading applies to the frame. Graphics remain an SVG background. Matching ruled tables with five columns and a total can be split into editable cells. Check every cell against the source before relying on an export.
 - Verify layout, page order, blank pages, linked graphics and spelling against original prints. PMD creation has limits. PageMaker compatibility and automatic Unicode conversion are incomplete. The importer targets PageMaker 6–7 with a 128 MB and 30 second limit.
-- Run python test_studio.py for the public fixture or python test_legacy.py with the two local test publications, Playwright, PyMuPDF and Chrome installed. Both private documents passed edit, save, reopen and PDF page count checks. The nine-page import has no recovered content on page 7. Treat exports as proofs.
+- Run python test_studio.py for the public fixture or python test_legacy.py with the two local test publications, Playwright, PyMuPDF and Chrome installed. Both private documents passed edit, save, reopen and PDF page count checks. The converter now reads split page directories with 17 and 41 pages. Pages 7 and 18 respectively have no page-local content. Treat exports as proofs.
 
 ## Building from the project workspace
 
 The public repository excludes private publications, signing keys, Adobe software and licensed Anu files. For a Windows x64 build, install Rust with the x86_64-pc-windows-gnu target and MSYS2 UCRT64 GCC with windres. Put UCRT64 on PATH. Set CARGO_HOME to your Cargo directory. Install Boost and librevenge with headers, import libraries and runtime DLLs in the workspace ucrt64 directory, including their dependencies. The installer also expects their license files under ucrt64/share/licenses.
 
-Extract the included libpagemaker-0.0.5.tar.xz into the root, preserving the tracked modified collector (restore it with git restore libpagemaker-0.0.5/src/lib/PMDCollector.cpp after extraction on a clean checkout). Run .\build.ps1 to produce ucrt64/bin/pmd2svg.exe. Run .\build-rust.ps1 with the GNU toolchain active, then python test_tabs.py with Python Playwright and Chrome installed. The optional installer build requires the separately licensed resources listed in build-installer.ps1.
+Extract the included libpagemaker-0.0.5.tar.xz into the root, preserving the tracked parser and collector (restore both with git restore libpagemaker-0.0.5/src/lib/PMDCollector.cpp libpagemaker-0.0.5/src/lib/PMDParser.cpp after extraction on a clean checkout). Run .\build.ps1 to produce ucrt64/bin/pmd2svg.exe. Run .\build-rust.ps1 with the GNU toolchain active, then python test_tabs.py with Python Playwright and Chrome installed. The optional installer build requires the separately licensed resources listed in build-installer.ps1.
 
 Close the Rust app before rebuilding. Run .\build-rust.ps1 in PowerShell. The project-local Rust GNU toolchain uses MSYS2 UCRT64 and the locked Cargo dependencies. To run tests, dot-source the build script to set the environment, then run cargo test --release -- --include-ignored with the original test publications present. The older Python editor remains available separately via python studio.py.
 

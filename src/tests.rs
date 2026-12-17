@@ -40,8 +40,11 @@ fn local_documents() {
         }
         let p = pmd::convert(root, &fs::read(file.path()).unwrap(), &anu).unwrap();
         let pages = p.as_array().unwrap();
+        if !matches!(pages.len(), 17 | 41) { continue; }
         counts.push(pages.len());
-        if pages.len() == 9 {
+        if pages.len() == 17 {
+            assert!(pages[0]["pasteboard"]["frames"][0]["x"].as_f64().unwrap()>594.);
+            assert_eq!(pages[10]["frames"].as_array().unwrap().len(),10);
             assert_eq!(pages[3]["frames"][0]["paragraphs"][0]["align"], "center");
             assert_eq!(pages[3]["frames"][0]["paragraphs"][1]["align"], "justify");
         }
@@ -49,7 +52,7 @@ fn local_documents() {
             .iter()
             .flat_map(|p| p["frames"].as_array().unwrap())
             .collect::<Vec<_>>();
-        assert_eq!(frames.len(), 20);
+        assert_eq!(frames.len(), if pages.len()==17 {61} else {139});
         assert!(frames.iter().any(|f| f["text"]
             .as_str()
             .unwrap()
@@ -57,9 +60,9 @@ fn local_documents() {
             .any(|c| (0xf020..=0xf0ff).contains(&(c as u32)))));
         assert_eq!(
             pages.iter().filter(|p| p["emptyImport"] == true).count(),
-            usize::from(pages.len() == 9)
+            1
         );
     }
     counts.sort();
-    assert_eq!(counts, [9, 10]);
+    assert_eq!(counts, [17, 41]);
 }

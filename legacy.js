@@ -82,7 +82,24 @@ function paintStory(body,f,wrapSource=wrapPage(f)){
    textStyle(span,r,ratio);parent.append(span)
   }
  }
- if(f.headingAlign&&f.text.includes('\n')){
+ if(f.lineAlign||f.paragraphs?.length>1&&!f.cell){
+  const alignments=paragraphAlignments(f),lines=f.text.split('\n')
+  let pos=0
+  body.style.textIndent='0'
+  lines.forEach((line,i)=>{
+   const row=el('div','storyParagraph'),align=alignments[i]||f.align||'left'
+   row.style.textAlign=align==='force'?'justify':align
+   row.style.textAlignLast=align==='force'?'justify':'auto'
+   row.style.textIndent=(f.firstLine||0)+'px'
+   append(row,sliceRuns(f,pos,pos+line.length))
+   if(!line)row.append(document.createElement('br'))
+   if(i+1<lines.length){
+    const sep=el('span','paragraphBreak')
+    sep.textContent='\n';row.append(sep)
+   }
+   body.append(row);pos+=line.length+1
+  })
+ }else if(f.headingAlign&&f.text.includes('\n')){
   const boundary=f.text.indexOf('\n')+1
   const heading=el('span','storyHeading')
   heading.style.textAlign=f.headingAlign
@@ -134,8 +151,10 @@ async function fitStories(publication,importing){
  document.body.append(probe)
  let fitted=0
  try{
+  const seen=new Set()
   for(const p of publication.pages)for(const f of p.frames){
-   if(!f.imported)continue
+   if(!f.imported||seen.has(f))continue
+   seen.add(f)
    const body=el('div','body')
    probe.style.width=f.w+'px';probe.style.height=f.h+'px'
    body.style.lineHeight=f.leading;body.style.textAlign=f.align

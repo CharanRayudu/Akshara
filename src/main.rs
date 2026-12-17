@@ -69,7 +69,7 @@ fn run() -> Result<()> {
         // Enable pinch delivery. The editor cancels viewport zoom and scales the sheet.
         .with_hotkeys_zoom(true)
         .with_initialization_script(format!(
-            "window.aksharaDesktop=true;window.initialPage={initial_page}"
+            "window.aksharaDesktop=true;window.aksharaVersion='{}';window.initialPage={initial_page}", env!("CARGO_PKG_VERSION")
         ))
         .with_asynchronous_custom_protocol("akshara".into(), move |_, req, responder| {
             let state = Arc::clone(&state);
