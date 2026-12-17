@@ -99,6 +99,9 @@ with sync_playwright() as pw:
         group=tab.locator('#menus details').nth(i)
         group.locator('summary').click()
         group.locator('button').nth(j).click()
+        if menu=='File' and name.startswith('Save'):
+            check('!savingPMD')
+            assert not ev("document.querySelector('#popup').open"),ev("document.querySelector('#contents').textContent")
         if ev('!flyout.hidden'):
             assert tab.locator('.flyout button').count()>0,name
             ev('closeMenus()')
