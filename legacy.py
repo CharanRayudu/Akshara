@@ -104,6 +104,7 @@ def make_frame(box):
         frame['paragraphs']=box['paragraphs']
     if len(runs)>1:
         frame['runs'] = runs
+    if box.get('angle'): frame['angle']=box['angle']
     return frame
 
 
@@ -119,6 +120,7 @@ def stories(stream):
             box = dict(geometry=list(map(float,args[:4])),raw=bytes.fromhex(args[4] if len(args)>4 else ''),
                        runs=[],align='left',paragraphs=[])
             pages[-1].append(box)
+        elif kind == 'angle': box['angle']=float(args[0])
         elif kind == 'para':
             align = {'1':'right','2':'center','3':'justify','4':'justify'}.get(args[1],'left')
             if not box['paragraphs']:

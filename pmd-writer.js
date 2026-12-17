@@ -126,9 +126,70 @@ const PM = (()=>{
   f.x+=(f.w-width*ratio)/2;f.y+=(f.h-height*ratio)/2;f.w=width*ratio;f.h=height*ratio
   f.bitmap={header,pixels}
  }
+ // Render the path subset of embedded Enhanced Metafiles without executing
+ // native metafile commands. Keep the original records intact on PMD save.
+ function emfPreview(bytes,uri){
+  const dv=view(bytes),c=document.createElement('canvas')
+  const width=l(bytes,16)+1,height=l(bytes,20)+1
+  if(width>2048||height>2048||bytes.length>4000000)return uri
+  c.width=width;c.height=height
+  const g=c.getContext('2d'),objects=new Map()
+  let depth=0,painted=false
+  g.lineJoin='round'
+  for(let a=0;a+8<=bytes.length;){
+   const type=l(bytes,a),n=l(bytes,a+4)
+   if(n<8||a+n>bytes.length||n%4)return uri
+   const uint=i=>l(bytes,a+i),int=i=>uint(i)|0
+   const color=i=>'rgb('+Array.from(bytes.slice(a+i,a+i+3)).join(',')+')'
+   if(type===14)break
+   if(type===33){if(++depth>64)return uri;g.save()}
+   if(type===34&&depth){g.restore();depth--}
+   if(type===36&&n>=36){
+    const m=Array.from({length:6},(_,j)=>dv.getFloat32(a+8+j*4,true))
+    if(m.some(x=>!Number.isFinite(x)))return uri
+    if(uint(32)===1)g.resetTransform()
+    else g.transform(...m)
+   }
+   if(type===39&&n>=24)objects.set(uint(8),{fillStyle:uint(12)===1?'transparent':color(16)})
+   if(type===95&&n>=48)objects.set(uint(8),{strokeStyle:color(40),lineWidth:uint(32)||1})
+   if(type===40&&n>=12)objects.delete(uint(8))
+   if(type===37&&n>=12){
+    const id=uint(8)
+    if(objects.has(id))Object.assign(g,objects.get(id))
+    else if(id===0x80000005)g.fillStyle='transparent'
+    else if(id===0x80000008)g.strokeStyle='transparent'
+    else if(id===0x80000000)g.fillStyle='white'
+   }
+   if(type===59)g.beginPath()
+   if(type===61)g.closePath()
+   if(type===27&&n>=16)g.moveTo(int(8),int(12))
+   if(type===54&&n>=16)g.lineTo(int(8),int(12))
+   if(type===62||type===63){g.fill('evenodd');painted=true}
+   if(type===64||type===63){g.stroke();painted=true}
+   if([86,87,88,89].includes(type)&&n>=28){
+    const count=uint(24)
+    if(count*4+28>n||count>65535)return uri
+    const xy=j=>dv.getInt16(a+28+j*2,true)
+    if(type<88)g.beginPath()
+    for(let j=0;j<count;j++){
+     const k=2*j
+     if(type===88){
+      if(j+2>=count)return uri
+      g.bezierCurveTo(...Array.from({length:6},(_,z)=>xy(k+z)));j+=2
+     }else if(!j&&type<88)g.moveTo(xy(k),xy(k+1))
+     else g.lineTo(xy(k),xy(k+1))
+    }
+    if(type===86){g.closePath();g.fill('evenodd')}
+    if(type<88){g.stroke();painted=true}
+   }
+   a+=n
+  }
+  return painted?c.toDataURL():uri
+ }
  function decodeRaster(uri){
   if(!uri.startsWith('data:image/tiff;base64,'))return uri
   const bytes=Uint8Array.from(atob(uri.split(',')[1]),c=>c.charCodeAt(0))
+  if(bytes.length>=88&&l(bytes,0)===1&&l(bytes,40)===0x464d4520)return emfPreview(bytes,uri)
   if(bytes.length<160||u(bytes,0)!==0x4949||u(bytes,2)!==42||l(bytes,4)!==8||u(bytes,8)!==10||l(bytes,78)!==160)return uri
   const width=l(bytes,18),height=l(bytes,30)
   if(!width||!height||width*height>2100000||width*height*3+160!==bytes.length)return uri
@@ -295,32 +356,94 @@ const PM = (()=>{
  function revise(bytes,changes){
   const base=stream(bytes),offsets=records(base)
   const table=offsets.map(i=>base.slice(i,i+16))
-  const {put,finish}=builder(base,table)
-  for(const {before,frame,alignOnly,move} of changes){
-   const pattern=raw(before),replacement=encodeText(frame)
-   const hits=table.flatMap((r,i)=>r[1]===13&&u(r,2)===pattern.length&&pattern.every((v,k)=>base[l(r,4)+k]===v)?[i]:[])
-   check(hits.length===1,'Story is split across records or has more than one match')
-   const id=hits[0]
-   const blocks=table.filter(r=>r[1]===26)
-   const refs=blocks.flatMap(r=>Array.from({length:u(r,2)},(_,i)=>l(r,4)+36*i)).filter(off=>u(base,off+4)===id)
-   check(refs.length===1,'Shared story')
-   const block=refs[0],diff=replacement.length-pattern.length
-   if(move){
-    const blockId=l(base,block+32),matches=[]
-    for(const rec of table)if(rec[1]===25){
-     for(let j=0;j<u(rec,2);j++){
-      const off=l(rec,4)+258*j
-      if(base[off]===1&&l(base,off+32)===blockId)matches.push(off)
-     }
+  // Preserve the native directory tree. PageMaker also keeps a saved
+  // directory and recovery metadata in the header. Flattening just the
+  // current directory can make Adobe reopen stale text after recovery.
+  const extra=[]
+  let next=base.length
+  function put(id,type,count,data){
+   const at=offsets[id],r=table[id]
+   check(r&&r[1]===type&&count<=65535,'Invalid imported record')
+   if(count===u(r,2)){
+    base.set(data,l(r,4))
+    return
+   }
+   w(base,at+2,count);d(base,at+4,next)
+   const part=new Uint8Array(pad(data.length,64))
+   part.set(data);extra.push(part);next+=part.length
+  }
+  function finish(){
+   if(extra.length){
+    d(base,22,next);d(base,26,next)
+   }
+   // Finalize the rewritten stream as a saved publication. The old session
+   // directory would otherwise override the revised records on Adobe reopen.
+   if(base[8]===0x22&&base[16]===7&&l(base,30)){
+    base[8]=0x23;base[16]=4;d(base,30,0);base[64]=1
+   }
+   return compound(join([base,...extra]))
+  }
+  // Some PageMaker pages have a directory of 10-byte subrecords, rather
+  // than one contiguous array of shapes. Resolve both layouts by block ID.
+  function entries(type,size){
+   const out=[]
+   const add=(at,n)=>{
+    check(at+n*size<=base.length&&out.length+n<=100000,'Invalid record bounds')
+    for(let i=0;i<n;i++)out.push(at+size*i)
+   }
+   for(const r of table){
+    const off=l(r,4),n=u(r,2)
+    if(r[1]===type)add(off,n)
+    if(r[1]===1)for(let j=0;j<n;j++){
+     const sub=off+10*j
+     if(base[sub+1]===type)add(l(base,sub+4),u(base,sub+2))
     }
+   }
+   return out
+  }
+  const blocks=entries(26,36),shapes=entries(25,258).filter(at=>base[at]===1)
+  const transforms=entries(40,26).map(at=>base.slice(at,at+26))
+  let transformsChanged=false
+  // Match against the unedited stream, including when a text patch and a
+  // geometry update refer to the same original frame.
+  const initial=base.slice()
+  for(const {before,frame,alignOnly,geometry,source} of [...changes].sort((a,b)=>Number(!!b.geometry)-Number(!!a.geometry))){
+   const pattern=raw(before),replacement=encodeText(frame)
+   const hits=table.flatMap((r,i)=>r[1]===13&&u(r,2)===pattern.length&&pattern.every((v,k)=>initial[l(r,4)+k]===v)?[i]:[])
+   let candidates=blocks.filter(off=>hits.includes(u(base,off+4)))
+   const linked=off=>shapes.filter(at=>l(base,at+32)===l(base,off+32))
+   if(candidates.length>1&&source)candidates=candidates.filter(off=>linked(off).some(at=>
+    Math.abs(view(initial).getInt16(at+6,true)/20-source.x)<.06&&
+    Math.abs(view(initial).getInt16(at+8,true)/20-source.y)<.06))
+   check(candidates.length===1,'Cannot identify a unique native story')
+   const block=candidates[0],id=u(base,block+4),diff=replacement.length-pattern.length
+   check(blocks.filter(off=>u(base,off+4)===id).length===1,'Shared story')
+   if(geometry){
+    const matches=linked(block)
     check(matches.length===1,'Cannot identify a unique text frame')
-    const at=matches[0]
-    check([0,free].includes(l(base,at+28)),'Transformed frame')
-    for(let j=0;j<4;j++){
-     const off=at+6+2*j
-     const n=view(base).getInt16(off,true)+Math.round(move[j%2]*20)
-     check(n>=-32768&&n<=32767,'Frame outside PMD coordinates')
-     w(base,off,n)
+    const at=matches[0],oldId=l(base,at+28)
+    const signed=(a,i,z)=>{const q=Math.round(z);check(q>=-32768&&q<=32767,'Frame outside PMD coordinates');w(a,i,q)}
+    const angle=frame.angle||0,r=angle*Math.PI/180,c=Math.cos(r),s=Math.sin(r)
+    const width=frame.w*20,height=frame.h*20
+    const cx=(frame.x+frame.w/2-geometry.w/2)*20,cy=(frame.y+frame.h/2-geometry.h/2)*20
+    const dx=(Math.abs(width*c)+Math.abs(height*s))/2,dy=(Math.abs(width*s)+Math.abs(height*c))/2
+    if(source.angle){
+     const old=transforms.find(tr=>l(tr,22)===oldId)
+     check(old&&!l(old,4),'Unsupported text skew')
+    }else{
+     check([0,free].includes(oldId),'Transformed frame')
+     check(Math.abs(view(base).getInt16(at+6,true)/20-source.x)<.06&&Math.abs(view(base).getInt16(at+8,true)/20-source.y)<.06,'Spread or grouped coordinates')
+    }
+    ;[cx-dx,cy-dy,cx+dx,cy+dy].forEach((v,j)=>signed(base,at+6+2*j,v))
+    if(angle){
+     const tr=new Uint8Array(26),key=transforms.reduce((a,t)=>Math.max(a,l(t,22)),0)+1
+     d(tr,0,Math.round(-angle*1000))
+     ;[-width/2,-height/2,width/2,height/2,cx-(width*c-height*s)/2,cy-(width*s+height*c)/2].forEach((v,j)=>signed(tr,10+2*j,v))
+     d(tr,22,key);transforms.push(tr);transformsChanged=true;d(base,at+28,key)
+    }else d(base,at+28,free)
+    if(frame.w!==source.w){
+     const info=table[u(base,block)]
+     if(info?.[1]===27&&u(info,2)===1)w(base,l(info,4)+10,width)
     }
     continue
    }
@@ -375,6 +498,11 @@ const PM = (()=>{
     check(updated,'Edit crosses a formatting boundary')
    }
    put(id,13,replacement.length,replacement)
+  }
+  if(transformsChanged){
+   const slot=table.findIndex(r=>r[1]===40)
+   check(slot>=0&&table.filter(r=>r[1]===40).length===1,'Unsupported transform directory')
+   put(slot,40,transforms.length,join(transforms))
   }
   return finish()
  }

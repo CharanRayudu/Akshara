@@ -49,14 +49,14 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
         assert startup.with_suffix('.pmd.bak').read_bytes()==sample
         ev("""async()=>await openNative('/recent-pmd',{headers:{'X-Destination':destination}})""")
         assert ev("page().frames[0].text==='Hallo'")
-        ev("change(()=>page().frames[0].angle=23)")
+        ev("change(()=>page().frames[0].nonprinting=true)")
         ev("async()=>await savePmdCopy(false)")
         assert ev("dirty&&$('popup').open") and startup.read_bytes()==saved
         ev("$('popup').close();dirty=false;newTab({name:'Untitled',pages:[blank()]})")
         print('Native Ctrl+S, backup, recent-file reload and blocked unsafe overwrite passed')
         assert tab.locator('header .commandIcon').count()==29
         ev("menus.Help.find(entry=>entry[0]==='About Akshara')[1]()")
-        assert '0.7.3' in tab.inner_text('#contents h2')
+        assert '0.7.4' in tab.inner_text('#contents h2')
         ev("$('popup').close()")
         x,y=ev("()=>{let r=$('sheet').getBoundingClientRect();return [r.left+75,r.top+75]}")
         tab.mouse.move(x,y)
@@ -231,6 +231,37 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
                   next.pages[10].frames.some(f=>f.pasteboard&&f.text.length===848)
             }""")
             print('Offline 17-page native save, paragraph edit, witnesses and shared pasteboard passed')
+        if len(sys.argv)>5:
+            original=Path(sys.argv[5]).read_bytes()
+            startup.write_bytes(original)
+            ev("async()=>{dirty=false;await openNative('/startup')}")
+            assert ev("doc.pages.length===41 && doc.pages[16].frames.filter(f=>f.angle===-90).length===2 && doc.pages[16].art.includes('data:image/png')")
+            ev("go(26)")
+            assert ev("""()=>{
+                const labels=[...document.querySelectorAll('#sheet .tabLabel')]
+                return labels.length>=8 && new Set(labels.map(l=>Math.round(l.getBoundingClientRect().right))).size===1
+            }""")
+            ev("go(16);sel=page().frames.findIndex(f=>f.text.includes('Route Map'));render()")
+            tab.fill('#barAngle','10')
+            tab.press('#barAngle','Tab')
+            assert ev("current().angle===10")
+            ev("async()=>{await checkedPMD(true)}")
+            ev("""change(()=>{
+                const f=current()
+                delete f.angle
+                f.x+=4
+                updateStoryText(f,f.text.replace('Route','ROUTE'))
+                putRuns(f,[...runsOf(f),{...styleAt(f,f.text.length-1),text:' A'}])
+            })""")
+            tab.keyboard.press('Control+s')
+            for _ in range(200):
+                if ev("!savingPMD && !dirty"):break
+                tab.wait_for_timeout(80)
+            assert not ev("dirty"),ev("$('contents').textContent")
+            assert startup.read_bytes()!=original
+            ev("async()=>await openNative('/startup')")
+            assert ev("doc.pages.length===41 && doc.pages[16].frames.some(f=>f.text.includes('ROUTE Map A'))")
+            print('Offline map, colon columns, rotation, combined move and longer title Ctrl+S passed')
         ev('dirty=false')
     finally:
         if proc.poll() is None:

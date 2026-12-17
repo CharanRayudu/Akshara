@@ -328,6 +328,8 @@ void PMDCollector::paintShape(const OutputShape &shape,
       std::cerr << "AK box " << shape.getPoint(0).m_x*72 << " " << shape.getPoint(0).m_y*72
                 << " " << shape.getWidth()*72 << " " << shape.getHeight()*72
                 << " " << hexBytes(shape.getText()) << "\n";
+      if (shape.getRotation() != 0)
+        std::cerr << "AK angle " << shape.getRotation()*180/M_PI << "\n";
       for (const auto &p : shape.getParaProperties())
         std::cerr << "AK para " << p.m_length << " " << int(p.m_align) << " "
                   << double(int16_t(p.m_firstIndent))*72/SHAPE_UNITS_PER_INCH << " "

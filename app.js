@@ -168,6 +168,10 @@ function controls(){
  $('linkFrame').disabled=f?.kind!=='text'||!!f.cell
  for(const n of $('controlBar').querySelectorAll('input,button,select'))n.disabled=n.id!=='grip'&&(!f||(!n.closest('#geometry')&&f.kind!=='text'))
  $('inputStatus').textContent=''
+ $('barAngle').value=f?.angle||0
+ $('barTrack').value=f?.tracking||0;$('barRise').value=f?.rise||0
+ $('barScale').value=f?.horizontalScale||100
+ $('barLeading').value=f?.size?+(f.size*(f.leading||1.4)).toFixed(2):''
  $('barFont').value=f?.font||'';$('barSize').value=f?.size||''
  $('type').textContent=f?f.kind+' frame · pt'+(f.chain?' · Linked '+(f.order+1):''):'Select a frame'
  $('typography').hidden=f?.kind!=='text'

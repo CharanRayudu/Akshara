@@ -114,6 +114,7 @@ function fontForKeyboard(){
 }
 function syncControls(state){
  const {style,start,end}=state
+ $('barTrack').value=style.tracking||0;$('barRise').value=style.rise||0
  const aligned=paragraphAlignments(state.f)[paragraphIndex(state.f,start)]
  $('align').value=aligned==='force'?'justify':aligned
  const legacy=anu.fonts.has(style.font)
@@ -755,7 +756,7 @@ const menus={
  Utilities:[['Find…',findText,'Ctrl+F'],['Find Next',()=>findText(true),'F3'],['Change All…',replaceAll,'Ctrl+H'],['Word Count',()=>{const t=doc.pages.flatMap(p=>p.frames.map(f=>f.text||'')).join(' ').trim();dialog('Publication statistics',doc.pages.length+' pages · '+(t.match(/\S+/g)||[]).length+' words · '+t.length+' characters')}],['Script Manager',()=>{$('scripts').hidden=false;$('keys').focus();fit()}],['Keyboard Guide','chart'],['Load Font…','loadFont']],
  View:[['Fit in Window',()=>zoomAt(0),'Ctrl+0'],['Actual Size',()=>zoomAt(100),'Ctrl+1'],['Zoom In',()=>zoomStep(1),'Ctrl++'],['Zoom Out',()=>zoomStep(-1),'Ctrl+-'],['Fit Width',()=>{zoomAt(($('desk').clientWidth-48)*75/page().w);$('desk').scrollLeft=boardMetrics.x-24}],['Show / Hide Guides','guides'],['Show / Hide Rulers',()=>$('workspace').classList.toggle('noRules')]],
  Window:[['Dock Control Palette',()=>dockBar()],['Show / Hide Colors',()=>togglePanel('colors')],['Show / Hide Styles',()=>togglePanel('styles')],['Show / Hide Toolbox',()=>togglePanel('tools')],['Show / Hide Control Palette',()=>togglePanel('controlBar')],['Show / Hide Script Manager',()=>togglePanel('scripts')],['Show / Hide Pages',()=>togglePanel('pagePanel')]],
- Help:[['Using Akshara',()=>dialog('Editing a publication','Choose T to edit characters or draw a text frame. Choose the arrow to move objects onto the pasteboard. Shift-click multiple objects to group, align or distribute them. Use Element → Text Wrap on a graphic and File → Color Separations for ink plates. Select characters to format them, or set the font at a caret for new typing. Only artwork inside the page prints.')],['Keyboard Guide','chart'],['Shortcuts',()=>dialog('Keyboard and mouse','Ctrl + plus or minus zooms. Ctrl + 0 fits the page. Ctrl + 1 shows 100%. Pinch or use Ctrl + wheel over the page. Alt-click with the magnifier zooms out. Page Up and Page Down switch pages. Ctrl + G jumps to a page. Ctrl + A selects text in the active frame. Ctrl + X, C and V cut, copy and paste. F3 repeats a search.')],['About Akshara',()=>dialog('About Akshara · '+(window.aksharaVersion||'0.7.3'),'Desktop publishing · Rust and WebView2. Save and Save As write PageMaker PMDs. Check imported artwork, fonts and text wrapping before printing.')]]
+ Help:[['Using Akshara',()=>dialog('Editing a publication','Choose T to edit characters or draw a text frame. Choose the arrow to move objects onto the pasteboard. Shift-click multiple objects to group, align or distribute them. Use Element → Text Wrap on a graphic and File → Color Separations for ink plates. Select characters to format them, or set the font at a caret for new typing. Only artwork inside the page prints.')],['Keyboard Guide','chart'],['Shortcuts',()=>dialog('Keyboard and mouse','Ctrl + plus or minus zooms. Ctrl + 0 fits the page. Ctrl + 1 shows 100%. Pinch or use Ctrl + wheel over the page. Alt-click with the magnifier zooms out. Page Up and Page Down switch pages. Ctrl + G jumps to a page. Ctrl + A selects text in the active frame. Ctrl + X, C and V cut, copy and paste. F3 repeats a search.')],['About Akshara',()=>dialog('About Akshara · '+(window.aksharaVersion||'0.7.4'),'Desktop publishing · Rust and WebView2. Save and Save As write PageMaker PMDs. Check imported artwork, fonts and text wrapping before printing.')]]
 }
 let copied=null,clipText=null
 function copySelection(e,body,cut){
@@ -915,6 +916,24 @@ $('barFont').onchange=()=>{if($('barFont').value)formatText('font',$('barFont').
 $('barSize').onchange=()=>formatText('size',Math.max(1,+$('barSize').value))
 for(const id of ['bold','italic','underline','align'])bar.append($(id))
 bar.append($('geometry'))
+function paletteField(parent,id,label,title,min,max,apply){
+ const wrap=el('label',''),input=el('input','')
+ wrap.title=title;input.setAttribute('aria-label',title)
+ Object.assign(input,{id,type:'number',min,max,step:'any'})
+ wrap.append(label,input);parent.append(wrap)
+ input.onchange=()=>{
+  if(!current()||!input.value||!input.checkValidity())return render()
+  apply(+input.value)
+ }
+}
+paletteField($('geometry'),'barAngle','↻°','Rotation in degrees',-360,360,v=>change(()=>{
+ if(current().locked)return note('Position locked')
+ if(v)current().angle=v;else delete current().angle
+}))
+paletteField(bar,'barLeading','↕','Leading in points',1,1000,v=>change(()=>{current().leading=v/current().size;reflowAll()}))
+paletteField(bar,'barTrack','AV','Tracking in thousandths of an em',-500,2000,v=>formatText('tracking',v))
+paletteField(bar,'barScale','↔%','Horizontal scale',25,400,v=>change(()=>{current().horizontalScale=v}))
+paletteField(bar,'barRise','↑','Baseline shift in points',-500,500,v=>formatText('rise',v))
 
 
 function cropImage(img,f){

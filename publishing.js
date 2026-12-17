@@ -223,6 +223,10 @@ function comparable(publication,normalizeAlignment=false){
  const copy=structuredClone(publication)
  for(const p of copy.pages)for(const f of p.frames){
   if(f.kind!=='text')continue
+  // Fitting is calculated by the renderer and can change after any edit.
+  delete f.fitRatio
+  if(!f.angle)delete f.angle
+  for(const k of ['x','y','w','h','angle'])if(f[k]!=null)f[k]=Math.round(f[k]*10)/10
   if(normalizeAlignment){
    const lines=paragraphAlignments(f).map(a=>a==='force'?'justify':a)
    for(const k of ['lineAlign','headingAlign','align','paragraphs','forceJustify','fitRatio'])delete f[k]
@@ -237,7 +241,8 @@ function comparable(publication,normalizeAlignment=false){
   for(const key of styles)delete f[key]
   putRuns(f,runs)
  }
- return JSON.stringify(copy)
+ return JSON.stringify(copy,(_,v)=>v&&typeof v==='object'&&!Array.isArray(v)?
+  Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v)
 }
 const winByte=new Map(Array.from({length:256},(_,i)=>[new TextDecoder('windows-1252').decode(Uint8Array.of(i)),i]))
 function pmdByte(c){
@@ -259,41 +264,65 @@ async function checkedPMD(strict=!!sourcePMD&&doc.pages.some(p=>p.art)){
 }
 async function reviseSource({file,original}){
  const wanted=structuredClone(doc),trial=structuredClone(original),changes=[]
- const fail='This PMD copy cannot preserve the edit. Check the layout, fonts and story lengths.'
+ let fail='Unsupported change to publication structure.'
+ const processed=new Set()
  for(const [i,p] of trial.pages.entries())for(const [j,f] of p.frames.entries()){
-  const to=wanted.pages[i]?.frames[j]?.text
-  if(f.kind!=='text')continue
-  const after=wanted.pages[i]?.frames[j]
-  if(after&&f.text===to&&(f.x!==after.x||f.y!==after.y)){
-   if(f.cell||f.pasteboard||f.angle||after.angle)throw Error(fail)
-   changes.push({f,before:f.text,to,frame:after,move:[after.x-f.x,after.y-f.y]})
-   f.x=after.x;f.y=after.y
+  const after=wanted.pages[i]?.frames[j],to=after?.text
+  if(!after)throw Error('Page '+(i+1)+': removing frames is not yet supported.')
+  if(f.kind!=='text'||processed.has(f))continue
+  processed.add(f)
+  const source={x:f.x-p.w/2,y:f.y-p.h/2,w:f.w,h:f.h,angle:f.angle}
+  const geometry=['x','y','w','h','angle']
+  fail='Page '+(i+1)+', frame '+(j+1)+': unsupported edit to an imported frame.'
+  if(geometry.some(k=>(f[k]||0)!==(after[k]||0))){
+   if(f.cell||f.pasteboard)throw Error(fail)
+   for(const k of geometry)if(after[k]!=null&&after[k]!==f[k]){
+    const units=k==='angle'?1000:20
+    after[k]=Math.round(after[k]*units)/units
+   }
+   changes.push({f,before:f.text,to:f.text,frame:{...after,text:f.text},geometry:p,source})
+   for(const key of geometry)if(after[key]!=null)f[key]=after[key];else delete f[key]
   }
   if(f.text===to){
    const frame=wanted.pages[i].frames[j]
    if(paragraphAlignments(f).join()!==paragraphAlignments(frame).join()){
     if(f.cell||!f.text)throw Error(fail)
-    changes.push({f,before:f.text,to,frame,alignOnly:true})
+    changes.push({f,before:f.text,to,frame,alignOnly:true,source})
     f.lineAlign=paragraphAlignments(frame)
    }
    continue
   }
-  if(f.cell||!to)throw Error(fail)
+  if(!to||f.cell&&f.text.length!==to.length)throw Error(fail)
   const before=f.text
   if(before.length===to.length)for(let k=0;k<to.length;k++){
    if(before[k]!==to[k]&&(pmdByte(before[k])<32||pmdByte(to[k])<32))throw Error(fail)
   }
-  changes.push({f,before,to,frame:wanted.pages[i].frames[j]})
+  changes.push({f,before,to,frame:after,source})
   if(before.length===to.length)updateStoryText(f,to)
   else{f.text=to;if(wanted.pages[i].frames[j].runs)f.runs=structuredClone(wanted.pages[i].frames[j].runs);else delete f.runs}
  }
- const alignment=changes.some(c=>c.alignOnly)
- if(comparable(trial,alignment)!==comparable(wanted,alignment))throw Error(fail)
+ const alignment=changes.some(c=>c.alignOnly||c.before.length!==c.to.length)
+ if(comparable(trial,alignment)!==comparable(wanted,alignment)){
+  for(const [i,p] of trial.pages.entries())for(const [j,f] of p.frames.entries()){
+   const other=wanted.pages[i]?.frames[j]
+   const normalized=a=>JSON.parse(comparable({pages:[{frames:[a]}]},alignment)).pages[0].frames[0]
+   const a=normalized(f),b=normalized(other)
+   const keys=Object.keys({...a,...b}).filter(k=>JSON.stringify(a[k])!==JSON.stringify(b[k]))
+   if(keys.length)throw Error('Page '+(i+1)+', frame '+(j+1)+': cannot preserve '+keys.join(', ')+'. Undo this change and try again.')
+  }
+  throw Error('Adding pages or frames or changing the page layout is not supported for this imported PMD.')
+ }
  const bytes=new Uint8Array(await file.arrayBuffer())
  if(!changes.length)return bytes
- if(alignment||changes.some(c=>c.move||c.before.length!==c.to.length||c.before.length<4)){
+ if(alignment||changes.some(c=>c.geometry||c.before.length!==c.to.length||c.before.length<4)){
   const result=PM.revise(bytes,changes)
   const check=await readPublication(new File([result],wanted.name+'.pmd'))
+  // The importer estimates margins from the first wide frame. A movement
+  // can change the estimate even though the native guide records are untouched.
+  for(const c of changes)if(c.geometry){
+   const i=trial.pages.indexOf(c.geometry)
+   if(i>=0&&check.next.pages[i])check.next.pages[i].margins=wanted.pages[i].margins
+  }
   if(comparable(check.next,alignment)!==comparable(wanted,alignment))throw Error('The revised PMD did not pass verification. The file was left unchanged.')
   return result
  }

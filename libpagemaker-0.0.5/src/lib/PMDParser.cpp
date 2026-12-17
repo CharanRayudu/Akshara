@@ -7,6 +7,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/.
  */
 
+#include <cstring>
 #include "PMDParser.h"
 #include <cstdlib>
 #include <iostream>
@@ -681,6 +682,14 @@ void PMDParser::parseBitmap(const PMDRecordContainer &container, unsigned record
     bitmap.append(tempBytes,tiffContainer.m_numRecords);
   }
 
+  // Windows enhanced metafiles are self-contained. The following record
+  // may belong to an unrelated text story.
+  if (bitmap.size() >= 88 && bitmap.getDataBuffer()[0] == 1 &&
+      std::memcmp(bitmap.getDataBuffer()+40, " EMF", 4) == 0)
+  {
+    m_collector->addShapeToPage(pageID, std::make_shared<PMDBitmap>(bboxTopLeft, bboxBotRight, xFormContainer, bitmap));
+    return;
+  }
   tiffIt = beginRecordsWithSeqNumber(bitmapRecordSeqNum + 1);
   if (tiffIt == endRecords())
   {
@@ -728,6 +737,7 @@ void PMDParser::parseShapes(uint16_t seqNum, unsigned pageID)
       case TEXT_RECORD:
         parseTextBox(container, i, pageID);
         break;
+      case 0x0f: // PageMaker 7 placed Windows graphic
       case BITMAP_RECORD:
       case METAFILE_RECORD:
         parseBitmap(container, i, pageID);

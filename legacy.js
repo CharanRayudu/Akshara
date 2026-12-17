@@ -82,7 +82,11 @@ function paintStory(body,f,wrapSource=wrapPage(f)){
    textStyle(span,r,ratio);parent.append(span)
   }
  }
- if(f.lineAlign||f.paragraphs?.length>1&&!f.cell){
+ // A tab-delimited label followed by a colon uses a hanging value column.
+ // Keep the original tabs in the DOM for selection, editing and PMD byte offsets.
+ const labelPattern=/^\t[^\t\n]{1,32}\t[ \t]*(?=[:\uf03a])/
+ const labels=f.imported&&!f.cell&&!f.tabStop&&f.text.split('\n').filter(s=>labelPattern.test(s)).length>=2
+ if(labels||f.lineAlign||f.paragraphs?.length>1&&!f.cell){
   const alignments=paragraphAlignments(f),lines=f.text.split('\n')
   let pos=0
   body.style.textIndent='0'
@@ -91,7 +95,16 @@ function paintStory(body,f,wrapSource=wrapPage(f)){
    row.style.textAlign=align==='force'?'justify':align
    row.style.textAlignLast=align==='force'?'justify':'auto'
    row.style.textIndent=(f.firstLine||0)+'px'
-   append(row,sliceRuns(f,pos,pos+line.length))
+   const label=labels&&line.match(labelPattern)?.[0]
+   if(label){
+    const step=Math.min(36,f.w/5)
+    Object.assign(row.style,{paddingLeft:3*step+'px',textAlign:'left',textIndent:'0',tabSize:'0'})
+    const key=el('span','tabLabel')
+    Object.assign(key.style,{display:'inline-block',marginLeft:-2*step+'px',width:2*step+'px',whiteSpace:'pre'})
+    append(key,sliceRuns(f,pos,pos+label.length))
+    row.append(key)
+    append(row,sliceRuns(f,pos+label.length,pos+line.length))
+   }else append(row,sliceRuns(f,pos,pos+line.length))
    if(!line)row.append(document.createElement('br'))
    if(i+1<lines.length){
     const sep=el('span','paragraphBreak')

@@ -14,6 +14,7 @@ fn western(bytes: &[u8]) -> String {
 #[derive(Default)]
 struct Story {
     bounds: [f64; 4],
+    angle: Option<f64>,
     raw: Vec<u8>,
     offset: usize,
     align: Option<&'static str>,
@@ -78,6 +79,7 @@ impl Story {
         let props = json!({"x":x,"y":y,"w":w.max(1.0),"h":h.max(1.0),"kind":"text","leading":1.14,
             "align":self.align.unwrap_or("left"),"imported":true,"text":text});
         main.as_object_mut()?.extend(props.as_object()?.clone());
+        if let Some(angle) = self.angle { main["angle"] = json!(angle); }
         if let Some(first) = self.paragraphs.first() {
             for key in ["leftIndent","firstLine","rightIndent"] {
                 if !first[key].is_null() { main[key] = first[key].clone(); }
@@ -111,6 +113,7 @@ fn stories(stream: &str, anu: &Anu) -> Result<Vec<Vec<Value>>> {
                     ..Default::default()
                 });
             }
+            Some("angle") if a.len() == 2 => page.last_mut().context("Missing rotated frame")?.angle = Some(a[1].parse()?),
             Some("para") if a.len() >= 3 => {
                 let story = page.last_mut().context("Missing paragraph frame")?;
                 let align = match a[2] {
