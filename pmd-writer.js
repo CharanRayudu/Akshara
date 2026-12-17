@@ -165,7 +165,7 @@ const PM = (()=>{
   }
   function coord(b,i,n){check(Math.abs(n*20)<=32767,'Page coordinates too large');w(b,i,n*20)}
   global[0]&=~3
-  w(global,46,doc.pages.length)
+  w(global,46,1) // Open new publications at the first page. Total pages are stored at 48.
   for(const [i,n] of [-width/2,-height/2,width/2,height/2].entries())coord(global,54+2*i,n)
   function guides(bytes,offset,page,master=false){
    const m=page.margins||{left:Math.min(45,width/6),right:Math.min(45,width/6),top:Math.min(54,height/6),bottom:Math.min(54,height/6)}
@@ -291,7 +291,7 @@ const PM = (()=>{
   const base=stream(bytes),offsets=records(base)
   const table=offsets.map(i=>base.slice(i,i+16))
   const {put,finish}=builder(base,table)
-  for(const {before,frame,alignOnly} of changes){
+  for(const {before,frame,alignOnly,move} of changes){
    const pattern=raw(before),replacement=encodeText(frame)
    const hits=table.flatMap((r,i)=>r[1]===13&&u(r,2)===pattern.length&&pattern.every((v,k)=>base[l(r,4)+k]===v)?[i]:[])
    check(hits.length===1,'Story is split across records or has more than one match')
@@ -300,6 +300,25 @@ const PM = (()=>{
    const refs=blocks.flatMap(r=>Array.from({length:u(r,2)},(_,i)=>l(r,4)+36*i)).filter(off=>u(base,off+4)===id)
    check(refs.length===1,'Shared story')
    const block=refs[0],diff=replacement.length-pattern.length
+   if(move){
+    const blockId=l(base,block+32),matches=[]
+    for(const rec of table)if(rec[1]===25){
+     for(let j=0;j<u(rec,2);j++){
+      const off=l(rec,4)+258*j
+      if(base[off]===1&&l(base,off+32)===blockId)matches.push(off)
+     }
+    }
+    check(matches.length===1,'Cannot identify a unique text frame')
+    const at=matches[0]
+    check([0,free].includes(l(base,at+28)),'Transformed frame')
+    for(let j=0;j<4;j++){
+     const off=at+6+2*j
+     const n=view(base).getInt16(off,true)+Math.round(move[j%2]*20)
+     check(n>=-32768&&n<=32767,'Frame outside PMD coordinates')
+     w(base,off,n)
+    }
+    continue
+   }
    if(alignOnly){
     // A single 80-byte paragraph property run may span several hard returns.
     // Split it at the requested boundaries and retain every other property.

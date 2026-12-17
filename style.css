@@ -255,3 +255,7 @@ section:has(#controlBar.floating),section:has(#controlBar[hidden]){grid-template
 .paragraphBreak{white-space:normal;font-size:0;line-height:0}
 #geometry input.livePosition{opacity:1;color:#163f88;background:#eef5ff;width:73px;appearance:textfield}
 .livePosition::-webkit-inner-spin-button{display:none}
+#pagePanel #jumpPage{flex:none;font-weight:bold;min-width:85px;height:21px;color:#143f82}
+#pagePanel #pages{scrollbar-width:thin;min-width:36px}
+#pagePanel #pages button{flex:none;min-width:25px}
+#pages button.emptyImport{border-bottom:2px solid #be7500}

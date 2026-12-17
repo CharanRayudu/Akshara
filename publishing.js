@@ -247,10 +247,12 @@ function pmdByte(c){
  if(!winByte.has(c))throw Error('PageMaker cannot encode '+c+' (U+'+c.codePointAt(0).toString(16).toUpperCase()+'). Use a matching legacy keyboard and font.')
  return winByte.get(c)
 }
-async function checkedPMD(){
- if(!sourcePMD||!doc.pages.some(p=>p.art))return PM.exportNew()
+async function checkedPMD(strict=!!sourcePMD&&doc.pages.some(p=>p.art)){
+ if(!sourcePMD)return PM.exportNew()
+ if(!strict&&!doc.pages.some(p=>p.art))return PM.exportNew()
  try{return await reviseSource(sourcePMD)}
  catch(error){
+  if(strict)throw Error('Save stopped to protect existing content. '+error.message+' The original PMD was left unchanged.')
   if(!window.aksharaDesktop&&!doc.pages.some(p=>p.frames.some(f=>/[ఀ-౿]/.test(f.text))))throw error
   return PM.exportNew()
  }
@@ -261,6 +263,12 @@ async function reviseSource({file,original}){
  for(const [i,p] of trial.pages.entries())for(const [j,f] of p.frames.entries()){
   const to=wanted.pages[i]?.frames[j]?.text
   if(f.kind!=='text')continue
+  const after=wanted.pages[i]?.frames[j]
+  if(after&&f.text===to&&(f.x!==after.x||f.y!==after.y)){
+   if(f.cell||f.pasteboard||f.angle||after.angle)throw Error(fail)
+   changes.push({f,before:f.text,to,frame:after,move:[after.x-f.x,after.y-f.y]})
+   f.x=after.x;f.y=after.y
+  }
   if(f.text===to){
    const frame=wanted.pages[i].frames[j]
    if(paragraphAlignments(f).join()!==paragraphAlignments(frame).join()){
@@ -283,9 +291,9 @@ async function reviseSource({file,original}){
  if(comparable(trial,alignment)!==comparable(wanted,alignment))throw Error(fail)
  const bytes=new Uint8Array(await file.arrayBuffer())
  if(!changes.length)return bytes
- if(alignment||changes.some(c=>c.before.length!==c.to.length||c.before.length<4)){
+ if(alignment||changes.some(c=>c.move||c.before.length!==c.to.length||c.before.length<4)){
   const result=PM.revise(bytes,changes)
-  const check=await readPublication(new File([result],file.name))
+  const check=await readPublication(new File([result],wanted.name+'.pmd'))
   if(comparable(check.next,alignment)!==comparable(wanted,alignment))throw Error('The revised PMD did not pass verification. The file was left unchanged.')
   return result
  }
@@ -313,7 +321,7 @@ async function reviseSource({file,original}){
     if(++attempts>8)break
     bytes.set(replacement.subarray(first,last+1),offset)
     try{
-     const parsed=await readPublication(new File([bytes],file.name))
+     const parsed=await readPublication(new File([bytes],wanted.name+'.pmd'))
      if(comparable(parsed.next)===expectedData){valid=true;break}
     }catch{}
     bytes.set(pattern.subarray(first,last+1),offset)
@@ -342,7 +350,7 @@ async function savePmdCopy(asNew=true){
   if([...doc.pages,...(doc.masters||[]).map(m=>m.page)].some(p=>p.frames.some(f=>f.kind==='text'&&/[\u0c00-\u0c7f]/.test(f.text)))&&
    !confirm('Save Telugu as editable Anu 6 text? Reopening the PMD uses legacy encoding. PageMaker needs AnupamaThin installed. Check complex syllables and line breaks.'))return
   note('Checking PMD…')
-  const bytes=await checkedPMD()
+  const bytes=await checkedPMD(!!sourcePMD)
   if(owner!==doc||copy!==JSON.stringify(doc))throw Error('Publication changed while checking. Save again.')
   let name=doc.name+'.pmd',next=target
   if(window.aksharaDesktop){

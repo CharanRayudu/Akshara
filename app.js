@@ -54,7 +54,15 @@ function draw(p,interactive=false,isMaster=false){
   root.append(img)
  }
  if(p.art){
-  const img=el('img','');img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(p.art);img.style.position='absolute';root.append(img)
+  const img=el('img','')
+  // Expand the SVG viewport together with its image so off-sheet paths
+  // stay at the same scale and origin. Printing still clips to the sheet.
+  let art=p.art
+  if(interactive){
+   art=art.replace(/viewBox="[^"]*"/,'viewBox="'+[-p.w,-p.h,3*p.w,3*p.h].join(' ')+'"')
+   Object.assign(img.style,{width:'300%',height:'300%',left:'-100%',top:'-100%'})
+  }
+  img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(art);img.style.position='absolute';root.append(img)
  }
  p.frames.forEach((f,i)=>{
   if((f.pasteboard||f.nonprinting||hiddenLayer(f))&&!interactive)return
@@ -172,6 +180,7 @@ function controls(){
  for(const k of ['bold','italic','underline'])$(k).classList.toggle('on',!!f[k])
 }
 function thumbs(){
+ if($('jumpPage'))$('jumpPage').textContent='Go to '+(index+1)+' / '+doc.pages.length+' ▾'
  if(!doc.pages.length)return
  $('pages').replaceChildren()
  doc.pages.forEach((p,i)=>{
@@ -180,7 +189,7 @@ function thumbs(){
   small.style.transform='scale('+ratio+')';wrap.style.width=p.w*ratio+'px';wrap.style.height=p.h*ratio+'px'
   wrap.append(small);btn.append(wrap,String(i+1))
   if(p.emptyImport&&!p.frames.some(f=>!f.pasteboard)){
-   btn.append(' · Check');btn.title='No content recovered from this page'
+   btn.classList.add('emptyImport');btn.title='No content recovered from this page'
   }
   btn.onclick=()=>{trackVisit(i);index=i;sel=-1;render();note(btn.title||'Page '+(i+1))};$('pages').append(btn)
  })
@@ -314,7 +323,16 @@ $('loadFont').onclick=()=>pick('.ttf,.otf,.woff,.woff2',async f=>{
  if(current()?.kind==='text')formatText('font',name)
  note('Font loaded for this session · Reload it when reopening')
 })
-$('openFile').onclick=()=>pick('.pmd,.pm6,.p65',openPublication)
+async function openNative(url,options){
+ try{
+  const r=await fetch(url,options)
+  if(r.status===204)return
+  if(!r.ok)throw Error(await r.text())
+  const name=decodeURIComponent(r.headers.get('X-Publication'))
+  await openPublication(new File([await r.blob()],name),r.headers.get('X-Destination'))
+ }catch(e){dialog('Open publication',e.message)}
+}
+$('openFile').onclick=()=>window.aksharaDesktop?openNative('/open-pmd',{method:'POST'}):pick('.pmd,.pm6,.p65',openPublication)
 async function readPublication(file){
  const name=file.name.replace(/\.[^.]+$/,'')
  let next
@@ -345,7 +363,7 @@ async function readPublication(file){
  const fitted=await fitStories(next,repaired||adapted||!/\.akshara$/i.test(file.name))
  return {next,fitted}
 }
-async function openPublication(file){
+async function openPublication(file,token=null){
  // A Windows overwrite invalidates disk-backed File objects in every open tab.
  if(/\.pmd$/i.test(file.name)){
   if(file.size>128*1024*1024)throw Error('PMD files must be 128 MB or smaller')
@@ -353,7 +371,7 @@ async function openPublication(file){
  }
  const {next,fitted}=await readPublication(file)
  const origin=/\.pmd$/i.test(file.name)?{file,original:structuredClone(next)}:null
- newTab(next,true);sourcePMD=origin
+ newTab(next,true);sourcePMD=origin;destination=token;file.nativeToken=token
  rememberFile(file);lastSaved=structuredClone(next);savedOwner=doc
  dirty=false;paintTabs()
  const empty=doc.pages.flatMap((p,i)=>p.emptyImport&&!p.frames.some(f=>!f.pasteboard)?[i+1]:[])
@@ -392,11 +410,7 @@ window.addEventListener('DOMContentLoaded',render)
 if(window.aksharaDesktop){
  window.addEventListener('DOMContentLoaded',async()=>{
   try{
-   const start=await fetch('/startup')
-   if(start.status===204)return
-   if(!start.ok)throw Error(await start.text())
-   const name=decodeURIComponent(start.headers.get('X-Publication'))
-   await openPublication(new File([await start.blob()],name))
+   await openNative("/startup")
    if(window.initialPage>1&&window.initialPage<=doc.pages.length)go(window.initialPage-1)
   }catch(e){alert('Could not open publication. '+e.message)}
  })

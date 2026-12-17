@@ -67,7 +67,7 @@ with sync_playwright() as pw:
         const result=await readPublication(new File([bytes],'sample.pmd'))
         return result.next.pages[0].frames[0].text==='Hallo'
     }""")
-    assert ev("""async()=>{page().frames[0].x+=1;try{await checkedPMD();return false}catch{return true}}""")
+    assert ev("""async()=>{page().frames[0].angle=23;try{await checkedPMD();return false}catch{return true}}""")
     print('PMD text correction and layout rejection passed')
     for file in Path('Telugu typing').glob('sale *.pmd'):
         with tab.expect_file_chooser() as fc:

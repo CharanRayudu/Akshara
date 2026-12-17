@@ -60,8 +60,12 @@ Drag the ruler triangles for first-line, left and right indents.
 Ctrl+M and Ctrl+Shift+M indent and outdent. The red X deletes selected frames.
 
 Save as PMD
-Ctrl+S writes a PageMaker .pmd file. The first save in each tab asks for
-a location. Further saves use that location. Ctrl+Shift+S chooses another file.
+On Windows, Ctrl+S updates the opened PMD. A new document needs a location
+on first save. Ctrl+Shift+S chooses another file. A changed file keeps its
+previous version alongside it as .pmd.bak. To recover, copy that backup under
+a new name ending in .pmd. Save stops if it cannot verify an imported edit.
+Close the PMD in other editors before saving. Use Go to beside the page tabs
+or Ctrl+G to jump to a page. Scroll the wheel over the tabs to see more pages.
 No Adobe installation, additional template, scripts or network access is needed.
 Close the file in PageMaker before opening it in Akshara to avoid recovery prompts.
 

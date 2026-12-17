@@ -4,8 +4,8 @@ AppName=Akshara
 AppPublisher=Charan Rayudu
 SetupIconFile=akshara.ico
 VersionInfoCompany=Charan Rayudu
-AppVersion=0.7.1
-VersionInfoVersion=0.7.1.0
+AppVersion=0.7.2
+VersionInfoVersion=0.7.2.0
 DefaultDirName={localappdata}\Programs\Akshara
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64os
@@ -48,6 +48,7 @@ Source: "..\Keyman-LICENSE.md"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "..\libpagemaker-0.0.5.tar.xz"; DestDir: "{app}\licenses\source"; Flags: ignoreversion
 Source: "..\libpagemaker-0.0.5\src\lib\PMDParser.cpp"; DestDir: "{app}\licenses\source"; Flags: ignoreversion
 Source: "..\libpagemaker-0.0.5\src\lib\PMDCollector.cpp"; DestDir: "{app}\licenses\source"; Flags: ignoreversion
+Source: "..\libpagemaker-0.0.5\src\lib\PMDCollector.h"; DestDir: "{app}\licenses\source"; Flags: ignoreversion
 Source: "QuickStart.txt"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 Name: "{userprograms}\Akshara"; Filename: "{app}\Akshara.exe"; WorkingDir: "{app}"

@@ -266,7 +266,9 @@ void PMDParser::parseGlobalInfo(const PMDRecordContainer &container)
 
   const unsigned opts = readU8(m_input, m_bigEndian);
 
-  skip(m_input, 0x35);
+  skip(m_input, 47);
+  m_collector->setPageCount(readU16(m_input, m_bigEndian));
+  skip(m_input, 4);
 
   int16_t left = 0;
   int16_t right = 0;

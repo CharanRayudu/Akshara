@@ -251,7 +251,7 @@ void PMDCollector::paintShape(const OutputShape &shape,
       points.insert("draw:stroke", "solid");
     }
 
-    points.insert("svg:stroke-width", (double)strokeProps.m_strokeWidth/5.0,librevenge::RVNG_POINT);
+    points.insert("svg:stroke-width", (shape.shapeType() == SHAPE_TYPE_LINE && !strokeProps.m_strokeWidth ? 0.25 : (double)strokeProps.m_strokeWidth/5.0),librevenge::RVNG_POINT);
 
     if (strokeProps.m_strokeColor < m_color.size())
     {
@@ -688,39 +688,30 @@ void PMDCollector::writePage(const PMDPage & /*page*/,
 
 void PMDCollector::fillOutputShapesByPage_TwoSided(PageShapesList_t &pageShapes) const
 {
-  pageShapes.assign(m_pages.size() * 2 - 1, PageShapes_t()); // the first "page" only has right side
-
-  double centerToEdge_x = m_pageWidth.get_value_or(0).toInches() / 2;
-  double centerToEdge_y = m_pageHeight.get_value_or(0).toInches() / 2;
-  InchPoint translateForLeftPage(centerToEdge_x * 2, centerToEdge_y);
-  InchPoint translateForRightPage(0, centerToEdge_y);
-
+  if (m_pages.empty()) return;
+  // First spread is a recto. Subsequent spreads occupy two distinct slots.
+  const size_t slots = 2 * m_pages.size() - 1;
+  const bool lastLeftOnly = slots > 1 && m_pageCount == slots - 1;
+  pageShapes.assign(slots - size_t(lastLeftOnly), PageShapes_t());
+  const double width = m_pageWidth.get_value_or(0).toInches();
+  const double halfHeight = m_pageHeight.get_value_or(0).toInches() / 2;
   for (size_t i = 0; i < m_pages.size(); ++i)
   {
-    const bool leftPageExists = (i > 0);
-
     const PMDPage &page = m_pages[i];
     for (unsigned j = 0; j < page.numShapes(); ++j)
     {
-      std::shared_ptr<const OutputShape> right = newOutputShape(page.getShape(j), translateForRightPage);
-      if (right->getBoundingBox().second.m_x >= 0)
-      {
-        pageShapes[i].push_back(std::move(right));
-        continue;
-      }
-      if (leftPageExists)
-      {
-        std::shared_ptr<const OutputShape> left = newOutputShape(page.getShape(j), translateForLeftPage);
-        if (left->getBoundingBox().first.m_x <= centerToEdge_x * 2)
-        {
-          pageShapes[i - 1].push_back(std::move(left));
-        }
-      }
+      auto right = newOutputShape(page.getShape(j), InchPoint(0, halfHeight));
+      const auto bounds = right->getBoundingBox();
+      const bool crossesFold = bounds.first.m_x < 0 && bounds.second.m_x > 0;
+      const bool vector = right->shapeType() != SHAPE_TYPE_TEXTBOX;
+      if (i && (bounds.second.m_x <= 0 || 2*i >= pageShapes.size() ||
+                (crossesFold && (vector || bounds.first.m_x + bounds.second.m_x < 0))))
+        pageShapes[2*i - 1].push_back(newOutputShape(page.getShape(j), InchPoint(width, halfHeight)));
+      if (2*i < pageShapes.size() && (!i || bounds.first.m_x >= 0 ||
+          (crossesFold && (vector || bounds.first.m_x + bounds.second.m_x >= 0))))
+        pageShapes[2*i].push_back(std::move(right));
     }
   }
-
-  if ((pageShapes.size() > 1) && pageShapes.back().empty()) // the last "page" only has left side
-    pageShapes.pop_back();
 }
 
 void PMDCollector::fillOutputShapesByPage_OneSided(PageShapesList_t &pageShapes) const
@@ -757,10 +748,10 @@ void PMDCollector::draw(librevenge::RVNGDrawingInterface *painter) const
 
   PageShapesList_t shapesByPage;
   fillOutputShapesByPage(shapesByPage);
-  for (size_t i = 0; i < m_pages.size(); ++i)
+  for (size_t i = 0; i < shapesByPage.size(); ++i)
   {
     PageShapes_t shapes = shapesByPage[i];
-    writePage(m_pages[i], painter, shapes);
+    writePage(m_pages[m_doubleSided ? (i+1)/2 : i], painter, shapes);
   }
   painter->endDocument();
 }

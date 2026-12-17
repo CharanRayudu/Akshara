@@ -11,7 +11,10 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
              WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f'--remote-debugging-port={port} --remote-debugging-address=127.0.0.1')
     executable=Path(sys.argv[1] if len(sys.argv)>1 else 'target/release/akshara.exe').resolve()
     env['PATH']=os.environ['SystemRoot']+r'\System32;'+os.environ['SystemRoot']
-    proc=subprocess.Popen([str(executable)],env=env,cwd=profile)
+    startup=Path(profile)/'Save Check.pmd'
+    sample=Path('sample.pmd').read_bytes()
+    startup.write_bytes(sample)
+    proc=subprocess.Popen([str(executable),str(startup)],env=env,cwd=profile)
     try:
         for i in range(50):
             try:
@@ -31,9 +34,29 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
         tab.wait_for_selector('#addText')
         tab.context.set_offline(True)
         ev=tab.evaluate
+        for _ in range(200):
+            if ev("typeof destination!=='undefined'&&destination!=null"):break
+            tab.wait_for_timeout(60)
+        assert ev("destination!=null && page().frames[0].text==='Hello'")
+        ev("change(()=>updateStoryText(page().frames[0],'Hallo'))")
+        tab.keyboard.press('Control+s')
+        for _ in range(100):
+            if ev("!savingPMD && !dirty"):break
+            tab.wait_for_timeout(80)
+        assert not ev("dirty"),ev("$('contents').textContent")
+        saved=startup.read_bytes()
+        assert sum(x!=y for x,y in zip(sample,saved))==1 and len(saved)==len(sample)
+        assert startup.with_suffix('.pmd.bak').read_bytes()==sample
+        ev("""async()=>await openNative('/recent-pmd',{headers:{'X-Destination':destination}})""")
+        assert ev("page().frames[0].text==='Hallo'")
+        ev("change(()=>page().frames[0].angle=23)")
+        ev("async()=>await savePmdCopy(false)")
+        assert ev("dirty&&$('popup').open") and startup.read_bytes()==saved
+        ev("$('popup').close();dirty=false;newTab({name:'Untitled',pages:[blank()]})")
+        print('Native Ctrl+S, backup, recent-file reload and blocked unsafe overwrite passed')
         assert tab.locator('header .commandIcon').count()==29
         ev("menus.Help.find(entry=>entry[0]==='About Akshara')[1]()")
-        assert '0.7.1' in tab.inner_text('#contents h2')
+        assert '0.7.2' in tab.inner_text('#contents h2')
         ev("$('popup').close()")
         x,y=ev("()=>{let r=$('sheet').getBoundingClientRect();return [r.left+75,r.top+75]}")
         tab.mouse.move(x,y)
@@ -99,7 +122,7 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
             }""")
             print('Offline language assets and Telugu to native Anu text passed')
             with tab.expect_file_chooser() as fc:
-                tab.click('#openFile')
+                ev("pick('.pmd',openPublication)")
             fc.value.set_files(str(Path('sample.pmd').resolve()))
             for _ in range(80):
                 if ev("doc.name==='sample'"):break
@@ -146,7 +169,7 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
             print('Desktop PMD creation and Windows RSWOP plates passed')
         if len(sys.argv)>2:
             with tab.expect_file_chooser() as fc:
-                tab.click('#openFile')
+                ev("pick('.pmd',openPublication)")
             fc.value.set_files(str(Path(sys.argv[2]).resolve()))
             for _ in range(100):
                 if ev("doc.pages[0].frames[0]?.text==='Akshara native Adobe'"):break
@@ -161,14 +184,16 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
             }""")
             print('Desktop edit of PageMaker-saved two-page fixture passed')
             assert ev('''async()=>{
-                page().frames.push(frame('text',40,300,260,70,'Pasted copy'))
+                doc=structuredClone(sourcePMD.original)
+                page().frames[0].x+=12
                 const bytes=await checkedPMD()
-                return bytes.length>0
+                const {next}=await readPublication(new File([bytes],sourcePMD.file.name))
+                return next.pages[0].art===sourcePMD.original.pages[0].art&&next.pages[0].frames[0].x===page().frames[0].x
             }''')
-            print('Layout rebuild with imported rectangle and added text passed')
+            print('Text frame moved without rebuilding imported rectangle')
         if len(sys.argv)>3:
             with tab.expect_file_chooser() as fc:
-                tab.click('#openFile')
+                ev("pick('.pmd',openPublication)")
             fc.value.set_files(str(Path(sys.argv[3]).resolve()))
             for _ in range(120):
                 if ev("doc.pages[0].frames[0]?.text==='Akshara PMD offline Adobe'"):break
@@ -177,10 +202,14 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
             print('Adobe 7 return marker confirmed offline')
         if len(sys.argv)>4:
             with tab.expect_file_chooser() as fc:
-                tab.click('#openFile')
+                ev("pick('.pmd',openPublication)")
             fc.value.set_files(str(Path(sys.argv[4]).resolve()))
             tab.locator('#pages button').nth(16).wait_for(timeout=30000)
-            tab.locator('#pages button').nth(10).click()
+            tab.click('#jumpPage')
+            tab.fill('#pageNumber','11')
+            tab.press('#pageNumber','Enter')
+            assert ev("index===10")
+            print('Quick page navigation passed')
             assert ev("doc.pages.length===17&&page().frames.filter(f=>f.text.includes('WITNESS')).length>=3")
             assert ev("page().frames.some(f=>f.pasteboard&&f.x>page().w&&f.text.length===848)")
             assert ev("""async()=>{

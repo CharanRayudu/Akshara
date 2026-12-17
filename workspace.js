@@ -83,6 +83,12 @@ function setupNavigation(){
   desk.onlostpointercapture=()=>{desk.onpointermove=null;board.classList.remove('gripping')}
  },true)
  const panel=$('pagePanel')
+ const jump=button('Go to…',()=>goDialog(),'Go to page (Ctrl+G)')
+ jump.id='jumpPage';panel.insertBefore(jump,$('pages'))
+ $('pages').addEventListener('wheel',e=>{
+  if(e.ctrlKey||!e.deltaY)return
+  e.preventDefault();$('pages').scrollLeft+=e.deltaY
+ },{passive:false})
  for(const [label,dir] of [['◀',-1],['▶',1]]){
   const b=button(label,()=>go(index+dir),dir<0?'Previous page':'Next page')
   panel.insertBefore(b,dir<0?$('pages'):$('copyPage'))
@@ -321,7 +327,7 @@ function configureMenus(m){
  const align=['left','center','right','justify','Force Justify'].map(a=>[a,()=>alignParagraphs(a==='Force Justify'?'force':a)])
  const fonts=()=>Array.from(new Set([...Array.from($('fonts').options,o=>o.value),...anu.fonts.keys()])).map(f=>[f,()=>formatText('font',f)])
  const pdf=['Export PDF via Print…','printDoc'],html=['Export HTML…',exportHTML]
- m.File=[...old.File.slice(0,2),branch('Recent Publications',()=>recent.length?recent.map(f=>[f.name,()=>openPublication(f).catch(e=>alert(e.message))]):[['Open…','openFile']]),
+ m.File=[...old.File.slice(0,2),branch('Recent Publications',()=>recent.length?recent.map(f=>[f.name,()=>f.nativeToken!=null?openNative("/recent-pmd",{headers:{"X-Destination":f.nativeToken}}):openPublication(f).catch(e=>alert(e.message))]):[['Open…','openFile']]),
  ['Close',()=>closeTab(activeTab)],
  ['Save','save','Ctrl+S'],['Save As…',chooseSaveFormat,'Ctrl+Shift+S'],
  ['Revert',()=>{if(!lastSaved||doc!==savedOwner)return note('Open or save this publication first');if(confirm('Restore the saved publication?'))change(()=>{doc=structuredClone(lastSaved);savedOwner=doc;index=0;sel=-1})}],

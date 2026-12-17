@@ -21,6 +21,42 @@ pub fn response(status: u16, mime: &str, content: Vec<u8>) -> Reply {
         .body(content).unwrap()
 }
 
+fn open_publication(app: &Desktop, path: &std::path::Path) -> Result<Reply> {
+    let path = fs::canonicalize(path)?;
+    let ext = path.extension().and_then(|s|s.to_str()).unwrap_or("").to_ascii_lowercase();
+    ensure!(matches!(ext.as_str(),"pmd"|"pm6"|"p65"|"akshara"),"Unsupported publication type");
+    let info=fs::metadata(&path)?;
+    ensure!(info.is_file() && info.len()<=128*1024*1024,"Expected a publication up to 128 MB");
+    let name=path.file_name().unwrap().to_string_lossy().bytes()
+        .map(|b|format!("%{b:02X}")).collect::<String>();
+    let mut reply=response(200,"application/octet-stream",fs::read(&path)?);
+    reply.headers_mut().insert("X-Publication",name.parse()?);
+    if ext=="pmd" {
+        let mut paths=app.destinations.lock().map_err(|_|anyhow::anyhow!("Open unavailable"))?;
+        reply.headers_mut().insert("X-Destination",paths.len().to_string().parse()?);
+        paths.push((path,info.modified()?));
+    }
+    Ok(reply)
+}
+
+fn choose_publication(app: &Desktop) -> Result<Reply> {
+    let mut buf=vec![0u16;32768];
+    let filter:Vec<u16>="PageMaker publications\0*.pmd;*.pm6;*.p65\0\0".encode_utf16().collect();
+    let mut dialog=OPENFILENAMEW{
+        lStructSize:std::mem::size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner:app.owner as _, lpstrFilter:filter.as_ptr(),
+        lpstrFile:buf.as_mut_ptr(),nMaxFile:buf.len() as u32,
+        Flags:OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_HIDEREADONLY,
+        ..Default::default()
+    };
+    if unsafe {GetOpenFileNameW(&mut dialog)}==0 {
+        ensure!(unsafe{CommDlgExtendedError()}==0,"Open dialog failed");
+        return Ok(response(204,"text/plain",vec![]));
+    }
+    let end=buf.iter().position(|&c|c==0).unwrap_or(buf.len());
+    open_publication(app,&PathBuf::from(OsString::from_wide(&buf[..end])))
+}
+
 fn save(app: &Desktop, bytes: &[u8], token: Option<usize>) -> Result<Reply> {
     ensure!(bytes.starts_with(&[208,207,17,224,161,177,26,225]), "Expected a PageMaker compound file");
     let mut destinations = app.destinations.lock().map_err(|_| anyhow::anyhow!("Save unavailable"))?;
@@ -71,6 +107,23 @@ fn write_publication(path: PathBuf, bytes: &[u8], extension: &str) -> Result<Rep
     let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
     tmp.write_all(bytes)?;
     tmp.as_file().sync_all()?;
+    if path.exists() {
+        // Keep one previous version, atomically, before touching the live PMD.
+        let mut backup=tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
+        let mut original=fs::File::open(&path)?;
+        if original.metadata()?.len()==bytes.len() as u64 {
+            use std::io::{Read,Seek};
+            let mut data=Vec::with_capacity(bytes.len());
+            original.read_to_end(&mut data)?;
+            if data==bytes {
+                return Ok(response(200,"text/plain; charset=utf-8",path.file_name().unwrap().to_string_lossy().as_bytes().to_vec()));
+            }
+            original.rewind()?;
+        }
+        std::io::copy(&mut original,&mut backup)?;
+        backup.as_file().sync_all()?;
+        backup.persist(path.with_extension("pmd.bak")).context("Could not create the .pmd.bak recovery copy")?;
+    }
     tmp.persist(&path)?;
     Ok(response(
         200,
@@ -94,6 +147,8 @@ fn save_and_replace_pmd() -> Result<()> {
     fs::write(&path, b"old contents")?;
     write_publication(path.clone(), data, "pmd")?;
     assert_eq!(fs::read(&path)?, data);
+    write_publication(path.clone(), data, "pmd")?;
+    assert_eq!(fs::read(path.with_extension("pmd.bak"))?,b"old contents");
     assert!(write_publication(path.clone(), b"wrong extension", "akshara").is_err());
     assert_eq!(fs::read(&path)?, data);
     Ok(())
@@ -196,29 +251,16 @@ impl Desktop {
                 };
                 ("font/ttf", fs::read(path)?)
             }
-            ("GET", "/startup") => {
-                let Some(path) = &self.startup else {
-                    return Ok(response(204, "text/plain", vec![]));
-                };
-                let ext = path
-                    .extension()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .to_ascii_lowercase();
-                ensure!(
-                    matches!(ext.as_str(), "pmd" | "pm6" | "p65" | "akshara"),
-                    "Unsupported publication type"
-                );
-                let name = path
-                    .file_name()
-                    .unwrap()
-                    .to_string_lossy()
-                    .bytes()
-                    .map(|b| format!("%{b:02X}"))
-                    .collect::<String>();
-                let mut r = response(200, "application/octet-stream", fs::read(path)?);
-                r.headers_mut().insert("X-Publication", name.parse()?);
-                return Ok(r);
+            ("GET", "/startup") => return match &self.startup {
+                Some(path)=>open_publication(self,path),
+                None=>Ok(response(204,"text/plain",vec![]))
+            },
+            ("POST", "/open-pmd") => return choose_publication(self),
+            ("GET", "/recent-pmd") => {
+                let i=req.headers().get("X-Destination").context("Missing publication")?.to_str()?.parse::<usize>()?;
+                let path=self.destinations.lock().map_err(|_|anyhow::anyhow!("Open unavailable"))?
+                    .get(i).context("Unknown publication")?.0.clone();
+                return open_publication(self,&path);
             }
             ("GET", "/profiles") => (json, serde_json::to_vec(&crate::press::profiles())?),
             ("POST", "/inks") => ("application/octet-stream", crate::press::inks(req.body())?),

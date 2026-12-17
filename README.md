@@ -26,7 +26,7 @@ Design a page, optionally typing {{page}} in a text frame. Choose Layout → Sav
 2. Choose Text and select a keyboard. Use an English US system layout for the built-in maps. Type **suaixi** in Apple or **lzngig** in DOE to produce **తెలుగు**. Use the keyboard guide for Shift combinations. Choose System keyboard for Windows IMEs, including other languages. Set direction per frame.
 3. Choose the arrow to move objects on or off the page. Choose T to draw a text frame or edit existing text. The blue cross moves a frame, and its lower handle resizes it. Only the part inside the page prints. Coordinates and sizes are in points. Text that exceeds the frame is clipped. Check every page before printing.
 4. Save and Save As write .pmd files. Local fonts added via + Font are session-only. Load them again on another launch. Print / PDF uses the WebView2 print dialog. Check paper size, background graphics and margins.
-5. Open sample.pmd for a real import example. Save under a new name. Saving over an existing file requires confirmation.
+5. Open sample.pmd for a real import example. Use Save As if you want to keep a separate copy.
 
 ## Anu 6 on this computer
 
@@ -67,7 +67,7 @@ REA had no original application available. Its PE inspection confirmed the local
 
 The public repository excludes private publications, signing keys, Adobe software and licensed Anu files. For a Windows x64 build, install Rust with the x86_64-pc-windows-gnu target and MSYS2 UCRT64 GCC with windres. Put UCRT64 on PATH. Set CARGO_HOME to your Cargo directory. Install Boost and librevenge with headers, import libraries and runtime DLLs in the workspace ucrt64 directory, including their dependencies. The installer also expects their license files under ucrt64/share/licenses.
 
-Extract the included libpagemaker-0.0.5.tar.xz into the root, preserving the tracked parser and collector (restore both with git restore libpagemaker-0.0.5/src/lib/PMDCollector.cpp libpagemaker-0.0.5/src/lib/PMDParser.cpp after extraction on a clean checkout). Run .\build.ps1 to produce ucrt64/bin/pmd2svg.exe. Run .\build-rust.ps1 with the GNU toolchain active, then python test_tabs.py with Python Playwright and Chrome installed. The optional installer build requires the separately licensed resources listed in build-installer.ps1.
+Extract the included libpagemaker-0.0.5.tar.xz into the root, preserving the tracked parser and collector (restore these files with git restore libpagemaker-0.0.5/src/lib/PMDCollector.cpp libpagemaker-0.0.5/src/lib/PMDParser.cpp libpagemaker-0.0.5/src/lib/PMDCollector.h after extraction on a clean checkout). Run .\build.ps1 to produce ucrt64/bin/pmd2svg.exe. Run .\build-rust.ps1 with the GNU toolchain active, then python test_tabs.py with Python Playwright and Chrome installed. The optional installer build requires the separately licensed resources listed in build-installer.ps1.
 
 Close the Rust app before rebuilding. Run .\build-rust.ps1 in PowerShell. The project-local Rust GNU toolchain uses MSYS2 UCRT64 and the locked Cargo dependencies. To run tests, dot-source the build script to set the environment, then run cargo test --release -- --include-ignored with the original test publications present. The older Python editor remains available separately via python studio.py.
 
@@ -116,8 +116,12 @@ registration and crop marks. Turn marks off for trim-size sheets. These are
 knockout plates. There is no trapping, halftone screening or PDF/X certification.
 
 ## Save as PMD
-Ctrl+S writes a PageMaker .pmd file. The first save in each tab asks for
-a location. Further saves use that location. Ctrl+Shift+S chooses another file.
+On Windows, Ctrl+S updates the opened PMD. A new document needs a location
+on first save. Ctrl+Shift+S chooses another file. A changed file keeps its
+previous version alongside it as .pmd.bak. To recover, copy that backup under
+a new name ending in .pmd. Save stops if it cannot verify an imported edit.
+Close the PMD in other editors before saving. Use Go to beside the page tabs
+or Ctrl+G to jump to a page. Scroll the wheel over the tabs to see more pages.
 No Adobe installation, additional template, scripts or network access is needed.
 Close the file in PageMaker before opening it in Akshara to avoid recovery prompts.
 
