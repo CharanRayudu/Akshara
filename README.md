@@ -126,12 +126,16 @@ No Adobe installation, additional template, scripts or network access is needed.
 Close the file in PageMaker before opening it in Akshara to avoid recovery prompts.
 
 Windows-1252 and Anu text can remain editable. Supported Telugu Unicode
-syllables are converted to AnupamaThin with confirmation. Reopening uses
+syllables in new text frames convert automatically to AnupamaThin. Reopening uses
 legacy text. PageMaker needs the matching fonts on its own computer.
 Check spelling, line breaks and fonts before using the file in production.
 
 Save supports basic text, indents, equal-size pages, simple shapes and opaque
 rectangular images. Imported text edits are checked against a fresh import.
+On existing PMD pages, use the Text tool to add plain text boxes. Akshara
+checks the added text, formatting and placement after rereading the PMD.
+Adding pages, deleting imported frames or editing linked stories may still
+prevent saving. Keep a copy before switching between editors.
 Groups, links and masters can flatten. Advanced effects, arbitrary Unicode,
 mixed page sizes and some imported artwork cannot be written. The current
 writer limits text frames to 65535 bytes and new PMDs to about 6.7 MiB.

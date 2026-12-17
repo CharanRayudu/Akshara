@@ -263,7 +263,44 @@ async function checkedPMD(strict=!!sourcePMD&&doc.pages.some(p=>p.art)){
  }
 }
 async function reviseSource({file,original}){
- const wanted=structuredClone(doc),trial=structuredClone(original),changes=[]
+ const wanted=structuredClone(doc),additions=[]
+ for(const [i,p] of wanted.pages.entries()){
+  const page=original.pages[i]
+  if(!page||p.frames.length<=page.frames.length)continue
+  for(const frame of p.frames.splice(page.frames.length)){
+   if(frame.kind!=='text'||frame.imported||frame.pasteboard)throw Error('Page '+(i+1)+': only new text frames can be appended here.')
+   if(!frame.text&&!frame.fill&&!frame.strokeWidth)continue
+   PM.convertTelugu(frame)
+   additions.push({i,frame})
+  }
+ }
+ const bytes=await reviseExisting(file,original,wanted)
+ if(!additions.length)return bytes
+ const result=PM.appendFrames(bytes,wanted,additions)
+ const {next}=await readPublication(new File([result],file.name))
+ for(const [i,p] of next.pages.entries()){
+  const added=additions.filter(a=>a.i===i)
+  if(!added.length)continue
+  const count=wanted.pages[i].frames.filter(f=>!f.pasteboard).length
+  const frames=p.frames.splice(count,added.length)
+  for(const [j,{frame:f}] of added.entries()){
+   const actual=frames[j]
+   if(!actual||actual.text!==f.text||['x','y','w','h'].some(k=>Math.abs(f[k]-actual[k])>.15))
+    throw Error('Page '+(i+1)+': added text or bounds did not round trip.')
+   const runs=runsOf(actual)
+   if(runsOf(f).some((r,n)=>!runs[n]||runs[n].text!==r.text||runs[n].font!==r.font||
+    Math.abs(runs[n].size-r.size)>.11||runs[n].color!==r.color||['bold','italic','underline'].some(k=>!!runs[n][k]!==!!r[k])))
+    throw Error('Page '+(i+1)+': added character formatting did not round trip.')
+   if(paragraphAlignments(f).some((a,n)=>f.text.split('\n')[n]&&paragraphAlignments(actual)[n]!==a))
+    throw Error('Page '+(i+1)+': added paragraph alignment did not round trip.')
+  }
+  p.margins=wanted.pages[i].margins
+ }
+ if(comparable(next,true)!==comparable(wanted,true))throw Error('The original page content failed verification after adding text.')
+ return result
+}
+async function reviseExisting(file,original,wanted){
+ const trial=structuredClone(original),changes=[]
  let fail='Unsupported change to publication structure.'
  const processed=new Set()
  for(const [i,p] of trial.pages.entries())for(const [j,f] of p.frames.entries()){
@@ -376,8 +413,6 @@ async function savePmdCopy(asNew=true){
  const owner=doc,copy=JSON.stringify(doc),target=destination
  savingPMD=true
  try{
-  if([...doc.pages,...(doc.masters||[]).map(m=>m.page)].some(p=>p.frames.some(f=>f.kind==='text'&&/[\u0c00-\u0c7f]/.test(f.text)))&&
-   !confirm('Save Telugu as editable Anu 6 text? Reopening the PMD uses legacy encoding. PageMaker needs AnupamaThin installed. Check complex syllables and line breaks.'))return
   note('Checking PMD…')
   const bytes=await checkedPMD(!!sourcePMD)
   if(owner!==doc||copy!==JSON.stringify(doc))throw Error('Publication changed while checking. Save again.')

@@ -89,6 +89,30 @@ with sync_playwright() as pw:
         }""")
         print('In-memory correction,',ev('doc.pages.length'),'pages',result)
         assert result
+        if ev('doc.pages.length')==41:
+            ev("""()=>{
+                doc=structuredClone(sourcePMD.original)
+                go(40)
+                add(frame('text',112,390,350,100,'తెలుగు\\nతెలుగు',18,'#000000'))
+                add({...frame('text',112,550,350,80,'Second box',18,'#000000'),font:'Arial'})
+            }""")
+            with tab.expect_download(timeout=30000) as download:
+                kb.press('Control+Shift+s')
+            saved=download.value.path().read_bytes()
+            assert saved[:8]==bytes.fromhex('d0cf11e0a1b11ae1')
+            with tab.expect_file_chooser() as fc:
+                tab.click('#openFile')
+            fc.value.set_files({'name':'added.pmd','mimeType':'application/octet-stream','buffer':saved})
+            for _ in range(300):
+                if ev("doc.name==='added'"):break
+                tab.wait_for_timeout(100)
+            assert ev("doc.name==='added'")
+            assert ev(r"""()=>{
+                const frames=doc.pages[40].frames
+                return frames.some(f=>f.text===PM.anuTelugu('తెలుగు')+'\n'+PM.anuTelugu('తెలుగు'))&&
+                 frames.some(f=>f.text==='Second box')&&frames.filter(f=>f.pasteboard).length===4
+            }""")
+            print('Save As and reopen with two appended frames passed')
     assert not errors,errors
     browser.close()
 http.shutdown()

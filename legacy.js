@@ -86,7 +86,7 @@ function paintStory(body,f,wrapSource=wrapPage(f)){
  // Keep the original tabs in the DOM for selection, editing and PMD byte offsets.
  const labelPattern=/^\t[^\t\n]{1,32}\t[ \t]*(?=[:\uf03a])/
  const labels=f.imported&&!f.cell&&!f.tabStop&&f.text.split('\n').filter(s=>labelPattern.test(s)).length>=2
- if(labels||f.lineAlign||f.paragraphs?.length>1&&!f.cell){
+ if((!f.imported&&f.text.includes('\n'))||labels||f.lineAlign||f.paragraphs?.length>1&&!f.cell){
   const alignments=paragraphAlignments(f),lines=f.text.split('\n')
   let pos=0
   body.style.textIndent='0'

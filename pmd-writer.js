@@ -200,6 +200,65 @@ const PM = (()=>{
   }
   ctx.putImageData(image,0,0);return c.toDataURL()
  }
+ // Native cached lines count encoded characters, including hard returns.
+ // Break at word boundaries first and only split a long word if it cannot fit.
+ function layoutLines(f,template){
+  const ctx=document.createElement('canvas').getContext('2d'),result=[]
+  let width=0,em=0,count=0
+  function flush(flags){
+   const line=template.slice(),advance=Math.round(20*em*(f.leading||1.2))
+   w(line,0,count);w(line,2,flags);w(line,6,advance);w(line,8,em*16)
+   w(line,12,Math.min(65535,width*20));w(line,14,f.w*20)
+   result.push(line);width=em=count=0
+  }
+  for(const r of runsOf(f)){
+   ctx.font=(r.italic?'italic ':'')+(r.bold?'bold ':'')+r.size+'px '+JSON.stringify(r.font)
+   for(const [token] of r.text.matchAll(/\n|[^\s]+[ \t]*|[ \t]+|./gu)){
+    if(token==='\n'){em=Math.max(em,r.size);count++;flush(82);continue}
+    const extent=ctx.measureText(token).width
+    if(count&&width+extent>f.w)flush(50)
+    for(const piece of extent<=f.w?[token]:token){
+     const advance=piece===token?extent:ctx.measureText(piece).width
+     if(count&&width+advance>f.w)flush(50)
+     width+=advance;em=Math.max(em,r.size);count+=piece.length
+    }
+   }
+  }
+  if(count)flush(64)
+  return result
+ }
+ function writeStory(f,sh,id,start,put,font,color,seed,blocks){
+  check(!f.strokeWidth&&(!f.fill||f.fill==='transparent'),'Text frame border or fill cannot be represented in this PMD')
+  const bytes=encodeText(f),block=record('block')
+  blocks.push(block);d(sh,32,id);d(block,32,id)
+  for(let j=0;j<6;j++)w(block,j*2,start+j)
+  const props=record('props'),lines=record('lines')
+  w(props,0,bytes.length);w(props,10,f.w*20);w(lines,14,f.w*20)
+  const lineRecords=layoutLines(f,lines)
+  const height=lineRecords.reduce((h,line)=>h+u(line,6),0)
+  if(seed)w(sh,48,Math.round(24*runsOf(f).reduce((max,r)=>Math.max(max,r.size),0)))
+  w(props,4,lineRecords.length);w(props,12,Math.min(height,65535));w(props,14,Math.min(height,65535))
+  put(start,27,1,props);put(start+1,9,lineRecords.length,join(lineRecords));put(start+2,13,bytes.length,bytes)
+  const chars=runsOf(f).map(r=>{
+   check(!r.tracking&&!r.rise&&!r.strike&&(!r.caps||r.caps==='normal'),'Advanced character formatting cannot be represented in this PMD')
+   const ch=record('chars')
+   w(ch,0,r.text.length);w(ch,2,font(r.font));w(ch,4,r.size*10);w(ch,8,color(r.color||'#000000'))
+   w(ch,10,(r.bold?1:0)|(r.italic?2:0)|(r.underline?4:0));return ch
+  })
+  put(start+3,28,chars.length,join(chars))
+  const paras=[],styles=[],alignments=paragraphAlignments(f)
+  for(const segment of f.text.match(/[^\n]*\n|[^\n]+$/g)){
+   const para=record('para'),style=record('style')
+   w(para,0,segment.length);para[3]=({left:0,right:1,center:2,justify:3,force:4})[alignments[paras.length]]||0
+   for(const [offset,key] of [[10,'leftIndent'],[12,'firstLine'],[14,'rightIndent']]){
+    const twips=Math.round((f[key]||0)*20)
+    check(twips>=-32768&&twips<=32767,'Indent outside PMD range')
+    w(para,offset,twips&65535)
+   }
+   w(style,0,segment.length);paras.push(para);styles.push(style)
+  }
+  put(start+4,11,paras.length,join(paras));put(start+5,12,styles.length,join(styles))
+ }
  function create(doc,seed){
   check(doc.pages.length&&!doc.masters?.length,'Detach master pages first')
   const {w:width,h:height}=doc.pages[0]
@@ -270,45 +329,7 @@ const PM = (()=>{
     for(const [i,v] of [f.x-width/2,f.y-height/2,f.x+f.w-width/2,f.y+(line?0:f.h)-height/2].entries())coord(sh,6+i*2,v)
     d(sh,28,free);d(sh,254,++objectId)
     if(text){
-     check(!f.strokeWidth&&(!f.fill||f.fill==='transparent'),'Text frame border or fill cannot be represented in this PMD')
-     const bytes=encodeText(f),block=record('block'),start=table.length
-     blocks.push(block);d(sh,32,blocks.length);d(block,32,blocks.length)
-     for(let j=0;j<6;j++)w(block,j*2,start+j)
-     const props=record('props'),lines=record('lines')
-     w(props,0,bytes.length);w(lines,0,bytes.length)
-     if(seed){
-      const ctx=document.createElement('canvas').getContext('2d')
-      let extent=0,em=0
-      for(const r of runsOf(f)){
-       ctx.font=(r.italic?'italic ':'')+(r.bold?'bold ':'')+r.size+'px '+JSON.stringify(r.font)
-       extent+=ctx.measureText(r.text).width
-       em=Math.max(em,r.size)
-      }
-      const advance=Math.round(24*em)
-      w(props,10,f.w*20);w(props,12,advance);w(props,14,advance)
-      w(lines,6,advance);w(lines,8,Math.round(em*16));w(lines,12,Math.min(65535,extent*20));w(lines,14,f.w*20)
-      w(sh,48,advance)
-     }
-     put(start,27,1,props);put(start+1,9,1,lines);put(start+2,13,bytes.length,bytes)
-     const chars=runsOf(f).map(r=>{
-      check(!r.tracking&&!r.rise&&!r.strike&&(!r.caps||r.caps==='normal'),'Advanced character formatting cannot be represented in this PMD')
-      const ch=record('chars')
-      w(ch,0,r.text.length);w(ch,2,font(r.font));w(ch,4,r.size*10);w(ch,8,color(r.color||'#000000'))
-      w(ch,10,(r.bold?1:0)|(r.italic?2:0)|(r.underline?4:0));return ch
-     })
-     put(start+3,28,chars.length,join(chars))
-     const paras=[],styles=[],alignments=paragraphAlignments(f)
-     for(const segment of f.text.match(/[^\n]*\n|[^\n]+$/g)){
-      const para=record('para'),style=record('style')
-      w(para,0,segment.length);para[3]=({left:0,right:1,center:2,justify:3,force:4})[alignments[paras.length]]||0
-      for(const [offset,key] of [[10,'leftIndent'],[12,'firstLine'],[14,'rightIndent']]){
-       const twips=Math.round((f[key]||0)*20)
-       check(twips>=-32768&&twips<=32767,'Indent outside PMD range')
-       w(para,offset,twips&65535)
-      }
-      w(style,0,segment.length);paras.push(para);styles.push(style)
-     }
-     put(start+4,11,paras.length,join(paras));put(start+5,12,styles.length,join(styles))
+     writeStory(f,sh,blocks.length+1,table.length,put,font,color,seed,blocks)
     }else if(f.kind==='image'){
      const {header,pixels}=f.bitmap
      sh[0]=6;w(sh,48,table.length)
@@ -353,6 +374,96 @@ const PM = (()=>{
   return finish()
  }
 
+ // Keep native record numbers stable. PageMaker uses a directory of
+ // 256-entry leaves for large publications. Each added story needs six slots.
+ function appendFrames(bytes,publication, additions){
+  const base=stream(bytes),table=records(base).map(at=>base.slice(at,at+16))
+  function rows(id,type,size){
+   const result=[],r=table[id]
+   function read(a){
+    const n=u(a,2),start=l(a,4)
+    check(a[1]===type&&start+n*size<=base.length&&result.length+n<=65535,'Invalid native frame directory')
+    for(let j=0;j<n;j++)result.push(base.slice(start+j*size,start+(j+1)*size))
+   }
+   if(r[1]===1){
+    for(let j=0;j<u(r,2);j++)read(base.subarray(l(r,4)+10*j,l(r,4)+10*j+10))
+   }else read(r)
+   return result
+  }
+  const pages=rows(1,5,472),blocks=rows(2,26,36),fonts=rows(3,19,94),colors=rows(8,21,210)
+  check(pages.length===publication.pages.length,'Unsupported spread layout')
+  const parts=[base]
+  let pos=base.length
+  function store(data){
+   const start=pad(pos,64)
+   parts.push(new Uint8Array(start-pos),data);pos=start+data.length
+   return start
+  }
+  function put(id,type,count,data){
+   check(id<65535&&count<=65535,'Publication directory full')
+   const r=new Uint8Array(16)
+   r[1]=r[11]=type;r[10]=1;w(r,2,count);w(r,8,65535);d(r,4,store(data));table[id]=r
+  }
+  const name=a=>new TextDecoder('windows-1252').decode(a.subarray(0,a.indexOf(0)))
+  const fontCount=fonts.length,colorCount=colors.length
+  function font(s){
+   const found=fonts.findIndex(a=>name(a)===s)
+   if(found>=0)return found
+   check(s&&s.length<64&&fonts.length,'Unsupported added font')
+   const a=fonts[0].slice();a.fill(0,0,64);a.set(raw(s));return fonts.push(a)-1
+  }
+  function color(s){
+   s=ink(s)
+   if(s==='#000000'&&name(colors[3])==='Black')return 3
+   if(s==='#ffffff'&&name(colors[2])==='Paper')return 2
+   const found=colors.findIndex(a=>name(a)===s)
+   if(found>=0)return found
+   check(colors.length<255,'Too many colors')
+   const a=new Uint8Array(210);a.set(raw(s));a[34]=24;a[36]=2
+   a.set(s.slice(1).match(/../g).map(v=>parseInt(v,16)),38)
+   return colors.push(a)-1
+  }
+  let story=blocks.reduce((n,a)=>Math.max(n,l(a,32)),0),object=0
+  for(const [j,r] of table.entries())if(r[1]===25||r[1]===1&&r[11]===25){
+   for(const shape of rows(j,25,258))object=Math.max(object,l(shape,254))
+  }
+  const groups=new Map()
+  for(const {i,frame:f} of additions){
+   const page=publication.pages[i],sid=u(pages[i],2)
+   check(!f.angle&&!f.wrap&&!f.chain&&!f.mask&&!f.nonprinting&&!f.layer&&!f.href&&!f.pasteboard&&
+    (!f.horizontalScale||f.horizontalScale===100)&&(!f.tabStop||f.tabStop===36),'Unsupported added frame properties')
+   if(!groups.has(sid))groups.set(sid,rows(sid,25,258))
+   const shape=record('shape')
+   for(const [j,v] of [f.x-page.w/2,f.y-page.h/2,f.x+f.w-page.w/2,f.y+f.h-page.h/2].entries()){
+    check(Math.abs(v*20)<=32767,'Frame outside PMD coordinates');w(shape,6+j*2,v*20)
+   }
+   check(story<0xfffffffe&&object<0xfffffffe,'No free frame identifiers')
+   d(shape,254,++object)
+   writeStory(f,shape,++story,table.length,put,font,color,true,blocks)
+   groups.get(sid).push(shape)
+  }
+  for(const [id,shapes] of groups)put(id,25,shapes.length,join(shapes))
+  put(2,26,blocks.length,join(blocks))
+  if(fontCount!==fonts.length)put(3,19,fonts.length,join(fonts))
+  if(colorCount!==colors.length)put(8,21,colors.length,join(colors))
+  while(table.length%32)table.push(new Uint8Array(16))
+  let root=table
+  if(table.length>256){
+   root=[]
+   for(let j=0;j<table.length;j+=256){
+    const leaf=table.slice(j,j+256),r=new Uint8Array(10)
+    w(r,2,leaf.length);d(r,4,store(join(leaf)));w(r,8,65535);root.push(r)
+   }
+  }
+  check(root.length<=256,'Publication directory full')
+  const at=store(join(root))
+  base[45]=Number(root!==table);w(base,46,root.length);d(base,48,at)
+  // Synchronize the saved directory pointers with the current one.
+  base.copyWithin(54,44,54);base.copyWithin(64,44,52);base[64]=1
+  base[8]|=1;base[16]=4;d(base,30,0)
+  d(base,22,pos);d(base,26,pos)
+  return compound(join(parts))
+ }
  function revise(bytes,changes){
   const base=stream(bytes),offsets=records(base)
   const table=offsets.map(i=>base.slice(i,i+16))
@@ -482,8 +593,14 @@ const PM = (()=>{
     if(seq===65535||!rec||!u(rec,2))continue
     check(rec[1]===type,'Split style records')
     const n=u(rec,2),off=l(rec,4)
+    if(type===9){
+     if(n===1&&!before.includes('\n')){
+      const lines=layoutLines(frame,base.slice(off,off+16))
+      if(lines.length===1)w(base,off+12,u(lines[0],12))
+     }
+     if(n>1)continue
+    }
     if(!size&&n>1){
-     if(type===9)continue
      check(false,'Multi-part style records')
     }
     let length=0,updated=false
@@ -581,7 +698,7 @@ const PM = (()=>{
    for(const text of run.text.split(/([\u0c00-\u0c7f]+)/)){
     if(!text)continue
     if(/[\u0c00-\u0c7f]/.test(text))out.push({...run,font:'AnupamaThin',text:anuTelugu(text)})
-    else out.push({...run,text})
+    else out.push({...run,text,...(/^\s+$/.test(text)&&/[\u0c00-\u0c7f]/.test(run.text)?{font:'AnupamaThin'}:{})})
    }
   }
   putRuns(f,out)
@@ -648,5 +765,5 @@ const PM = (()=>{
   }
   return bytes
  }
- return {anuTelugu,portableSeed,create,exportNew,revise,stream,decodeRaster}
+ return {appendFrames,convertTelugu,anuTelugu,portableSeed,create,exportNew,revise,stream,decodeRaster}
 })()
