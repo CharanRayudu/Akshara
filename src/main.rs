@@ -53,6 +53,7 @@ fn run() -> Result<()> {
         root,
         startup: env::args_os().nth(1).map(PathBuf::from),
         owner: window.hwnd(),
+        destinations: Default::default(),
     });
     let profile = PathBuf::from(
         env::var_os("LOCALAPPDATA").unwrap_or_else(|| env::temp_dir().into_os_string()),

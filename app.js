@@ -98,7 +98,7 @@ function draw(p,interactive=false,isMaster=false){
     node.onpointermove=m=>{
      if(!m.buttons)return
      if(!moved){remember();moved=true}
-     let dx=Math.round((m.clientX-e.clientX)/scale),dy=Math.round((m.clientY-e.clientY)/scale)
+     let dx=Math.round((m.clientX-e.clientX)*20/scale)/20,dy=Math.round((m.clientY-e.clientY)*20/scale)/20
      if(tool==='pointer'){
       dx=snapDelta(start,dx,'x',resize)
       dy=snapDelta(start,dy,'y',resize)
@@ -307,7 +307,7 @@ $('loadFont').onclick=()=>pick('.ttf,.otf,.woff,.woff2',async f=>{
  if(current()?.kind==='text')formatText('font',name)
  note('Font loaded for this session · Reload it when reopening')
 })
-$('openFile').onclick=()=>pick('.pmd,.pm6,.p65,.akshara',openPublication)
+$('openFile').onclick=()=>pick('.pmd,.pm6,.p65',openPublication)
 async function readPublication(file){
  const name=file.name.replace(/\.[^.]+$/,'')
  let next
@@ -344,22 +344,7 @@ async function openPublication(file){
  const summary=/\.akshara$/i.test(file.name)?'Publication opened':'PMD imported · '+fitted+' frames resized to fit'
  note(summary+(empty.length?' · No content recovered on page '+empty.join(', '):' · Check layout'))
 }
-$('save').onclick=async()=>{
- if(window.aksharaDesktop){
-  const copy=JSON.stringify(doc),owner=doc
-  try{
-   const result=await fetch('/save',{method:'POST',body:copy})
-   if(result.status===204)return note('Save canceled')
-   if(!result.ok)throw Error(await result.text())
-   if(owner===doc){savedOwner=owner;lastSaved=JSON.parse(copy);if(copy===JSON.stringify(doc))dirty=false}
-   note('Saved '+await result.text())
-  }catch(e){alert(e.message)}
-  return
- }
- const a=el('a','');a.download=doc.name+'.akshara';a.href=URL.createObjectURL(new Blob([JSON.stringify(doc)]))
- a.click();setTimeout(()=>URL.revokeObjectURL(a.href),15000)
- savedOwner=doc;lastSaved=structuredClone(doc);dirty=false;note('Save requested · Check your Downloads folder')
-}
+$('save').onclick=()=>savePmdCopy(false)
 function prepare(){
  let css=''
  $('output').replaceChildren(...doc.pages.map((p,i)=>{

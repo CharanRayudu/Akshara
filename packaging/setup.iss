@@ -4,8 +4,8 @@ AppName=Akshara
 AppPublisher=Charan Rayudu
 SetupIconFile=akshara.ico
 VersionInfoCompany=Charan Rayudu
-AppVersion=0.6.2
-VersionInfoVersion=0.6.2.0
+AppVersion=0.7.0
+VersionInfoVersion=0.7.0.0
 DefaultDirName={localappdata}\Programs\Akshara
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64os
@@ -52,7 +52,7 @@ Source: "QuickStart.txt"; DestDir: "{app}"; Flags: ignoreversion
 Name: "{userprograms}\Akshara"; Filename: "{app}\Akshara.exe"; WorkingDir: "{app}"
 Name: "{userdesktop}\Akshara"; Filename: "{app}\Akshara.exe"; WorkingDir: "{app}"
 [Registry]
-Root: HKCU; Subkey: "Software\Classes\.akshara\OpenWithProgids"; ValueType: string; ValueName: "Akshara.Publication"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.pmd\OpenWithProgids"; ValueType: string; ValueName: "Akshara.Publication"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\Akshara.Publication"; ValueType: string; ValueData: "Akshara Publication"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\Akshara.Publication\DefaultIcon"; ValueType: string; ValueData: "{app}\Akshara.exe,0"
 Root: HKCU; Subkey: "Software\Classes\Akshara.Publication\shell\open\command"; ValueType: string; ValueData: """{app}\Akshara.exe"" ""%1"""

@@ -1,5 +1,5 @@
 use crate::{anu::Anu, pmd};
-use anyhow::{bail, ensure, Result};
+use anyhow::{bail, ensure, Context, Result};
 use std::{ffi::OsString, fs, io::Write, os::windows::ffi::OsStringExt, path::PathBuf};
 use windows_sys::Win32::UI::Controls::Dialogs::*;
 use wry::http::{Request, Response};
@@ -9,27 +9,34 @@ pub struct Desktop {
     pub anu: Anu,
     pub startup: Option<PathBuf>,
     pub owner: isize,
+    pub destinations: std::sync::Mutex<Vec<(PathBuf, std::time::SystemTime)>>,
 }
 
 type Reply = Response<Vec<u8>>;
 
 pub fn response(status: u16, mime: &str, content: Vec<u8>) -> Reply {
     Response::builder().status(status).header("Content-Type",mime)
-        .header("Content-Security-Policy","default-src 'self'; connect-src 'self' https://raw.githubusercontent.com/notofonts/noto-fonts/; img-src data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'")
+        .header("Content-Security-Policy","default-src 'self'; connect-src 'self'; img-src data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'")
         .header("Cache-Control","no-store")
         .body(content).unwrap()
 }
 
-fn save(owner: isize, bytes: &[u8], pmd: bool) -> Result<Reply> {
-    let mut buf = vec![0u16; 32768];
-    let filter: Vec<u16> = if pmd {
-        "PageMaker publication\0*.pmd\0\0"
-    } else {
-        "Akshara publication\0*.akshara\0\0"
+fn save(app: &Desktop, bytes: &[u8], token: Option<usize>) -> Result<Reply> {
+    ensure!(bytes.starts_with(&[208,207,17,224,161,177,26,225]), "Expected a PageMaker compound file");
+    let mut destinations = app.destinations.lock().map_err(|_| anyhow::anyhow!("Save unavailable"))?;
+    // An opaque index can only refer to a path chosen in the native dialog.
+    if let Some(i) = token {
+        let (path, saved) = destinations.get_mut(i).context("Use Save As to select a file")?;
+        ensure!(fs::metadata(&*path).and_then(|m| m.modified()).ok() == Some(*saved),
+            "The file changed outside this tab. Use Save As to avoid overwriting changes.");
+        let reply = write_publication(path.clone(), bytes, "pmd")?;
+        *saved = fs::metadata(&*path)?.modified()?;
+        return Ok(reply);
     }
-    .encode_utf16()
-    .collect();
-    let extension = if pmd { "pmd" } else { "akshara" };
+    let owner = app.owner;
+    let mut buf = vec![0u16; 32768];
+    let filter: Vec<u16> = "PageMaker publication\0*.pmd\0\0".encode_utf16().collect();
+    let extension = "pmd";
     let ext: Vec<u16> = format!("{extension}\0").encode_utf16().collect();
     let mut dialog = OPENFILENAMEW {
         lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
@@ -48,7 +55,11 @@ fn save(owner: isize, bytes: &[u8], pmd: bool) -> Result<Reply> {
     }
     let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
     let path = PathBuf::from(OsString::from_wide(&buf[..end]));
-    write_publication(path, bytes, extension)
+    let mut result = write_publication(path.clone(), bytes, extension)?;
+    result.headers_mut().insert("X-Destination", destinations.len().to_string().parse()?);
+    let modified = fs::metadata(&path)?.modified()?;
+    destinations.push((path,modified));
+    Ok(result)
 }
 
 fn write_publication(path: PathBuf, bytes: &[u8], extension: &str) -> Result<Reply> {
@@ -97,15 +108,7 @@ impl Desktop {
                 include_bytes!("../index.html").to_vec(),
             ),
             ("GET", "/style.css") => ("text/css", include_bytes!("../style.css").to_vec()),
-            ("GET", "/pmd-blank") => {
-                // Use the installed publication template only on the user's computer.
-                let path = PathBuf::from(std::env::var_os("WINDIR").unwrap_or_default())
-                    .join(r"ShellNew\PageMaker.pmd");
-                if !path.is_absolute() || fs::metadata(&path).map(|m| m.len()).ok() != Some(62976) {
-                    return Ok(response(204, "text/plain", vec![]));
-                }
-                ("application/octet-stream", fs::read(path)?)
-            }
+            ("GET", "/sample.pmd") => ("application/octet-stream", include_bytes!("../sample.pmd").to_vec()),
             ("GET", "/pmd-writer.js") => (
                 "text/javascript; charset=utf-8",
                 include_bytes!("../pmd-writer.js").to_vec(),
@@ -173,6 +176,14 @@ impl Desktop {
                 "font/ttf",
                 include_bytes!("../languages/NotoSansThai.ttf").to_vec(),
             ),
+            ("GET", "/languages/NotoSansArmenian.ttf") => ("font/ttf", include_bytes!("../languages/NotoSansArmenian.ttf").to_vec()),
+            ("GET", "/languages/NotoSansBrahmi.ttf") => ("font/ttf", include_bytes!("../languages/NotoSansBrahmi.ttf").to_vec()),
+            ("GET", "/languages/NotoSansEthiopic.ttf") => ("font/ttf", include_bytes!("../languages/NotoSansEthiopic.ttf").to_vec()),
+            ("GET", "/languages/NotoSansGeorgian.ttf") => ("font/ttf", include_bytes!("../languages/NotoSansGeorgian.ttf").to_vec()),
+            ("GET", "/languages/NotoSansHebrew.ttf") => ("font/ttf", include_bytes!("../languages/NotoSansHebrew.ttf").to_vec()),
+            ("GET", "/languages/NotoSansKhmer.ttf") => ("font/ttf", include_bytes!("../languages/NotoSansKhmer.ttf").to_vec()),
+            ("GET", "/languages/NotoSansLao.ttf") => ("font/ttf", include_bytes!("../languages/NotoSansLao.ttf").to_vec()),
+            ("GET", "/languages/NotoSansMyanmar.ttf") => ("font/ttf", include_bytes!("../languages/NotoSansMyanmar.ttf").to_vec()),
             ("GET", "/NotoSerifTelugu.ttf") => (
                 "font/ttf",
                 include_bytes!("../NotoSerifTelugu.ttf").to_vec(),
@@ -215,8 +226,10 @@ impl Desktop {
                 json,
                 serde_json::to_vec(&pmd::convert(&self.root, req.body(), &self.anu)?)?,
             ),
-            ("POST", "/save") => return save(self.owner, req.body(), false),
-            ("POST", "/save-pmd") => return save(self.owner, req.body(), true),
+            ("POST", "/save-pmd") => {
+                let token = req.headers().get("X-Destination").map(|v| v.to_str()?.parse::<usize>().map_err(anyhow::Error::from)).transpose()?;
+                return save(self, req.body(), token)
+            }
             _ => return Ok(response(404, "text/plain", vec![])),
         };
         Ok(response(200, mime, bytes))

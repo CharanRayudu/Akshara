@@ -29,6 +29,7 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
             time.sleep(.1)
         tab.set_default_timeout(5000)
         tab.wait_for_selector('#addText')
+        tab.context.set_offline(True)
         ev=tab.evaluate
         assert tab.locator('header .commandIcon').count()==29
         tab.click('#addText')
@@ -74,11 +75,20 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
                 await languageJobs.get("Hebrew")
                 return [isSecureContext, [...document.fonts].some(f=>f.family==='Noto Sans Hebrew'), document.getElementById('status').textContent]
             }''')
-            print('Optional language',result)
+            print('Local language',result)
             assert result[1],result
             tab.context.set_offline(True)
             assert ev('''async()=>{languageJobs.delete("Hebrew");await loadLanguage("Hebrew");return true}''')
-            tab.context.set_offline(False)
+            assert ev("""async()=>{
+                await Promise.all(Object.keys(extraHashes).map(loadLanguage))
+                const t=frame('text',40,50,300,70,'తెలుగు')
+                doc={name:'Anu',pages:[blank()]};index=0;sel=-1;page().frames.push(t)
+                const bytes=await checkedPMD()
+                const {next}=await readPublication(new File([bytes],'Anu.pmd'))
+                const f=next.pages[0].frames[0]
+                return f.font==='AnupamaThin'&&f.text===String.fromCharCode(0xf060,0xf0b3,0xf081,0xf0b0,0xf051,0xf0ae,0xf0b0)
+            }""")
+            print('Offline language assets and Telugu to native Anu text passed')
             with tab.expect_file_chooser() as fc:
                 tab.click('#openFile')
             fc.value.set_files(str(Path('sample.pmd').resolve()))
@@ -93,7 +103,7 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
                 const result=await readPublication(new File([bytes],'roundtrip.pmd'))
                 return result.next.pages[0].frames[0].text==='Hallo'
             }''')
-            print('Optional font cache, PMD import and in-memory desktop PMD correction passed')
+            print('Offline fonts, PMD import and in-memory desktop PMD correction passed')
             assert ev('''async()=>{
                 const profiles=await (await fetch('/profiles')).json()
                 if(!profiles.includes('RSWOP.icm'))return false
@@ -147,6 +157,15 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
                 return bytes.length>0
             }''')
             print('Layout rebuild with imported rectangle and added text passed')
+        if len(sys.argv)>3:
+            with tab.expect_file_chooser() as fc:
+                tab.click('#openFile')
+            fc.value.set_files(str(Path(sys.argv[3]).resolve()))
+            for _ in range(120):
+                if ev("doc.pages[0].frames[0]?.text==='Akshara PMD offline Adobe'"):break
+                tab.wait_for_timeout(80)
+            assert ev("doc.pages[0].frames[0]?.text==='Akshara PMD offline Adobe' && doc.pages[1].frames[0].text==='Page two'")
+            print('Adobe 7 return marker confirmed offline')
         ev('dirty=false')
     finally:
         if proc.poll() is None:

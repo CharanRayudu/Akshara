@@ -36,7 +36,16 @@ foreach ($lang in @('telugu','hindi','tamil','kannada')) {
     }
 }
 Set-AksharaSignature 'target\release\akshara.exe'
-& $compiler /Q 'packaging\setup.iss'
-if ($LASTEXITCODE) {throw 'Setup build failed'}
-Set-AksharaSignature 'Release\Akshara-Setup-x64.exe'
+# Build under a unique name so an interrupted resource update leaves the last release intact.
+$stage = New-Item -ItemType Directory -Path (Join-Path $PWD ('target\setup-' + [guid]::NewGuid()))
+for ($attempt=1; $attempt -le 3; $attempt++) {
+    & $compiler /Q "/O$($stage.FullName)" 'packaging\setup.iss'
+    if (!$LASTEXITCODE) {break}
+    if ($attempt -eq 3) {throw 'Setup build failed'}
+    Start-Sleep -Seconds 3
+}
+$built = Join-Path $stage.FullName 'Akshara-Setup-x64.exe'
+Set-AksharaSignature $built
+New-Item -ItemType Directory -Path Release -Force | Out-Null
+Copy-Item -LiteralPath $built -Destination 'Release\Akshara-Setup-x64.exe' -Force
 Get-FileHash -LiteralPath 'Release\Akshara-Setup-x64.exe' | Format-List

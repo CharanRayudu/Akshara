@@ -40,7 +40,7 @@ function snapDelta(start,delta,axis,resize){
  const size=x?start.w:start.h
  for(const offset of resize?[size]:[0,size]){
   const pos=start[axis]+offset+delta,zero=x?view.zeroX:view.zeroY
-  const targets=view.snapRulers?[...guides,Math.round((pos-zero)/9)*9+zero]:guides
+  const targets=view.snapRulers?[...guides,Math.round((pos-zero)*scale/rulerGrid().step)*rulerGrid().step/scale+zero]:guides
   for(const target of targets)if(Math.abs(target-pos)<best){adjust=target-pos;best=Math.abs(adjust)}
  }
  return delta+adjust
@@ -323,9 +323,9 @@ function configureMenus(m){
  const pdf=['Export PDF via Print…','printDoc'],html=['Export HTML…',exportHTML]
  m.File=[...old.File.slice(0,2),branch('Recent Publications',()=>recent.length?recent.map(f=>[f.name,()=>openPublication(f).catch(e=>alert(e.message))]):[['Open…','openFile']]),
  ['Close',()=>closeTab(activeTab)],
- ['Save…','save','Ctrl+S'],['Save As…',chooseSaveFormat,'Ctrl+Shift+S'],old.File[3],
+ ['Save','save','Ctrl+S'],['Save As…',chooseSaveFormat,'Ctrl+Shift+S'],
  ['Revert',()=>{if(!lastSaved||doc!==savedOwner)return note('Open or save this publication first');if(confirm('Restore the saved publication?'))change(()=>{doc=structuredClone(lastSaved);savedOwner=doc;index=0;sel=-1})}],
- old.File[4],branch('Export',[html,pdf,old.File[3],old.File[7]]),['Links Manager · embedded images…',pictures],old.File[5],old.File[7],old.File[8],old.File[6]]
+ old.File[4],branch('Export',[html,pdf,old.File[7]]),['Links Manager · embedded images…',pictures],old.File[5],old.File[7],old.File[8],old.File[6]]
  m.Edit=[...old.Edit.slice(0,7),['Deselect All',()=>{document.activeElement.blur();window.getSelection().removeAllRanges();picked.clear();select(-1)},'Ctrl+Shift+A'],
  ['Paste Multiple…',pasteMultiple],['Paste Special · Plain Text…',async()=>{const s=activeState();if(!s)return note('Select a text frame');try{const t=await navigator.clipboard.readText();if(t&&current()===s.f)insert(s,t)}catch{note('Clipboard read unavailable')}}],
  ['Edit Story…',()=>storyEditor()],old.Edit[7]]
@@ -355,6 +355,7 @@ function configureMenus(m){
  ['Show Index…',()=>outline('Index')],['Create Index…',()=>outline('Index')],['Create TOC…',()=>outline('Table of Contents')],['Define Colors…',defineColor],...old.Utilities.slice(3)]
  m.View=[toggle('masters','Display Master Items',render),toggle('nonprinting','Display Non-Printing Items',()=>{sel=-1;render()}),old.View[2],old.View[3],old.View[1],old.View[0],
  ['Entire Pasteboard',entireBoard,'Ctrl+Shift+0'],branch('Zoom To',levels.map(n=>[n+'%',()=>zoomAt(n)])),old.View[4],old.View[6],
+ branch('Ruler Units',[['Inches','in'],['Centimeters','cm'],['Points','pt']].map(([name,u])=>[name,()=>{rulerUnit=u;rulers();note($('hRule').title)}])),
  toggle('snapRulers','Snap to Rulers'),toggle('zeroLock','Zero Lock'),old.View[5],toggle('snapGuides','Snap to Guides'),toggle('lockGuides','Lock Guides'),
  ['Clear Ruler Guides',()=>{if(!view.lockGuides)change(()=>page().guides=[]);else note('Unlock guides first')}],
  toggle('backGuides','Send Guides to Back',()=>$('workspace').classList.toggle('behind',view.backGuides)),
@@ -493,14 +494,14 @@ document.querySelector('main').before(tabStrip)
 function unsavedTabs(){return dirty||tabStates.some(t=>t?.dirty)}
 function parkTab(){
  document.activeElement.blur()
- tabStates[activeTab]={doc,index,sel,past,future,sourcePMD,lastSaved,savedOwner,dirty,
+ tabStates[activeTab]={destination,doc,index,sel,past,future,sourcePMD,lastSaved,savedOwner,dirty,
   zoom:$('zoom').value,x:$('desk').scrollLeft,y:$('desk').scrollTop,back:[...visits],forward:[...ahead]}
 }
 function showTab(i){
  activeTab=i
  const t=tabStates[i]
  tabStates[i]=null
- ;({doc,index,sel,past,future,sourcePMD,lastSaved,savedOwner,dirty}=t)
+ ;({destination,doc,index,sel,past,future,sourcePMD,lastSaved,savedOwner,dirty}=t)
  $('zoom').value=t.zoom
  visits.splice(0,visits.length,...t.back);ahead.splice(0,ahead.length,...t.forward)
  picked.clear();pickedPage=null;selectionState=null;lastEdit=0
@@ -586,11 +587,17 @@ function rulerMarks(f=current()){
   pin.hidden=x<19||x>origin.width;pin.style.left=x+'px'
  })
 }
+const rulerReadout=el('span','rulerReadout')
+$('info').before(rulerReadout)
 $('desk').addEventListener('pointermove',e=>{
+ const b=$('sheet').getBoundingClientRect(),{points,tick}=rulerGrid()
+ const x=((e.clientX-b.left)/scale-view.zeroX)/points,y=((e.clientY-b.top)/scale-view.zeroY)/points
+ rulerReadout.textContent='X '+x.toFixed(4)+'  Y '+y.toFixed(4)+' '+rulerUnit+'  ·  Δ '+tick+' '+rulerUnit
  $('hRule').style.setProperty('--cursor',e.clientX-$('hRule').getBoundingClientRect().left+'px')
  $('vRule').style.setProperty('--cursor',e.clientY-$('vRule').getBoundingClientRect().top+'px')
  if(e.buttons)rulerMarks()
 })
 $('desk').addEventListener('pointerleave',()=>{
+ rulerReadout.textContent=''
  for(const id of ['hRule','vRule'])$(id).style.removeProperty('--cursor')
 })

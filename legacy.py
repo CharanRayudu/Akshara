@@ -98,6 +98,7 @@ def make_frame(box):
     primary = max(runs,key=lambda r:len(r['text']))
     frame = dict(primary,kind='text',x=x,y=y,w=max(w,1),h=max(h,1),
                  leading=1.14,align=box['align'],imported=True)
+    frame.update({k:box[k] for k in ('leftIndent','rightIndent','firstLine') if k in box})
     frame['text'] = ''.join(r['text'] for r in runs)
     if len(box['paragraphs'])>1:
         frame['paragraphs']=box['paragraphs']

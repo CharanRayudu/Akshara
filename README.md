@@ -1,10 +1,14 @@
 # Akshara for Windows x64
 
-Double-click Akshara.exe or drop a PMD or .akshara file onto it. Keep WebView2Loader.dll and the ucrt64 directory alongside the executable. Windows x64 and Microsoft Edge WebView2 Runtime are required. The Rust desktop application uses WebView2 to display the bundled HTML/JavaScript editor and a C++ libpagemaker helper for imports. It runs locally without Python, a browser tab or a web server. Use trusted files only.
+[Download the offline Windows installer](https://github.com/CharanRayudu/Akshara/releases/latest/download/Akshara-Setup-x64.exe)
+
+Run the installer and launch Akshara from Start. The build is self-signed. Windows may report an unknown publisher. No separate runtime downloads are needed.
+
+For a developer build, double-click Akshara.exe or drop a PMD file onto it. Keep WebView2Loader.dll and the ucrt64 directory alongside the executable. Windows x64 and Microsoft Edge WebView2 Runtime are required. The Rust desktop application uses WebView2 to display the bundled HTML/JavaScript editor and a C++ libpagemaker helper for imports. It runs locally without Python, a browser tab or a web server. Use trusted files only.
 
 ## Single-file Windows installer
 
-Share only Release/Akshara-Setup-x64.exe. Setup targets x64 Windows 10 version 2004 and later or Windows 11. It installs under the current user's LocalAppData, creates Desktop and Start menu shortcuts, registers Open With for .akshara, and checks WebView2. Setup includes the Microsoft offline runtime installer, converter libraries, 105 licensed Anu fonts and 14 key tables. The old ZIP is a separate build without Anu resources. See packaging/QuickStart.txt for offline and optional language support.
+Share only Release/Akshara-Setup-x64.exe. Setup targets x64 Windows 10 version 2004 and later or Windows 11. It installs under the current user's LocalAppData, creates Desktop and Start menu shortcuts, registers Open With for .pmd, and checks WebView2. Setup includes the Microsoft offline runtime installer, converter libraries, 105 licensed Anu fonts and 14 key tables. The old ZIP is a separate build without Anu resources. See packaging/QuickStart.txt for offline and optional language support.
 
 To build this installer from the workspace run build-installer.ps1 with the local Rust toolchain, Inno Setup 6.7.4, prepared PMD binaries and licensed resources present. The script checks the Microsoft signature and includes the standalone WebView2 installer. The distribution EXE needs a code-signing certificate to display a verified publisher.
 
@@ -21,7 +25,7 @@ Design a page, optionally typing {{page}} in a text frame. Choose Layout → Sav
 1. Start with a blank page, or choose File → Open sample cover. Choose page size before placing objects. The plus button adds a blank page.
 2. Choose Text and select a keyboard. Use an English US system layout for the built-in maps. Type **suaixi** in Apple or **lzngig** in DOE to produce **తెలుగు**. Use the keyboard guide for Shift combinations. Choose System keyboard for Windows IMEs, including other languages. Set direction per frame.
 3. Choose the arrow to move objects on or off the page. Choose T to draw a text frame or edit existing text. The blue cross moves a frame, and its lower handle resizes it. Only the part inside the page prints. Coordinates and sizes are in points. Text that exceeds the frame is clipped. Check every page before printing.
-4. Save copy opens a Windows dialog for an editable .akshara file with placed images. Local fonts added via + Font are session-only. Load them again on another launch. Print / PDF uses the WebView2 print dialog. Check paper size, background graphics and margins.
+4. Save and Save As write .pmd files. Local fonts added via + Font are session-only. Load them again on another launch. Print / PDF uses the WebView2 print dialog. Check paper size, background graphics and margins.
 5. Open sample.pmd for a real import example. Save under a new name. Saving over an existing file requires confirmation.
 
 ## Anu 6 on this computer
@@ -81,7 +85,7 @@ Select the first frame and choose Element > Link Text Frames. Pick a destination
 Layout > Autoflow can append pages when the final frame fills. Existing text
 in the destination follows the source. Unlink Story keeps the current breaks.
 Check overflow in the last frame. Flow adds at most 50 pages per operation.
-Use Save As for an editable .akshara file.
+Linked frames become individual text frames in the saved PMD.
 
 Grouping and alignment
 Use the Pointer and Shift-click two or more objects. Element > Group (Ctrl+Alt+G)
@@ -106,22 +110,23 @@ registration and crop marks. Turn marks off for trim-size sheets. These are
 knockout plates. There is no trapping, halftone screening or PDF/X certification.
 
 ## Save as PMD
-Use File > Save As > PageMaker 7 to export under a new name. Keep an editable
-.akshara master. New Windows PMDs require the supported PageMaker 7.0.1
-ShellNew template installed locally. The installer does not redistribute it.
-Save and close the file in Adobe before opening it in Akshara. Importing a
-publication while it was still open in Adobe led to a recovery prompt.
-A two-page sample with editable text and a red rectangle passed a round trip
-through PageMaker 7.0.1 and Akshara. The return edit replaced five characters
-with five others. Check every page before production. Earlier output from
-the old writer crashed PageMaker. Close other publications before testing.
-New PMDs support equal-sized pages, Windows-1252 or legacy Anu text, basic
-character formatting, unrotated boxes, ellipses, horizontal lines and opaque
-rectangular pictures. Linked text, masters and groups become individual objects.
-Use .akshara for Unicode, complex effects, rotated or cropped pictures, wraps,
-advanced typography and unsupported records. The new writer limits individual
-text frames to 65535 bytes and the compound stream to approximately 6.7 MiB.
-Simple imported text layouts and plain rectangular artwork can be rebuilt after frame changes. Akshara checks the result by reopening it before showing the Windows save dialog. Keep an .akshara master for all edits.
-Imported PMDs support verified same-length edits and some changes of length
-within a single formatting run in an unambiguous text record. Complex stories,
-changed layouts and reconstructed cells can require saving as .akshara.
+Ctrl+S writes a PageMaker .pmd file. The first save in each tab asks for
+a location. Further saves use that location. Ctrl+Shift+S chooses another file.
+No Adobe installation, additional template, scripts or network access is needed.
+Close the file in PageMaker before opening it in Akshara to avoid recovery prompts.
+
+Windows-1252 and Anu text can remain editable. Supported Telugu Unicode
+syllables are converted to AnupamaThin with confirmation. Reopening uses
+legacy text. PageMaker needs the matching fonts on its own computer.
+Check spelling, line breaks and fonts before using the file in production.
+
+Save supports basic text, indents, equal-size pages, simple shapes and opaque
+rectangular images. Imported text edits are checked against a fresh import.
+Groups, links and masters can flatten. Advanced effects, arbitrary Unicode,
+mixed page sizes and some imported artwork cannot be written. The current
+writer limits text frames to 65535 bytes and new PMDs to about 6.7 MiB.
+If saving fails, keep the window open while resolving the reported issue.
+
+View > Ruler Units switches between inches, centimeters and points.
+Ticks adapt to zoom. The footer shows X and Y from the ruler origin
+and the smallest visible division. Snap to Rulers uses that interval.

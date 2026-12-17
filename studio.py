@@ -47,6 +47,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if self.path == '/sample.pmd':
+            return self.reply((ROOT/'sample.pmd').read_bytes(),'application/octet-stream')
         if self.path == '/legacy':
             return self.reply(json.dumps(dict(fonts=list(FONTS),keys=layouts())).encode(),'application/json')
         if self.path.startswith('/font/') and self.path[6:].isdigit():

@@ -239,20 +239,20 @@ function pmdByte(c){
  const n=c.charCodeAt(0)
  if(n>=0xf021&&n<=0xf0ff)return n-0xf000
  if(c==='\n')return 13
- if(!winByte.has(c))throw Error('This character requires Unicode. Use Save As to keep it.')
+ if(!winByte.has(c))throw Error('PageMaker cannot encode '+c+' (U+'+c.codePointAt(0).toString(16).toUpperCase()+'). Use a matching legacy keyboard and font.')
  return winByte.get(c)
 }
 async function checkedPMD(){
  if(!sourcePMD||!doc.pages.some(p=>p.art))return PM.exportNew()
  try{return await reviseSource(sourcePMD)}
  catch(error){
-  if(!window.aksharaDesktop)throw error
+  if(!window.aksharaDesktop&&!doc.pages.some(p=>p.frames.some(f=>/[ఀ-౿]/.test(f.text))))throw error
   return PM.exportNew()
  }
 }
 async function reviseSource({file,original}){
  const wanted=structuredClone(doc),trial=structuredClone(original),changes=[]
- const fail='This PMD copy cannot preserve the edit. Use Save As for all layout, font or length changes.'
+ const fail='This PMD copy cannot preserve the edit. Check the layout, fonts and story lengths.'
  for(const [i,p] of trial.pages.entries())for(const [j,f] of p.frames.entries()){
   const to=wanted.pages[i]?.frames[j]?.text
   if(f.kind!=='text'||f.text===to)continue
@@ -271,10 +271,10 @@ async function reviseSource({file,original}){
  if(changes.some(c=>c.before.length!==c.to.length||c.before.length<4)){
   const result=PM.revise(bytes,changes)
   const check=await readPublication(new File([result],file.name))
-  if(comparable(check.next)!==comparable(wanted))throw Error('The revised PMD did not pass verification. Save As retains all edits.')
+  if(comparable(check.next)!==comparable(wanted))throw Error('The revised PMD did not pass verification. The file was left unchanged.')
   return result
  }
- if(changes.length>24)throw Error('Use Save As for edits across more than 24 frames.')
+ if(changes.length>24)throw Error('Edit at most 24 imported frames at a time.')
  const expected=structuredClone(original)
  for(const {before,to,f} of changes){
   const pattern=Uint8Array.from(before,pmdByte),replacement=Uint8Array.from(to,pmdByte)
@@ -305,7 +305,7 @@ async function reviseSource({file,original}){
    }
    if(valid||attempts>8)break
   }
-  if(!valid)throw Error('Could not verify the corrected PMD. Use Save As to preserve your edits.')
+  if(!valid)throw Error('Could not verify the corrected PMD. No file was changed.')
  }
  return bytes
 }
@@ -317,19 +317,40 @@ function updateStoryText(f,text){
  })
  putRuns(f,runs)
 }
-function chooseSaveFormat(){
- dialog('Save As','Choose a format. A PMD copy cannot preserve every Akshara feature.')
- const dest=$('contents')
- dest.append(button('PageMaker 7 (.pmd)',()=>{$('popup').close();savePmdCopy()}),
-  button('Akshara (.akshara)',()=>{$('popup').close();$('save').click()}))
-}
-async function savePmdCopy(){
- if(!window.aksharaDesktop)return dialog('Save as PMD','Use the Windows application to save PMDs.')
+let destination,savingPMD=false
+function chooseSaveFormat(){return savePmdCopy(true)}
+async function savePmdCopy(asNew=true){
+ if(savingPMD)return
+ const owner=doc,copy=JSON.stringify(doc),target=destination
+ savingPMD=true
  try{
-  note('Checking PMD copy…')
+  if([...doc.pages,...(doc.masters||[]).map(m=>m.page)].some(p=>p.frames.some(f=>f.kind==='text'&&/[\u0c00-\u0c7f]/.test(f.text)))&&
+   !confirm('Save Telugu as editable Anu 6 text? Reopening the PMD uses legacy encoding. PageMaker needs AnupamaThin installed. Check complex syllables and line breaks.'))return
+  note('Checking PMD…')
   const bytes=await checkedPMD()
-  const response=await fetch('/save-pmd',{method:'POST',body:bytes})
-  if(!response.ok)throw Error(await response.text())
-  note(response.status===204?'Canceled':'PMD saved · '+await response.text())
+  if(owner!==doc||copy!==JSON.stringify(doc))throw Error('Publication changed while checking. Save again.')
+  let name=doc.name+'.pmd',next=target
+  if(window.aksharaDesktop){
+   const headers=asNew||target==null?{}:{'X-Destination':String(target)}
+   const response=await fetch('/save-pmd',{method:'POST',headers,body:bytes})
+   if(response.status===204)return note('Save canceled')
+   if(!response.ok)throw Error(await response.text())
+   next=response.headers.get('X-Destination')??target
+   name=await response.text()
+  }else{
+   const link=el('a','');link.download=name
+   link.href=URL.createObjectURL(new Blob([bytes]));link.click()
+   setTimeout(()=>URL.revokeObjectURL(link.href),15000)
+  }
+  if(owner===doc){
+   destination=next;lastSaved=JSON.parse(copy);savedOwner=owner
+   if(copy===JSON.stringify(doc)){
+    doc.name=lastSaved.name=name.replace(/\.pmd$/i,'')
+    if(sourcePMD)sourcePMD.original.name=doc.name
+    $('title').value=doc.name;dirty=false;paintTabs()
+   }
+  }
+  note((window.aksharaDesktop?'Saved ':'Download requested · ')+name)
  }catch(e){dialog('Save as PMD',e.message)}
+ finally{savingPMD=false}
 }

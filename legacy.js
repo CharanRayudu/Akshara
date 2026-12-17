@@ -31,7 +31,7 @@ function textStyle(node,run,ratio=1){
   textTransform:run.caps==='uppercase'?'uppercase':'none',
   textDecoration:[run.underline?'underline':'',run.strike?'line-through':''].join(' ').trim()||'none'})
 }
-// Only known script names and hashes can select a remote resource. Never send text.
+// All scripts load from bundled fonts, including on a first offline launch.
 const extraHashes={
  "Armenian": "wzMqv+KYAYUX1/W2h6nA9ckvFj6pJY8jk06qepN49A4=",
  "Brahmi": "nFu2HvhCcB6o59ueY8zApVhfC5DhQ2e4HM0s2wogriM=",
@@ -46,24 +46,17 @@ const scriptPatterns=Object.keys(extraHashes).map(name=>[name,new RegExp('\\p{Sc
 const languageJobs=new Map()
 async function loadLanguage(name){
  const family='NotoSans'+name
- const url='https://raw.githubusercontent.com/notofonts/noto-fonts/main/hinted/ttf/'+family+'/'+family+'-Regular.ttf'
- const options={integrity:'sha256-'+extraHashes[name],credentials:'omit',referrerPolicy:'no-referrer'}
- let cache
- try{cache=await caches.open('akshara-languages-v1')}catch{}
- const key=url+'?digest='+encodeURIComponent(extraHashes[name])
- const saved=await cache?.match(key).catch(()=>null)
- const reply=saved||await fetch(url,{...options,signal:AbortSignal.timeout(10000)})
+ const reply=await fetch('/languages/'+family+'.ttf')
  if(!reply.ok)throw Error('Font unavailable')
  const bytes=await reply.arrayBuffer()
  const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))
  if(btoa(String.fromCharCode(...hash))!==extraHashes[name]){
-  await cache?.delete(key)
   throw Error('Invalid language font')
  }
  const face=await new FontFace('Noto Sans '+name,bytes).load()
  document.fonts.add(face)
  $('fonts').append(new Option(face.family))
- if(!saved)await cache?.put(key,new Response(bytes)).catch(()=>{})
+
 }
 function ensureLanguages(text){
  if(!window.aksharaDesktop||!text)return

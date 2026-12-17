@@ -384,19 +384,37 @@ function layoutBoard(){
  else{d.scrollLeft+=dx;d.scrollTop+=dy}
  rulers()
 }
+let rulerUnit='in'
+function rulerGrid(){
+ const points={in:72,cm:72/2.54,pt:1}[rulerUnit]
+ const tick=(rulerUnit==='in'?[1/64,1/32,1/16,1/8,1/4,1/2,1,2,4,8]:
+  rulerUnit==='cm'?[.01,.02,.05,.1,.2,.5,1,2,5,10]:[.25,.5,1,2,5,10,20,50,100,200]).find(n=>n*points*scale>=5)||200
+ const every=[1,2,4,5,8,10,16,20,32,50,100].find(n=>n*tick*points*scale>=40&&
+  (rulerUnit==='in'?Number.isInteger(Math.log2(n)):true))||100
+ return {points,tick,every,step:tick*points*scale}
+}
 function rulers(){
  if(!boardMetrics)return
- const d=$('desk')
+ const {tick,every,step}=rulerGrid()
+ const sheet=$('sheet').getBoundingClientRect()
  for(const horiz of [true,false]){
   const axis=horiz?'left':'top',r=$(horiz?'hRule':'vRule')
-  const origin=horiz?boardMetrics.x-d.scrollLeft+view.zeroX*scale:boardMetrics.y-d.scrollTop+view.zeroY*scale
-  const step=72*scale
-  r.style.setProperty('--step',step+'px')
-  r.style.backgroundPosition=horiz?origin+'px bottom':'right '+origin+'px'
-  r.replaceChildren()
-  for(let i=Math.floor(-origin/step);i*step+origin<(horiz?d.clientWidth:d.clientHeight);i++){
-   const label=el('span','');label.textContent=i;label.style[axis]=origin+step*i+2+'px';r.append(label)
+  const origin=sheet[axis]-r.getBoundingClientRect()[axis]+(horiz?view.zeroX:view.zeroY)*scale
+  const extent=horiz?r.clientWidth:r.clientHeight
+  const fragment=document.createDocumentFragment()
+  r.title='Smallest division '+tick+' '+rulerUnit+' · View → Ruler Units'
+  for(let i=Math.floor(-origin/step);i*step+origin<extent;i++){
+   const pos=origin+step*i,major=i%every===0
+   const mark=el('i','division')
+   mark.style[axis]=pos+'px'
+   mark.style[horiz?'height':'width']=(major?15:(i*2)%every===0?9:(i*4)%every===0?6:3)+'px'
+   fragment.append(mark)
+   if(major){
+    const label=el('span','');label.textContent=+((tick*i).toFixed(5))
+    label.style[axis]=pos+2+'px';fragment.append(label)
+   }
   }
+  r.replaceChildren(fragment)
  }
  rulerMarks()
 }
@@ -646,7 +664,7 @@ const menus={
  Utilities:[['Find…',findText,'Ctrl+F'],['Find Next',()=>findText(true),'F3'],['Change All…',replaceAll,'Ctrl+H'],['Word Count',()=>{const t=doc.pages.flatMap(p=>p.frames.map(f=>f.text||'')).join(' ').trim();dialog('Publication statistics',doc.pages.length+' pages · '+(t.match(/\S+/g)||[]).length+' words · '+t.length+' characters')}],['Script Manager',()=>{$('scripts').hidden=false;$('keys').focus();fit()}],['Keyboard Guide','chart'],['Load Font…','loadFont']],
  View:[['Fit in Window',()=>zoomAt(0),'Ctrl+0'],['Actual Size',()=>zoomAt(100),'Ctrl+1'],['Zoom In',()=>zoomStep(1),'Ctrl++'],['Zoom Out',()=>zoomStep(-1),'Ctrl+-'],['Fit Width',()=>{zoomAt(($('desk').clientWidth-48)*75/page().w);$('desk').scrollLeft=boardMetrics.x-24}],['Show / Hide Guides','guides'],['Show / Hide Rulers',()=>$('workspace').classList.toggle('noRules')]],
  Window:[['Dock Control Palette',()=>dockBar()],['Show / Hide Colors',()=>togglePanel('colors')],['Show / Hide Styles',()=>togglePanel('styles')],['Show / Hide Toolbox',()=>togglePanel('tools')],['Show / Hide Control Palette',()=>togglePanel('controlBar')],['Show / Hide Script Manager',()=>togglePanel('scripts')],['Show / Hide Pages',()=>togglePanel('pagePanel')]],
- Help:[['Using Akshara',()=>dialog('Editing a publication','Choose T to edit characters or draw a text frame. Choose the arrow to move objects onto the pasteboard. Shift-click multiple objects to group, align or distribute them. Use Element → Text Wrap on a graphic and File → Color Separations for ink plates. Select characters to format them, or set the font at a caret for new typing. Only artwork inside the page prints.')],['Keyboard Guide','chart'],['Shortcuts',()=>dialog('Keyboard and mouse','Ctrl + plus or minus zooms. Ctrl + 0 fits the page. Ctrl + 1 shows 100%. Pinch or use Ctrl + wheel over the page. Alt-click with the magnifier zooms out. Page Up and Page Down switch pages. Ctrl + G jumps to a page. Ctrl + A selects text in the active frame. Ctrl + X, C and V cut, copy and paste. F3 repeats a search.')],['About Akshara',()=>dialog('Akshara','Desktop publishing · Rust and WebView2. PMD import is approximate. Save editable copies as .akshara.')]]
+ Help:[['Using Akshara',()=>dialog('Editing a publication','Choose T to edit characters or draw a text frame. Choose the arrow to move objects onto the pasteboard. Shift-click multiple objects to group, align or distribute them. Use Element → Text Wrap on a graphic and File → Color Separations for ink plates. Select characters to format them, or set the font at a caret for new typing. Only artwork inside the page prints.')],['Keyboard Guide','chart'],['Shortcuts',()=>dialog('Keyboard and mouse','Ctrl + plus or minus zooms. Ctrl + 0 fits the page. Ctrl + 1 shows 100%. Pinch or use Ctrl + wheel over the page. Alt-click with the magnifier zooms out. Page Up and Page Down switch pages. Ctrl + G jumps to a page. Ctrl + A selects text in the active frame. Ctrl + X, C and V cut, copy and paste. F3 repeats a search.')],['About Akshara',()=>dialog('Akshara','Desktop publishing · Rust and WebView2. Save and Save As write PageMaker PMDs. Check imported artwork, fonts and text wrapping before printing.')]]
 }
 let copied=null,clipText=null
 function copySelection(e,body,cut){

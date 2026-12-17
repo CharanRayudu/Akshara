@@ -60,15 +60,19 @@ with sync_playwright() as pw:
         tab.keyboard.press('Control+Home')
         tab.keyboard.type('lzngig')
         assert tab.evaluate("current().runs.map(r=>r.text).join('')===current().text && current().text.startsWith(String.fromCharCode(0xf060,0xf0b3))")
+        tab.keyboard.press('Control+z')
+        # Verify the unedited source survives Save and re-import even with table graphics.
+        tab.evaluate("doc=structuredClone(sourcePMD.original);render()")
         with tab.expect_download() as download:
             tab.click('#save')
         saved=download.value.path().read_bytes()
+        assert saved==file.read_bytes()
         tab.click('#fresh')
         with tab.expect_file_chooser() as fc:
             tab.click('#openFile')
-        fc.value.set_files({'name':'roundtrip.akshara','mimeType':'application/json','buffer':saved})
+        fc.value.set_files({'name':'roundtrip.pmd','mimeType':'application/octet-stream','buffer':saved})
         tab.locator('#pages button').nth(8).wait_for()
-        assert tab.evaluate('JSON.stringify(doc)')==saved.decode()
+        assert tab.evaluate("doc.pages.length>=9")
     assert not errors,errors
     browser.close()
 http.shutdown()

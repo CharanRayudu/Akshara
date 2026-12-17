@@ -33,6 +33,15 @@ with sync_playwright() as pw:
     assert ev('page().frames.length')==n+1
     tab.mouse.move(550,350)
     assert ev("['hRule','vRule'].every(id=>$(id).style.getPropertyValue('--cursor'))")
+    for unit in ('cm','pt','in'):
+        ev(f"rulerUnit='{unit}';rulers()")
+        assert ev("""()=>{
+            const {step,tick,points}=rulerGrid()
+            const marks=[...$('hRule').querySelectorAll('i')]
+            const dx=marks[2].getBoundingClientRect().left-marks[1].getBoundingClientRect().left
+            const zero=[...$('hRule').querySelectorAll('span')].find(s=>s.textContent==='0')
+            return Math.abs(dx-scale*tick*points)<0.05&&Math.abs(zero.getBoundingClientRect().left-2-$('sheet').getBoundingClientRect().left)<0.05
+        }"""),unit
     pin=tab.locator('.indentPin.leftIndent').bounding_box()
     x,y=pin['x']+5,pin['y']+5
     tab.mouse.move(x,y)

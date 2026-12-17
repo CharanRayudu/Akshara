@@ -244,3 +244,11 @@ section:has(#controlBar.floating),section:has(#controlBar[hidden]){grid-template
 .indentPin.firstLine{top:0;transform:translateX(-50%) rotate(180deg)}
 .indentPin:hover{background:#b42912}
 }
+
+#hRule,#vRule{background-image:none;font:10px/11px Tahoma}
+.division{position:absolute;background:#474747;pointer-events:none}
+#hRule .division{bottom:0;width:1px}
+#vRule .division{right:0;height:1px}
+.rulerReadout{font:11px Consolas,monospace;color:#133979;white-space:pre}
+@media(max-width:1120px){.rulerReadout:not(:empty)~#info{display:none}}
+

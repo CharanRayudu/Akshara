@@ -24,6 +24,9 @@ with sync_playwright() as pw:
     tab.eval_on_selector('#sheet img','i=>i.decode()')
     assert tab.locator('#sheet .body').first.inner_text()=='Hello'
     assert tab.eval_on_selector('#sheet img','i=>i.naturalWidth')>0
+    tab.click('#fresh')
+    tab.click('#addText')
+    tab.keyboard.type('Hello')
     tab.click('#plus')
     for key,word in [('apple','suaixi'),('doe','lzngig')]:
         tab.select_option('#keys',key)
@@ -32,14 +35,16 @@ with sync_playwright() as pw:
         assert tab.locator('#sheet .selected .body').inner_text()=='తెలుగు',key
         tab.fill('#y','200' if key=='apple' else '300')
         tab.locator('#y').blur()
+    tab.once("dialog",lambda d:d.accept())
     with tab.expect_download() as save:
         tab.click('#save')
-    save.value.save_as('test.akshara')
+    assert save.value.suggested_filename.endswith('.pmd')
+    data=save.value.path().read_bytes()
     tab.click('#fresh')
-    load('test.akshara')
+    load({'name':'test.pmd','mimeType':'application/octet-stream','buffer':data})
     tab.locator('#pages button').nth(1).wait_for()
     tab.click('#pages button:last-child')
-    assert tab.locator('#sheet .body').all_inner_texts()==['తెలుగు']*2
+    assert tab.evaluate("page().frames.every(f=>f.font==='AnupamaThin'&&f.text===PM.anuTelugu('తెలుగు'))&&page().frames.length===2")
     pdf=fitz.open(stream=tab.pdf(prefer_css_page_size=True,print_background=True),filetype="pdf")
     print(len(pdf),[p.rect for p in pdf])
     assert len(pdf)==2

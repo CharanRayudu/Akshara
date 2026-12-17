@@ -2,7 +2,7 @@
 // Default record fragments below are taken from the public shapes fixture (sample.pmd).
 // PageMaker records are little endian. All lengths and offsets are checked before writing.
 const PM = (()=>{
- const check=(ok,message='Unsupported PageMaker record layout')=>{if(!ok)throw Error(message+'. Save an .akshara copy to retain all features.')}
+ const check=(ok,message='Unsupported PageMaker record layout')=>{if(!ok)throw Error(message+'. No file was changed.')}
  const view=b=>new DataView(b.buffer,b.byteOffset,b.length)
  const u=(b,i)=>view(b).getUint16(i,true), l=(b,i)=>view(b).getUint32(i,true)
  function w(b,i,x){check(Number.isFinite(x)&&x>=-32768&&x<=65535,'Record outside PMD limits');view(b).setUint16(i,Math.round(x),true)}
@@ -189,7 +189,7 @@ const PM = (()=>{
   color('#ffffff');color('#000000');font('Arial')
   let objectId=0
   for(const p of doc.pages){
-   check(!p.art&&p.w===width&&p.h===height,'Imported artwork or mixed page sizes require Save As')
+   check(!p.art&&p.w===width&&p.h===height,'Imported artwork or mixed page sizes cannot be represented in this PMD')
    const pg=seed?part(1,472):record('page'),sid=table.length,shapes=[]
    table.push(new Uint8Array(16))
    if(seed){
@@ -201,14 +201,14 @@ const PM = (()=>{
    for(const f of p.frames){
     check(!f.mask&&!f.radius&&!f.href&&!f.nonprinting&&!f.layer&&(!f.tabStop||f.tabStop===36)&&!f.forceJustify&&!f.hyphenate&&(!f.horizontalScale||f.horizontalScale===100)&&!f.gray&&(f.brightness??100)===100&&(f.contrast??100)===100,'This frame uses features the PMD writer cannot preserve')
     check(['text','box','circle','line','image'].includes(f.kind)&&!f.angle&&!f.wrap,'Unsupported shape, image, rotation or wrap')
-    check(!f.strokeType||f.strokeType==='solid','Dashed and dotted strokes require Save As')
+    check(!f.strokeType||f.strokeType==='solid','Dashed and dotted strokes cannot be represented in this PMD')
     const text=f.kind==='text',line=f.kind==='line'
     const sh=record(text?'shape':'rect')
     sh[0]=text?1:line?3:f.kind==='circle'?5:4
     for(const [i,v] of [f.x-width/2,f.y-height/2,f.x+f.w-width/2,f.y+(line?0:f.h)-height/2].entries())coord(sh,6+i*2,v)
     d(sh,28,free);d(sh,254,++objectId)
     if(text){
-     check(!f.strokeWidth&&(!f.fill||f.fill==='transparent'),'Text frame border or fill requires Save As')
+     check(!f.strokeWidth&&(!f.fill||f.fill==='transparent'),'Text frame border or fill cannot be represented in this PMD')
      const bytes=encodeText(f),block=record('block'),start=table.length
      blocks.push(block);d(sh,32,blocks.length);d(block,32,blocks.length)
      for(let j=0;j<6;j++)w(block,j*2,start+j)
@@ -229,7 +229,7 @@ const PM = (()=>{
      }
      put(start,27,1,props);put(start+1,9,1,lines);put(start+2,13,bytes.length,bytes)
      const chars=runsOf(f).map(r=>{
-      check(!r.tracking&&!r.rise&&!r.strike&&(!r.caps||r.caps==='normal'),'Advanced character formatting requires Save As')
+      check(!r.tracking&&!r.rise&&!r.strike&&(!r.caps||r.caps==='normal'),'Advanced character formatting cannot be represented in this PMD')
       const ch=record('chars')
       w(ch,0,r.text.length);w(ch,2,font(r.font));w(ch,4,r.size*10);w(ch,8,color(r.color||'#000000'))
       w(ch,10,(r.bold?1:0)|(r.italic?2:0)|(r.underline?4:0));return ch
@@ -302,7 +302,7 @@ const PM = (()=>{
    while(head<Math.min(pattern.length,replacement.length)&&pattern[head]===replacement[head])head++
    while(tail<Math.min(pattern.length,replacement.length)-head&&pattern[pattern.length-1-tail]===replacement[replacement.length-1-tail])tail++
    const oldEnd=pattern.length-tail
-   check(!before.slice(head,oldEnd).includes('\n')&&!frame.text.slice(head,replacement.length-tail).includes('\n'),'Changing paragraph breaks requires Save As')
+   check(!before.slice(head,oldEnd).includes('\n')&&!frame.text.slice(head,replacement.length-tail).includes('\n'),'Changing paragraph breaks cannot be represented in this PMD')
    for(const [j,type,size] of [[0,27,0],[1,9,0],[3,28,30],[4,11,80],[5,12,0]]){
     const seq=u(base,block+2*j),rec=table[seq]
     if(seq===65535||!rec||!u(rec,2))continue
@@ -316,7 +316,7 @@ const PM = (()=>{
     for(let i=0;i<n;i++){
      const pos=off+i*size,count=u(base,pos)
      if(!updated&&head>=length&&oldEnd<=length+count&&(head<length+count||i===n-1)){
-      check(count+diff>0,'Deleting an entire formatting run requires Save As')
+      check(count+diff>0,'Deleting an entire formatting run cannot be represented in this PMD')
       w(base,pos,count+diff);updated=true
      }
      length+=count
@@ -327,7 +327,88 @@ const PM = (()=>{
   }
   return finish()
  }
+ // Build an empty publication using only format defaults from the public
+ // LibreOffice shapes fixture. Never copy its story, links, graphics or undo data.
+ async function portableSeed(){
+  const reply=await fetch('/sample.pmd')
+  check(reply.ok,'Missing bundled PMD defaults')
+  const sample=stream(new Uint8Array(await reply.arrayBuffer()))
+  const src=records(sample)
+  check(src.length===32&&l(sample,src[0]+4)===960&&sample[src[17]+1]===47)
+  const b=new Uint8Array(26624),directory=25920
+  b.set(sample.subarray(0,960))
+  w(b,8,1);w(b,16,4);d(b,18,0x1e04cc)
+  for(const k of [22,26])d(b,k,directory+512)
+  d(b,48,directory);b.fill(0,54,74)
+  b.fill(0,94,106);d(b,94,0x2a695a95)
+  d(b,112,0x1e0604);d(b,116,0);d(b,120,0x174018c)
+  w(b,126,0);d(b,132,0x1740204);w(b,144,1152)
+  for(const k of [552,566,580,762])w(b,k,1)
+  for(const [id,type,count,start,len] of [
+   [0,24,1,960,2496],[1,5,1,3456,472],[2,26,0,0,0],[3,19,1,3968,94],
+   [7,20,6,4096,2004],[8,21,10,6144,2100],[11,42,1,8256,192],
+   [12,40,0,0,0],[14,46,16384,8448,16384],[15,49,1,24832,64],
+   [17,47,2,24896,1024],[20,25,0,0,0]
+  ]){
+   const entry=directory+16*id
+   b[entry+1]=b[entry+11]=type;b[entry+10]=1
+   w(b,entry+2,count);d(b,entry+4,start);w(b,entry+8,65535)
+   if(!len)continue
+   const from=id===3?4126:l(sample,src[id]+4)
+   b.set(sample.subarray(from,from+len),start)
+  }
+  for(const id of [4,5,6,9,10,13,16,18,19])b.set(sample.subarray(src[id],src[id]+16),directory+16*id)
+  const g=b.subarray(960,3456)
+  g.fill(0,1676,1745);g[960]=g[2196]=0
+  w(g,2294,700);w(g,2410,-4);w(g,2414,872);w(g,2416,577)
+  b.fill(0,3464,3472);b[3968+64]=0
+  for(let i=0;i<6;i++)b[4096+334*i+248]=0
+  return compound(b)
+ }
+ // Translate complete Telugu syllables to Anu symbol bytes using the installed
+ // Apple key table. A dependent vowel modifies its base before subjoined letters.
+ function anuTelugu(text){
+  const rules=anu.keys.apple
+  check(rules&&anu.fonts.has('AnupamaThin'),'Install the bundled Telugu fonts and layout')
+  const keys=new Map(Object.entries(apple).filter(([k,v])=>rules[k]&&v.length===1).map(([k,v])=>[v,k]))
+  for(const [base,sign] of Object.entries(signs))if(sign&&keys.has(base))keys.set(sign,keys.get(base))
+  const bytes=[]
+  function emit(codes,min){
+   check(codes,'No Anu equivalent for this Telugu syllable. Type it with Anu Apple or DOE')
+   for(const c of codes){
+    if(c===8){check(bytes.length>min,'Unsupported Anu combining sequence');bytes.pop()}
+    else bytes.push(c)
+   }
+  }
+  for(const match of text.normalize('NFC').matchAll(/[క-హ](?:్[క-హ])*[ా-ౌ్]?|./gu)){
+   const syllable=match[0],start=bytes.length
+   const first=keys.get(syllable[0])
+   emit(rules[first],start)
+   if(syllable.length===1)continue
+   const suffix=syllable.at(-1)
+   if(/[ా-ౌ]/.test(suffix))emit(rules[first+keys.get(suffix)],start)
+   for(let i=1;i<syllable.length&&syllable[i]==='్';i+=2){
+    const at=bytes.length
+    emit(rules.h,at)
+    if(i+1<syllable.length)emit(rules['h'+keys.get(syllable[i+1])],at)
+   }
+  }
+  return bytes.map(c=>String.fromCharCode(c>32?0xf000+c:c)).join('')
+ }
+ function convertTelugu(f){
+  if(!/[\u0c00-\u0c7f]/.test(f.text))return
+  const out=[]
+  for(const run of runsOf(f)){
+   for(const text of run.text.split(/([\u0c00-\u0c7f]+)/)){
+    if(!text)continue
+    if(/[\u0c00-\u0c7f]/.test(text))out.push({...run,font:'AnupamaThin',text:anuTelugu(text)})
+    else out.push({...run,text})
+   }
+  }
+  putRuns(f,out)
+ }
  async function exportNew(){
+  await resources
   const publication=structuredClone(doc)
   for(const [i,p] of publication.pages.entries()){
    if(p.art){
@@ -337,7 +418,7 @@ const PM = (()=>{
      const css=node.style,points=node.getAttribute('points')?.trim().split(/[ ,]+/).map(Number)||[]
      const [x,y,x2,y2,x3,y3,x4,y4]=points
      check(node.localName==='polygon'&&!node.hasAttribute('transform')&&points.length===8&&x===x4&&x2===x3&&y===y2&&y3===y4&&x2>x&&y3>y&&
-      (!css.strokeDasharray||css.strokeDasharray==='none')&&!css.opacity,'Cannot rebuild this imported graphic. Save an Akshara publication to retain the artwork')
+      (!css.strokeDasharray||css.strokeDasharray==='none')&&!css.opacity,'Cannot rebuild this imported graphic. The original file was left unchanged')
      const paint=v=>{
       if(v==='none')return 'transparent'
       const ctx=document.createElement('canvas').getContext('2d')
@@ -352,19 +433,13 @@ const PM = (()=>{
    const master=masterPage(doc.pages[i])
    if(master){check(!master.art,'Imported master artwork');p.frames.unshift(...master.frames)}
    p.frames=p.frames.filter(f=>f.kind!=='text'||f.text||f.strokeWidth||f.fill&&f.fill!=='transparent')
-   for(const f of p.frames)if(f.kind==='image')await raster(f)
-  }
-  delete publication.masters
-  let seed
-  if(window.aksharaDesktop){
-   const response=await fetch('/pmd-blank')
-   if(response.status===200){
-    const bytes=new Uint8Array(await response.arrayBuffer())
-    const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('')
-    if(digest==='f71142059e434a3957c32443a15bceaca71fb7c7af39a677042845905c2ba3f2')seed=bytes
+   for(const f of p.frames){
+    if(f.kind==='text')convertTelugu(f)
+    if(f.kind==='image')await raster(f)
    }
   }
-  if(window.aksharaDesktop)check(seed,'The supported local PageMaker blank template was not found. The old writer could crash PageMaker and has been disabled for new Windows publications')
+  delete publication.masters
+  const seed=await portableSeed()
   const bytes=create(publication,seed)
   const parsed=await readPublication(new File([bytes],'publication.pmd'))
   check(parsed.next.pages.length===publication.pages.length,'Page count did not round trip')
@@ -387,5 +462,5 @@ const PM = (()=>{
   }
   return bytes
  }
- return {create,exportNew,revise,stream,decodeRaster}
+ return {anuTelugu,portableSeed,create,exportNew,revise,stream,decodeRaster}
 })()

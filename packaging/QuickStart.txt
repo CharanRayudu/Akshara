@@ -1,6 +1,6 @@
 Akshara for Windows x64
 
-Choose File > Open to import a PageMaker document. Save an editable .akshara copy.
+Choose File > Open to import a PageMaker document. Use Ctrl+S to save a PMD.
 Check every page before printing. Some PMD content may be missing or shifted.
 Choose Text, then choose Anu 6 Apple or DOE Phonetic from Script Manager.
 Use an English US physical layout. Type suaixi with Apple or lzngig with DOE.
@@ -15,11 +15,9 @@ to move a palette. Use Window to show layers and hyperlinks.
 To repair application files, rerun setup. Remove Akshara from Windows Settings > Apps.
 
 Language fonts
-Built-in keyboards work offline. When Armenian, Brahmi, Ethiopic, Georgian,
-Hebrew, Khmer, Lao or Myanmar text is first displayed, Akshara requests the
-corresponding Noto font from raw.githubusercontent.com. Only the font URL is
-requested. Document contents stay local. The font is checked and cached for
-future use. If offline, system fonts are used. This does not add Windows IMEs.
+All built-in layouts and 19 fallback language faces work offline.
+Fonts are loaded from the installation without sending document text.
+This does not add Windows IMEs.
 
 Stroke and fill
 Select an object and choose Element > Stroke or Fill. Enter weight in points,
@@ -32,7 +30,7 @@ Select the first frame and choose Element > Link Text Frames. Pick a destination
 Layout > Autoflow can append pages when the final frame fills. Existing text
 in the destination follows the source. Unlink Story keeps the current breaks.
 Check overflow in the last frame. Flow adds at most 50 pages per operation.
-Use Save As for an editable .akshara file.
+Linked frames become individual text frames in the saved PMD.
 
 Grouping and alignment
 Use the Pointer and Shift-click two or more objects. Element > Group (Ctrl+Alt+G)
@@ -62,21 +60,23 @@ Drag the ruler triangles for first-line, left and right indents.
 Ctrl+M and Ctrl+Shift+M indent and outdent. The red X deletes selected frames.
 
 Save as PMD
-Use File > Save As > PageMaker 7 to export under a new name. Keep an editable
-.akshara master. New Windows PMDs require the supported PageMaker 7.0.1
-ShellNew template installed locally. The installer does not redistribute it.
-Save and close the file in Adobe before opening it in Akshara. Importing a
-publication while it was still open in Adobe led to a recovery prompt.
-A two-page sample with editable text and a red rectangle passed a round trip
-through PageMaker 7.0.1 and Akshara. The return edit replaced five characters
-with five others. Check every page before production. Earlier output from
-the old writer crashed PageMaker. Close other publications before testing.
-New PMDs support equal-sized pages, Windows-1252 or legacy Anu text, basic
-character formatting, unrotated boxes, ellipses, horizontal lines and opaque
-rectangular pictures. Linked text, masters and groups become individual objects.
-Use .akshara for Unicode, complex effects, rotated or cropped pictures, wraps,
-advanced typography and unsupported records. The new writer limits individual
-text frames to 65535 bytes and the compound stream to approximately 6.7 MiB.
-Imported PMDs support verified same-length edits and some changes of length
-within a single formatting run in an unambiguous text record. Complex stories,
-changed layouts and reconstructed cells can require saving as .akshara.
+Ctrl+S writes a PageMaker .pmd file. The first save in each tab asks for
+a location. Further saves use that location. Ctrl+Shift+S chooses another file.
+No Adobe installation, additional template, scripts or network access is needed.
+Close the file in PageMaker before opening it in Akshara to avoid recovery prompts.
+
+Windows-1252 and Anu text can remain editable. Supported Telugu Unicode
+syllables are converted to AnupamaThin with confirmation. Reopening uses
+legacy text. PageMaker needs the matching fonts on its own computer.
+Check spelling, line breaks and fonts before using the file in production.
+
+Save supports basic text, indents, equal-size pages, simple shapes and opaque
+rectangular images. Imported text edits are checked against a fresh import.
+Groups, links and masters can flatten. Advanced effects, arbitrary Unicode,
+mixed page sizes and some imported artwork cannot be written. The current
+writer limits text frames to 65535 bytes and new PMDs to about 6.7 MiB.
+If saving fails, keep the window open while resolving the reported issue.
+
+View > Ruler Units switches between inches, centimeters and points.
+Ticks adapt to zoom. The footer shows X and Y from the ruler origin
+and the smallest visible division. Snap to Rulers uses that interval.
