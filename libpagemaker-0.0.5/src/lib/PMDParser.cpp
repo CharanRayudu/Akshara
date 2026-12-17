@@ -295,21 +295,46 @@ void PMDParser::parseLine(const PMDRecordContainer &container, unsigned recordIn
   skip(m_input, 1);
   PMDShapePoint bboxTopLeft = readPoint(m_input, m_bigEndian);
   PMDShapePoint bboxBotRight = readPoint(m_input, m_bigEndian);
-  bool mirrored = false;
-  skip(m_input, 0x18);
-  uint16_t temp = readU16(m_input, m_bigEndian);
-
-  if (temp != 257 && temp != 0)
-    mirrored = true;
-
-  skip(m_input, 6);
-  strokeProps.m_strokeType = readU8(m_input);
+  // PageMaker 7 stores the pen at 32 and actual endpoints at 40.
+  // The bounding box alone includes the pen thickness, even on a straight rule.
+  skip(m_input, 18);
+  const auto pen = readU8(m_input);
+  skip(m_input, 2);
+  const auto width = readU16(m_input, m_bigEndian);
   skip(m_input, 1);
-  strokeProps.m_strokeWidth =readU16(m_input, m_bigEndian);
-  skip(m_input, 1);
-  strokeProps.m_strokeTint = readU8(m_input);
-  skip(m_input, 6);
-  strokeProps.m_strokeOverprint = readU8(m_input);
+  const auto direction = readU16(m_input, m_bigEndian);
+  const auto start = readPoint(m_input, m_bigEndian);
+  const auto end = readPoint(m_input, m_bigEndian);
+  bool mirrored = direction != 257 && direction != 0;
+  const auto matchesBounds = [width](int a, int b, int lo, int hi)
+  {
+    const int tolerance = 4 * width + 1;
+    return std::abs(std::min(a,b) - lo) <= tolerance && std::abs(std::max(a,b) - hi) <= tolerance;
+  };
+  if (!m_bigEndian && (start.m_x.m_value != end.m_x.m_value || start.m_y.m_value != end.m_y.m_value)
+      && matchesBounds(start.m_x.m_value, end.m_x.m_value, bboxTopLeft.m_x.m_value, bboxBotRight.m_x.m_value)
+      && matchesBounds(start.m_y.m_value, end.m_y.m_value, bboxTopLeft.m_y.m_value, bboxBotRight.m_y.m_value))
+  {
+    bboxTopLeft = start;
+    bboxBotRight = end;
+    mirrored = false;
+    strokeProps.m_strokeType = pen;
+    strokeProps.m_strokeWidth = width;
+    strokeProps.m_strokeTint = 100;
+    strokeProps.m_strokeOverprint = 0;
+  }
+  else
+  {
+    // Older Akshara exports and legacy records use the bounding box.
+    m_input->seek(-2, librevenge::RVNG_SEEK_CUR);
+    strokeProps.m_strokeType = readU8(m_input);
+    skip(m_input, 1);
+    strokeProps.m_strokeWidth = readU16(m_input, m_bigEndian);
+    skip(m_input, 1);
+    strokeProps.m_strokeTint = readU8(m_input);
+    skip(m_input, 6);
+    strokeProps.m_strokeOverprint = readU8(m_input);
+  }
 
   std::shared_ptr<PMDLineSet> newShape(new PMDLine(bboxTopLeft, bboxBotRight, mirrored, strokeProps));
   m_collector->addShapeToPage(pageID, newShape);

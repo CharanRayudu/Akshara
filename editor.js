@@ -341,9 +341,38 @@ function recoverTable(p){
  const xml=new DOMParser().parseFromString(p.art,'image/svg+xml')
  const elements=name=>Array.from(xml.getElementsByTagNameNS('http://www.w3.org/2000/svg',name))
  const lines=elements('line')
- const border=elements('polygon').find(n=>n.getAttribute('points')?.trim().split(/[\s,]+/).length===8)
+ // Narrow ruled columns can have one story with a hard break per row.
+ // Require both ends of every separator to agree with the text column.
+ let ruled=false
+ p.frames=p.frames.flatMap(f=>{
+  if(!f.imported||f.kind!=='text'||f.angle||f.text.includes('\t'))return [f]
+  const rows=f.text.split('\n')
+  if(rows.length<3||rows.some(r=>!r.trim()))return [f]
+  const rules=lines.filter(n=>Math.abs(n.getAttribute('x1')-f.x)<12&&
+    Math.abs(n.getAttribute('x2')-f.x-f.w)<12&&n.getAttribute('y1')===n.getAttribute('y2'))
+   .map(n=>+n.getAttribute('y1')).filter(v=>v>f.y&&v<f.y+f.h).sort((a,b)=>a-b)
+  if(rules.length!==rows.length-1)return [f]
+  const gap=(rules.at(-1)-rules[0])/(rules.length-1)
+  if(gap<8||rules.some((v,i)=>Math.abs(v-rules[0]-gap*i)>1)||
+     Math.abs(rules[0]-f.y-gap)>gap*.45||Math.abs(f.y+f.h-rules.at(-1)-gap)>gap*.45)return [f]
+  ruled=true
+  let pos=0
+  const edges=[Math.max(f.y-3,rules[0]-gap),...rules,rules.at(-1)+gap]
+  return rows.map((row,i)=>{
+   const cell={...f,cell:true,y:edges[i]+1,h:edges[i+1]-edges[i]-2,leading:1.04,fitRatio:1,
+    align:paragraphAlignments(f)[i]||f.align}
+   delete cell.paragraphs
+   delete cell.lineAlign
+   putRuns(cell,sliceRuns(f,pos,pos+row.length));pos+=row.length+1
+   return cell
+  })
+ })
+ if(ruled)return true
+ const rect=elements('rect')[0]
+ const border=rect||elements('polygon').find(n=>n.getAttribute('points')?.trim().split(/[\s,]+/).length===8)
  if(!border||lines.length<3)return false
- const coords=border.getAttribute('points').trim().split(/[\s,]+/).map(Number)
+ const [l,t,w,h]=['x','y','width','height'].map(k=>+border.getAttribute(k))
+ const coords=rect?[l,t,l+w,t,l+w,t+h,l,t+h]:border.getAttribute('points').trim().split(/[\s,]+/).map(Number)
  if(coords.length!==8)return false
  const [x,y,x2,, ,y2]=coords
  if(!(x2>x&&y2>y))return false
@@ -357,14 +386,16 @@ function recoverTable(p){
  if(xs.length<3||ys.length<3)return false
  xs.sort((a,b)=>a-b);ys.sort((a,b)=>a-b)
  const f=p.frames.find(f=>f.kind==='text'&&f.y<=y&&f.y+f.h>=y2&&f.text.includes('\t'))
- if(!f||xs.length!==6||ys.length!==4)return false
+ const compact=ys.length===3
+ if(!f||xs.length!==6||(!compact&&ys.length!==4))return false
  const rows=Array.from(f.text.matchAll(/[^\n]+/g))
- const first=rows.findIndex(m=>m[0].includes('\t')&&m[0].trim().split(/\s{2,}|\t/).length===5)
+ const fieldsOf=row=>Array.from(row[0].matchAll(/\S+(?: \S+)*/g),m=>({start:row.index+m.index,text:m[0]}))
+ const first=rows.findIndex(m=>m[0].includes('\t')&&fieldsOf(m).length===5)
  if(first<0)return true
  const table=[]
  for(const row of rows.slice(first)){
   if(!row[0].includes('\t'))break
-  const fields=Array.from(row[0].matchAll(/\S+(?: \S+)*/g),m=>({start:row.index+m.index,text:m[0]}))
+  const fields=fieldsOf(row)
   const total=fields.length===2&&row[0].startsWith('\t')
   if(fields.length===(total?2:4)){
    const last=fields.pop(),cut=last.text.indexOf(' ')
@@ -373,9 +404,9 @@ function recoverTable(p){
   }
   if(fields.length!==(total?3:5))return true
   table.push({fields,total,row})
-  if(total)break
+  if(total||compact&&table.length===2)break
  }
- if(table.length<3||!table.at(-1).total)return true
+ if(compact?table.length!==2||table[1].total:table.length<3||!table.at(-1).total)return false
  for(const line of inner){
   const a=+line.getAttribute('x1'),b=+line.getAttribute('y1')
   if(Math.abs(a-line.getAttribute('x2'))<2){
@@ -398,7 +429,7 @@ function recoverTable(p){
   parts.push(block)
  }
  part(0,table[0].row.index,f.x,f.y,f.w,y-f.y-1)
- const rowHeight=(ys[2]-ys[1])/(table.length-2)
+ const rowHeight=(ys[2]-ys[1])/(compact?1:table.length-2)
  table.forEach(({fields,total},i)=>{
   const top=total?ys[2]:i?ys[1]+(i-1)*rowHeight:y
   const height=total?y2-ys[2]:i?rowHeight:ys[1]-y
@@ -410,12 +441,20 @@ function recoverTable(p){
   })
  })
  const last=table.at(-1).row
- part(last.index+last[0].length,f.text.length,f.x,y2+4,f.w,f.y+f.h-y2-4)
+ const tail=y2+(compact?14:4)
+ part(last.index+last[0].length,f.text.length,f.x,tail,f.w,f.y+f.h-tail)
  // Do not split a story if any non-spacing character would be lost.
  if(parts.map(f=>f.text).join('').replace(/\s/g,'')!==f.text.replace(/\s/g,''))return true
  // Only clear a solid backing after positively identifying a text table.
  // A border with intersecting lines can also be a map or illustration.
  border.style.fill='none'
+ // Rounded double rules of the tabular form. Preserve the clear gap.
+ if(rect&&elements('rect').length===2){
+  const inset=elements('rect')[1]
+  if(+inset.getAttribute('x')-x===4&&+inset.getAttribute('y')-y===4){
+   rect.setAttribute('rx',8);inset.setAttribute('rx',4)
+  }
+ }
  p.art=new XMLSerializer().serializeToString(xml)
  p.frames.splice(p.frames.indexOf(f),1,...parts)
  return true
@@ -716,7 +755,7 @@ const menus={
  Utilities:[['Find…',findText,'Ctrl+F'],['Find Next',()=>findText(true),'F3'],['Change All…',replaceAll,'Ctrl+H'],['Word Count',()=>{const t=doc.pages.flatMap(p=>p.frames.map(f=>f.text||'')).join(' ').trim();dialog('Publication statistics',doc.pages.length+' pages · '+(t.match(/\S+/g)||[]).length+' words · '+t.length+' characters')}],['Script Manager',()=>{$('scripts').hidden=false;$('keys').focus();fit()}],['Keyboard Guide','chart'],['Load Font…','loadFont']],
  View:[['Fit in Window',()=>zoomAt(0),'Ctrl+0'],['Actual Size',()=>zoomAt(100),'Ctrl+1'],['Zoom In',()=>zoomStep(1),'Ctrl++'],['Zoom Out',()=>zoomStep(-1),'Ctrl+-'],['Fit Width',()=>{zoomAt(($('desk').clientWidth-48)*75/page().w);$('desk').scrollLeft=boardMetrics.x-24}],['Show / Hide Guides','guides'],['Show / Hide Rulers',()=>$('workspace').classList.toggle('noRules')]],
  Window:[['Dock Control Palette',()=>dockBar()],['Show / Hide Colors',()=>togglePanel('colors')],['Show / Hide Styles',()=>togglePanel('styles')],['Show / Hide Toolbox',()=>togglePanel('tools')],['Show / Hide Control Palette',()=>togglePanel('controlBar')],['Show / Hide Script Manager',()=>togglePanel('scripts')],['Show / Hide Pages',()=>togglePanel('pagePanel')]],
- Help:[['Using Akshara',()=>dialog('Editing a publication','Choose T to edit characters or draw a text frame. Choose the arrow to move objects onto the pasteboard. Shift-click multiple objects to group, align or distribute them. Use Element → Text Wrap on a graphic and File → Color Separations for ink plates. Select characters to format them, or set the font at a caret for new typing. Only artwork inside the page prints.')],['Keyboard Guide','chart'],['Shortcuts',()=>dialog('Keyboard and mouse','Ctrl + plus or minus zooms. Ctrl + 0 fits the page. Ctrl + 1 shows 100%. Pinch or use Ctrl + wheel over the page. Alt-click with the magnifier zooms out. Page Up and Page Down switch pages. Ctrl + G jumps to a page. Ctrl + A selects text in the active frame. Ctrl + X, C and V cut, copy and paste. F3 repeats a search.')],['About Akshara',()=>dialog('About Akshara · '+(window.aksharaVersion||'0.7.2'),'Desktop publishing · Rust and WebView2. Save and Save As write PageMaker PMDs. Check imported artwork, fonts and text wrapping before printing.')]]
+ Help:[['Using Akshara',()=>dialog('Editing a publication','Choose T to edit characters or draw a text frame. Choose the arrow to move objects onto the pasteboard. Shift-click multiple objects to group, align or distribute them. Use Element → Text Wrap on a graphic and File → Color Separations for ink plates. Select characters to format them, or set the font at a caret for new typing. Only artwork inside the page prints.')],['Keyboard Guide','chart'],['Shortcuts',()=>dialog('Keyboard and mouse','Ctrl + plus or minus zooms. Ctrl + 0 fits the page. Ctrl + 1 shows 100%. Pinch or use Ctrl + wheel over the page. Alt-click with the magnifier zooms out. Page Up and Page Down switch pages. Ctrl + G jumps to a page. Ctrl + A selects text in the active frame. Ctrl + X, C and V cut, copy and paste. F3 repeats a search.')],['About Akshara',()=>dialog('About Akshara · '+(window.aksharaVersion||'0.7.3'),'Desktop publishing · Rust and WebView2. Save and Save As write PageMaker PMDs. Check imported artwork, fonts and text wrapping before printing.')]]
 }
 let copied=null,clipText=null
 function copySelection(e,body,cut){

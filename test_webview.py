@@ -56,7 +56,7 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
         print('Native Ctrl+S, backup, recent-file reload and blocked unsafe overwrite passed')
         assert tab.locator('header .commandIcon').count()==29
         ev("menus.Help.find(entry=>entry[0]==='About Akshara')[1]()")
-        assert '0.7.2' in tab.inner_text('#contents h2')
+        assert '0.7.3' in tab.inner_text('#contents h2')
         ev("$('popup').close()")
         x,y=ev("()=>{let r=$('sheet').getBoundingClientRect();return [r.left+75,r.top+75]}")
         tab.mouse.move(x,y)
@@ -210,6 +210,16 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
             tab.press('#pageNumber','Enter')
             assert ev("index===10")
             print('Quick page navigation passed')
+            assert ev("""()=>[[6,6,28],[10,5,10],[11,6,0],[12,12,10],[13,6,0],[16,5,10]].every(([n,count,cells])=>{
+                const page=doc.pages[n-1]
+                const xml=new DOMParser().parseFromString(page.art,'image/svg+xml')
+                const lines=[...xml.getElementsByTagNameNS('*','line')]
+                return lines.length===count&&lines.every(l=>l.style.strokeOpacity!=='0'&&
+                    parseFloat(l.style.strokeWidth)>0&&(l.getAttribute('x1')===l.getAttribute('x2')||
+                    l.getAttribute('y1')===l.getAttribute('y2')))&&
+                    page.frames.filter(f=>f.cell).length===cells
+            })""")
+            print('All six ruled forms and editable cells passed')
             assert ev("doc.pages.length===17&&page().frames.filter(f=>f.text.includes('WITNESS')).length>=3")
             assert ev("page().frames.some(f=>f.pasteboard&&f.x>page().w&&f.text.length===848)")
             assert ev("""async()=>{

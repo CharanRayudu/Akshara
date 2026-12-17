@@ -267,6 +267,34 @@ void PMDCollector::paintShape(const OutputShape &shape,
 
     points.insert("svg:stroke-opacity", (double)strokeProps.m_strokeTint/100.0,librevenge::RVNG_PERCENT);
 
+    // A compound border consists of two separate rules with a clear gap.
+    const auto pen = strokeProps.m_strokeType;
+    if (shape.shapeType() == SHAPE_TYPE_RECT && shape.numPoints() == 4 &&
+        (pen == STROKE_LIGHT_LIGHT || pen == STROKE_DARK_LIGHT || pen == STROKE_LIGHT_DARK))
+    {
+      const auto a = shape.getPoint(0), b = shape.getPoint(1), c = shape.getPoint(2);
+      const double w = c.m_x - a.m_x, h = c.m_y - a.m_y;
+      const double size = strokeProps.m_strokeWidth / 5.0;
+      if (a.m_y == b.m_y && b.m_x == c.m_x && size > 0 && w*72 > 2*size && h*72 > 2*size)
+      {
+        const double thin = size / (pen == STROKE_LIGHT_LIGHT ? 4 : 5);
+        for (int inner = 0; inner < 2; ++inner)
+        {
+          const double inset = inner ? (size-thin)/72 : 0;
+          const double weight = pen == (inner ? STROKE_LIGHT_DARK : STROKE_DARK_LIGHT) ? 2*thin : thin;
+          points.insert("svg:stroke-width", weight, librevenge::RVNG_POINT);
+          if (inner) points.insert("draw:fill", "none");
+          painter->setStyle(points);
+          librevenge::RVNGPropertyList rect;
+          rect.insert("svg:x", a.m_x + inset);
+          rect.insert("svg:y", a.m_y + inset);
+          rect.insert("svg:width", w-2*inset);
+          rect.insert("svg:height", h-2*inset);
+          painter->drawRectangle(rect);
+        }
+        return;
+      }
+    }
     painter->setStyle(points);
     if (shape.getIsClosed())
     {

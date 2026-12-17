@@ -264,7 +264,12 @@ const PM = (()=>{
       table.at(-1)[10]=3;table.at(-1)[11]=14
      }
     }else if(line){
-     sh[4]=color(f.stroke||f.color);w(sh,38,0);sh[46]=0;w(sh,48,(f.strokeWidth??f.h)*5);sh[51]=100
+     sh[4]=color(f.stroke||f.color)
+     const pen=Math.round((f.strokeWidth??f.h)*5)
+     w(sh,35,pen);w(sh,38,0)
+     sh.copyWithin(40,6,14) // actual endpoints before expanding the bounding box
+     coord(sh,12,f.y-height/2+pen/5)
+     w(sh,48,0);sh[51]=0
     }else{
      sh[4]=color(f.fill&&f.fill!=='transparent'?f.fill:f.color);sh[38]=f.fill==='transparent'?0:2;sh[224]=100
      sh[40]=color(f.stroke||'#000000');w(sh,35,(f.strokeWidth||0)*5);sh[44]=100

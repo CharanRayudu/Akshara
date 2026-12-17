@@ -56,6 +56,20 @@ with sync_playwright() as pw:
         print('PDF pages',len(pdf),'fonts',sorted({f[3].split('+')[-1] for p in pdf for f in p.get_fonts()}))
         assert len(pdf)==tab.locator('#pages button').count()
         assert [p.number+1 for p in pdf if not p.get_text()]==([7] if len(pdf)==17 else [18])
+        if count==17:
+            # Check actual printed ink along each interior vertical divider.
+            # DOM line counts alone missed transparent strokes in the old importer.
+            for number,columns in {6:[199,256,360,436],10:[188,260,355,440],
+                                   11:[198,356],12:[198,355],13:[202,349],16:[188,260,355,440]}.items():
+                page=pdf[number-1]
+                raster=page.get_pixmap(colorspace=fitz.csGRAY)
+                top,bottom={6:(400,530),10:(490,585),11:(133,694),12:(190,480),
+                            13:(110,710),16:(460,550)}[number]
+                for x in columns:
+                    dark=sum(min(raster.pixel(j,y)[0] for j in range(x-2,x+3))<200
+                             for y in range(top,bottom))
+                    assert dark>.9*(bottom-top),(number,x,dark)
+            print('PDF grid visibility passed on all six forms')
         body=tab.locator('#sheet .body').filter(has=tab.locator('span')).first
         body.focus()
         tab.keyboard.press('Control+Home')
