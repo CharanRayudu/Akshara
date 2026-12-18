@@ -132,6 +132,11 @@ Check spelling, line breaks and fonts before using the file in production.
 
 Save supports basic text, indents, equal-size pages, simple shapes and opaque
 rectangular images. Imported text edits are checked against a fresh import.
+Use the rotation field in the floating control palette for text boxes.
+New, appended and edited text boxes share the same native PMD rotation
+writer. Akshara reopens the saved bytes to check the angle and bounds.
+PMD coordinates are quantized to 1/20 point and angles to 1/1000 degree.
+
 On existing PMD pages, use the Text tool to add plain text boxes. Akshara
 checks the added text, formatting and placement after rereading the PMD.
 Adding pages, deleting imported frames or editing linked stories may still

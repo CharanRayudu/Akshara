@@ -285,7 +285,7 @@ async function reviseSource({file,original}){
   const frames=p.frames.splice(count,added.length)
   for(const [j,{frame:f}] of added.entries()){
    const actual=frames[j]
-   if(!actual||actual.text!==f.text||['x','y','w','h'].some(k=>Math.abs(f[k]-actual[k])>.15))
+   if(!actual||actual.text!==f.text||Math.abs((actual.angle||0)-(f.angle||0))>.0011||['x','y','w','h'].some(k=>Math.abs(f[k]-actual[k])>.15))
     throw Error('Page '+(i+1)+': added text or bounds did not round trip.')
    const runs=runsOf(actual)
    if(runsOf(f).some((r,n)=>!runs[n]||runs[n].text!==r.text||runs[n].font!==r.font||
@@ -308,7 +308,7 @@ async function reviseExisting(file,original,wanted){
   if(!after)throw Error('Page '+(i+1)+': removing frames is not yet supported.')
   if(f.kind!=='text'||processed.has(f))continue
   processed.add(f)
-  const source={x:f.x-p.w/2,y:f.y-p.h/2,w:f.w,h:f.h,angle:f.angle}
+  const source={page:i,pages:trial.pages.length,x:f.x-p.w/2,y:f.y-p.h/2,w:f.w,h:f.h,angle:f.angle}
   const geometry=['x','y','w','h','angle']
   fail='Page '+(i+1)+', frame '+(j+1)+': unsupported edit to an imported frame.'
   if(geometry.some(k=>(f[k]||0)!==(after[k]||0))){
@@ -358,7 +358,15 @@ async function reviseExisting(file,original,wanted){
   // can change the estimate even though the native guide records are untouched.
   for(const c of changes)if(c.geometry){
    const i=trial.pages.indexOf(c.geometry)
-   if(i>=0&&check.next.pages[i])check.next.pages[i].margins=wanted.pages[i].margins
+   if(i<0||!check.next.pages[i])throw Error('Missing page after frame transformation.')
+   check.next.pages[i].margins=wanted.pages[i].margins
+   const j=c.geometry.frames.indexOf(c.f),frame=check.next.pages[i].frames[j]
+   if(!frame||Math.abs((frame.angle||0)-(c.frame.angle||0))>.0011)throw Error('Rotation changed during save.')
+   // Compare before rounding. PMD coordinates are stored in 1/20 point units.
+   for(const k of ['x','y','w','h']){
+    if(Math.abs(frame[k]-c.frame[k])>.06)throw Error('Frame bounds changed during save.')
+    frame[k]=c.frame[k]
+   }
   }
   if(comparable(check.next,alignment)!==comparable(wanted,alignment))throw Error('The revised PMD did not pass verification. The file was left unchanged.')
   return result

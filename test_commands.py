@@ -107,6 +107,57 @@ with sync_playwright() as pw:
     tab.fill('#contents input','https://example.org')
     tab.locator('#contents button').first.click()
     assert ev("current().href==='https://example.org'")
+    # Isolate OS-level pickers, clipboard and print. Exercise real dispatch for
+    # every toolbar button and menu leaf on disposable editor state.
+    tab.reload()
+    tab.wait_for_selector('.commandIcon')
+    counts=ev("""async()=>{
+        await resources
+        const buttonList=[...document.querySelectorAll('header .commandIcon')]
+        const results={toolbar:0,menus:0}
+        window.print=()=>{}
+        window.prompt=()=>null
+        window.confirm=()=>false
+        window.alert=()=>{}
+        Object.defineProperty(navigator,'clipboard',{value:{readText:async()=>'text',writeText:async()=>{}}})
+        document.execCommand=()=>false
+        HTMLInputElement.prototype.click=function(){if(this.type!=='file')HTMLElement.prototype.click.call(this)}
+        HTMLAnchorElement.prototype.click=()=>{}
+        async function exercise(name,action){
+            document.querySelectorAll('dialog[open]').forEach(d=>d.close())
+            const p=blank(),t=frame('text',50,50,320,80,'Example',14,'#000000')
+            t.font='Arial';t.leftIndent=12
+            if(/Image Control|Reset crop/i.test(name)){
+                t.kind='image';t.src=document.createElement('canvas').toDataURL()
+            }else if(/Text Wrap|Fill|Stroke|Rounded Corners/.test(name))t.kind='box'
+            else if(/Polygon Settings/.test(name))t.kind='polygon'
+            p.frames.push(t)
+            doc={name:'Smoke',pages:[p,blank()]};index=0;sel=0;dirty=false
+            sourcePMD=null;destination=null;selectionState=null;picked.clear()
+            render();setTool('text')
+            if(typeof action==='string'&&!$(action))throw Error('Missing target '+name)
+            if(typeof action!=='function'&&typeof action!=='string')throw Error('Missing action '+name)
+            if(typeof action==='function')await action()
+            else runCommand(action)
+            for(let n=0;savingPMD&&n<500;n++)await new Promise(resolve=>setTimeout(resolve,10))
+            if(savingPMD)throw Error('Save timed out')
+        }
+        for(const b of buttonList){
+            await exercise(b.title,()=>b.click())
+            results.toolbar++
+        }
+        for(const [menu,entries] of Object.entries(menus)){
+            for(const [title,action] of entries){
+                for(const [label,callback] of action.choices?action.choices():[[title,action]]){
+                    await exercise(menu+' '+title+' '+label,callback)
+                    results.menus++
+                }
+            }
+        }
+        return results
+    }""")
+    print('Command dispatch smoke tests',counts)
+    assert counts['toolbar']==29 and counts['menus']>150
     assert not errors,errors
     print('Toolbar, character ranges, paragraphs, lists, history, lock, stroke, print visibility, pasteboard drag and HTML passed')
     browser.close()

@@ -67,5 +67,55 @@ with sync_playwright() as pw:
     }""")
     print('Facing spreads, distinct page slots, drawing colors and intersecting lines passed')
     assert not errors,errors
+    ev("""()=>{
+        newTab({name:'Angles',pages:[blank()]})
+        const t=frame('text',87.34,411.3,263.1,54.44,'ఛాయ',18,'#000000')
+        page().frames.push(t,{...t,x:110,y:520,angle:-17,text:'Rotation check',font:'Arial'})
+        sel=0;render()
+    }""")
+    tab.fill('#barAngle','1')
+    tab.press('#barAngle','Tab')
+    assert ev('current().angle')==1
+    for angle in [1,0,-1,.25,45,89,90,127,180,-90,270,359.99,360]:
+        result=ev("""async a=>{
+            current().angle=a
+            const file=new File([await checkedPMD()],'angles.pmd')
+            const {next}=await readPublication(file)
+            const previous=doc
+            try{
+                doc=structuredClone(next)
+                const f=doc.pages[0].frames[0]
+                f.angle=a+.5;f.x+=5.73;f.w+=4
+                const bytes=await reviseSource({original:next,file})
+                const {next:again}=await readPublication(new File([bytes],'again.pmd'))
+                const [first,second]=again.pages[0].frames
+                return Math.abs(first.angle-f.angle)<.0011&&Math.abs(first.x-f.x)<.1&&
+                    Math.abs(first.w-f.w)<.1&&second.angle===-17&&first.text===PM.anuTelugu('ఛాయ')
+            }finally{doc=previous}
+        }""",angle)
+        assert result,angle
+    print('13 angles, move, resize, second save and Telugu reopen passed')
+    assert ev("""async()=>{
+        const pages=[blank(),blank()]
+        for(const p of pages)p.frames.push({...frame('text',60,90,223.3,58,'Repeated label',14,'#000000'),font:'Arial',angle:12})
+        pages[0].frames.push({...frame('box',50,280,130,50,'',0,'#ff0000'),angle:20},
+           {...frame('line',240,280,135,1,'',0,'#000000'),angle:-31},
+           {...frame('circle',100,470,90,30,'',0,'#0000ff'),angle:8})
+        newTab({name:'Mixed',pages})
+        const file=new File([await checkedPMD()],'Mixed.pmd')
+        const {next}=await readPublication(file)
+        doc=structuredClone(next)
+        const t=doc.pages[1].frames[0]
+        t.angle=-5;t.x+=20;t.h+=10
+        putRuns(t,[{...styleAt(t,0),text:'Revised heading'}])
+        doc.pages[1].frames.push({...frame('text',90,320,180,60,'New label',15,'#000000'),font:'Arial',angle:1})
+        const bytes=await reviseSource({file,original:next})
+        const {next:again}=await readPublication(new File([bytes],'Mixed.pmd'))
+        const [a,b]=again.pages
+        return a.frames[0].angle===12&&a.frames[0].text==='Repeated label'&&a.art===next.pages[0].art&&
+            b.frames[0].angle===-5&&b.frames[0].text==='Revised heading'&&b.frames[1].angle===1
+    }""")
+    print('Identical rotated frames on separate pages, mixed drawing, resize, longer title and added tilted label passed')
+    assert not errors,errors
     browser.close()
 http.shutdown()

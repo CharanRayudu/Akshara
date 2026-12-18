@@ -259,6 +259,29 @@ const PM = (()=>{
   }
   put(start+4,11,paras.length,join(paras));put(start+5,12,styles.length,join(styles))
  }
+ // PMD stores the rotated bounding rectangle in the shape and the original
+ // dimensions plus the transformed upper-left corner in a 26-byte XFORM.
+ function writeBounds(shape,frame,page,transforms){
+  const angle=Math.round((frame.angle||0)*1000),r=angle*Math.PI/180000
+  const c=Math.cos(r),s=Math.sin(r)
+  const width=Math.round(frame.w*20),height=Math.round(frame.h*20)
+  const cx=(frame.x+frame.w/2-page.w/2)*20,cy=(frame.y+frame.h/2-page.h/2)*20
+  const dx=(Math.abs(width*c)+Math.abs(height*s))/2,dy=(Math.abs(width*s)+Math.abs(height*c))/2
+  function coords(a,at,values){
+   values.forEach((v,j)=>{
+    const n=Math.round(v)
+    check(n>=-32768&&n<=32767,'Frame outside PMD coordinates')
+    w(a,at+2*j,n)
+   })
+  }
+  coords(shape,6,[cx-dx,cy-dy,cx+dx,cy+dy])
+  if(!angle){d(shape,28,free);return}
+  const tr=new Uint8Array(26),key=transforms.reduce((a,t)=>Math.max(a,l(t,22)),0)+1
+  check(key<free&&transforms.length<65535,'Transform directory full')
+  d(tr,0,-angle)
+  coords(tr,10,[-width/2,-height/2,width/2,height/2,cx-(width*c-height*s)/2,cy-(width*s+height*c)/2])
+  d(tr,22,key);transforms.push(tr);d(shape,28,key)
+ }
  function create(doc,seed){
   check(doc.pages.length&&!doc.masters?.length,'Detach master pages first')
   const {w:width,h:height}=doc.pages[0]
@@ -307,7 +330,7 @@ const PM = (()=>{
   put(0,24,1,global)
   if(!seed)for(const [i,type] of [0,0,0,0,16,37,25,20,21,48,25,42,40,7,46,49,6,47,25,25].entries())if(type)put(i,type,0,new Uint8Array())
   color('#ffffff');color('#000000');font('Arial')
-  const boardShapes=[]
+  const boardShapes=[],transforms=[]
   let objectId=0
   for(const p of doc.pages){
    check(!p.art&&p.w===width&&p.h===height,'Imported artwork or mixed page sizes cannot be represented in this PMD')
@@ -321,13 +344,14 @@ const PM = (()=>{
    w(pg,2,sid);pages.push(pg)
    for(const f of p.frames){
     check(!f.mask&&!f.radius&&!f.href&&!f.nonprinting&&!f.layer&&(!f.tabStop||f.tabStop===36)&&!f.forceJustify&&!f.hyphenate&&(!f.horizontalScale||f.horizontalScale===100)&&!f.gray&&(f.brightness??100)===100&&(f.contrast??100)===100,'This frame uses features the PMD writer cannot preserve')
-    check(['text','box','circle','line','image'].includes(f.kind)&&!f.angle&&!f.wrap,'Unsupported shape, image, rotation or wrap')
+    check(['text','box','circle','line','image'].includes(f.kind)&&!f.wrap,'Unsupported shape or text wrap')
     check(!f.strokeType||f.strokeType==='solid','Dashed and dotted strokes cannot be represented in this PMD')
     const text=f.kind==='text',line=f.kind==='line'
     const sh=record(text?'shape':'rect')
     sh[0]=text?1:line?3:f.kind==='circle'?5:4
     for(const [i,v] of [f.x-width/2,f.y-height/2,f.x+f.w-width/2,f.y+(line?0:f.h)-height/2].entries())coord(sh,6+i*2,v)
     d(sh,28,free);d(sh,254,++objectId)
+    if(f.angle&&!line)writeBounds(sh,f,p,transforms)
     if(text){
      writeStory(f,sh,blocks.length+1,table.length,put,font,color,seed,blocks)
     }else if(f.kind==='image'){
@@ -349,8 +373,10 @@ const PM = (()=>{
      sh[4]=color(f.stroke||f.color)
      const pen=Math.round((f.strokeWidth??f.h)*5)
      w(sh,35,pen);w(sh,38,0)
-     sh.copyWithin(40,6,14) // actual endpoints before expanding the bounding box
-     coord(sh,12,f.y-height/2+pen/5)
+     const rad=(f.angle||0)*Math.PI/180
+     const x=f.x-width/2,y=f.y-height/2,x2=x+f.w*Math.cos(rad),y2=y+f.w*Math.sin(rad)
+     for(const [j,v] of [x,y,x2,y2].entries())coord(sh,40+2*j,v)
+     for(const [j,v] of [Math.min(x,x2),Math.min(y,y2),Math.max(x,x2),Math.max(y,y2)+pen/5].entries())coord(sh,6+2*j,v)
      w(sh,48,0);sh[51]=0
     }else{
      sh[4]=color(f.fill&&f.fill!=='transparent'?f.fill:f.color);sh[38]=f.fill==='transparent'?0:2;sh[224]=100
@@ -360,6 +386,7 @@ const PM = (()=>{
    }
    put(sid,25,shapes.length,join(shapes))
   }
+  if(transforms.length)put(12,40,transforms.length,join(transforms))
   if(boardShapes.length)put(6,25,boardShapes.length,join(boardShapes))
   put(1,5,pages.length,join(pages));put(2,26,blocks.length,join(blocks))
   put(3,19,fonts.length,join(fonts.map((name,i)=>{const b=seed?part(3,94):new Uint8Array(94);b.fill(0,0,64);b.set(raw(name));return b})))
@@ -427,20 +454,24 @@ const PM = (()=>{
   for(const [j,r] of table.entries())if(r[1]===25||r[1]===1&&r[11]===25){
    for(const shape of rows(j,25,258))object=Math.max(object,l(shape,254))
   }
+  const slot=table.findIndex(r=>r[1]===40||r[1]===1&&r[11]===40)
+  const transforms=slot<0?[]:rows(slot,40,26),previous=transforms.length
   const groups=new Map()
   for(const {i,frame:f} of additions){
    const page=publication.pages[i],sid=u(pages[i],2)
-   check(!f.angle&&!f.wrap&&!f.chain&&!f.mask&&!f.nonprinting&&!f.layer&&!f.href&&!f.pasteboard&&
+   check(!f.wrap&&!f.chain&&!f.mask&&!f.nonprinting&&!f.layer&&!f.href&&!f.pasteboard&&
     (!f.horizontalScale||f.horizontalScale===100)&&(!f.tabStop||f.tabStop===36),'Unsupported added frame properties')
    if(!groups.has(sid))groups.set(sid,rows(sid,25,258))
    const shape=record('shape')
-   for(const [j,v] of [f.x-page.w/2,f.y-page.h/2,f.x+f.w-page.w/2,f.y+f.h-page.h/2].entries()){
-    check(Math.abs(v*20)<=32767,'Frame outside PMD coordinates');w(shape,6+j*2,v*20)
-   }
+   writeBounds(shape,f,page,transforms)
    check(story<0xfffffffe&&object<0xfffffffe,'No free frame identifiers')
    d(shape,254,++object)
    writeStory(f,shape,++story,table.length,put,font,color,true,blocks)
    groups.get(sid).push(shape)
+  }
+  if(transforms.length!==previous){
+   check(slot>=0,'Missing transform directory')
+   put(slot,40,transforms.length,join(transforms))
   }
   for(const [id,shapes] of groups)put(id,25,shapes.length,join(shapes))
   put(2,26,blocks.length,join(blocks))
@@ -518,14 +549,34 @@ const PM = (()=>{
   // Match against the unedited stream, including when a text patch and a
   // geometry update refer to the same original frame.
   const initial=base.slice()
+  // Repeated labels can live in identical boxes on different pages. Match
+  // the native page first, then compare the original (possibly tilted) bounds.
+  const pages=entries(5,472)
+  function pageShapes(i){
+   const row=pages[i],r=row==null?null:table[u(initial,row+2)]
+   if(!r)return null
+   const addresses=new Set()
+   function add(a){
+    if(a[1]===25)for(let j=0;j<u(a,2);j++)addresses.add(l(a,4)+258*j)
+   }
+   if(r[1]===1){
+    for(let j=0;j<u(r,2);j++)add(initial.subarray(l(r,4)+10*j))
+   }else add(r)
+   return addresses
+  }
   for(const {before,frame,alignOnly,geometry,source} of [...changes].sort((a,b)=>Number(!!b.geometry)-Number(!!a.geometry))){
    const pattern=raw(before),replacement=encodeText(frame)
    const hits=table.flatMap((r,i)=>r[1]===13&&u(r,2)===pattern.length&&pattern.every((v,k)=>initial[l(r,4)+k]===v)?[i]:[])
    let candidates=blocks.filter(off=>hits.includes(u(base,off+4)))
    const linked=off=>shapes.filter(at=>l(base,at+32)===l(base,off+32))
-   if(candidates.length>1&&source)candidates=candidates.filter(off=>linked(off).some(at=>
-    Math.abs(view(initial).getInt16(at+6,true)/20-source.x)<.06&&
-    Math.abs(view(initial).getInt16(at+8,true)/20-source.y)<.06))
+   if(candidates.length>1&&source){
+    const page=source.pages===pages.length?pageShapes(source.page):null
+    const rad=(source.angle||0)*Math.PI/180,c=Math.abs(Math.cos(rad)),s=Math.abs(Math.sin(rad))
+    const x=source.x+(source.w*(1-c)-source.h*s)/2,y=source.y+(source.h*(1-c)-source.w*s)/2
+    candidates=candidates.filter(off=>linked(off).some(at=>
+     (!page||page.has(at))&&Math.abs(view(initial).getInt16(at+6,true)/20-x)<.085&&
+     Math.abs(view(initial).getInt16(at+8,true)/20-y)<.085))
+   }
    check(candidates.length===1,'Cannot identify a unique native story')
    const block=candidates[0],id=u(base,block+4),diff=replacement.length-pattern.length
    check(blocks.filter(off=>u(base,off+4)===id).length===1,'Shared story')
@@ -533,11 +584,6 @@ const PM = (()=>{
     const matches=linked(block)
     check(matches.length===1,'Cannot identify a unique text frame')
     const at=matches[0],oldId=l(base,at+28)
-    const signed=(a,i,z)=>{const q=Math.round(z);check(q>=-32768&&q<=32767,'Frame outside PMD coordinates');w(a,i,q)}
-    const angle=frame.angle||0,r=angle*Math.PI/180,c=Math.cos(r),s=Math.sin(r)
-    const width=frame.w*20,height=frame.h*20
-    const cx=(frame.x+frame.w/2-geometry.w/2)*20,cy=(frame.y+frame.h/2-geometry.h/2)*20
-    const dx=(Math.abs(width*c)+Math.abs(height*s))/2,dy=(Math.abs(width*s)+Math.abs(height*c))/2
     if(source.angle){
      const old=transforms.find(tr=>l(tr,22)===oldId)
      check(old&&!l(old,4),'Unsupported text skew')
@@ -545,16 +591,11 @@ const PM = (()=>{
      check([0,free].includes(oldId),'Transformed frame')
      check(Math.abs(view(base).getInt16(at+6,true)/20-source.x)<.06&&Math.abs(view(base).getInt16(at+8,true)/20-source.y)<.06,'Spread or grouped coordinates')
     }
-    ;[cx-dx,cy-dy,cx+dx,cy+dy].forEach((v,j)=>signed(base,at+6+2*j,v))
-    if(angle){
-     const tr=new Uint8Array(26),key=transforms.reduce((a,t)=>Math.max(a,l(t,22)),0)+1
-     d(tr,0,Math.round(-angle*1000))
-     ;[-width/2,-height/2,width/2,height/2,cx-(width*c-height*s)/2,cy-(width*s+height*c)/2].forEach((v,j)=>signed(tr,10+2*j,v))
-     d(tr,22,key);transforms.push(tr);transformsChanged=true;d(base,at+28,key)
-    }else d(base,at+28,free)
+    writeBounds(base.subarray(at,at+258),frame,geometry,transforms)
+    if(frame.angle)transformsChanged=true
     if(frame.w!==source.w){
      const info=table[u(base,block)]
-     if(info?.[1]===27&&u(info,2)===1)w(base,l(info,4)+10,width)
+     if(info?.[1]===27&&u(info,2)===1)w(base,l(info,4)+10,frame.w*20)
     }
     continue
    }
@@ -756,6 +797,7 @@ const PM = (()=>{
     const stylesRead=paragraphAlignments(result)
     const lineTexts=f.text.split('\n')
     check(paragraphAlignments(f).every((a,n)=>!lineTexts[n]||stylesRead[n]===(a==='force'?'justify':a)),'Paragraph alignment did not round trip')
+    check(Math.abs((result.angle||0)-(f.angle||0))<.0011,'Text rotation did not round trip')
     check(result.text===f.text&&['x','y','w','h'].every(k=>Math.abs(f[k]-result[k])<.2),'Text or frame bounds did not round trip')
     for(const [k,run] of runsOf(f).entries()){
      const actual=runsOf(result)[k]

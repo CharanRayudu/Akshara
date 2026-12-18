@@ -56,7 +56,7 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
         print('Native Ctrl+S, backup, recent-file reload and blocked unsafe overwrite passed')
         assert tab.locator('header .commandIcon').count()==29
         ev("menus.Help.find(entry=>entry[0]==='About Akshara')[1]()")
-        assert '0.7.5' in tab.inner_text('#contents h2')
+        assert '0.7.6' in tab.inner_text('#contents h2')
         ev("$('popup').close()")
         x,y=ev("()=>{let r=$('sheet').getBoundingClientRect();return [r.left+75,r.top+75]}")
         tab.mouse.move(x,y)
@@ -273,7 +273,7 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
             kb.type('suaixi')
             assert ev('current().text')=='తెలుగు\nతెలుగు'
             assert tab.locator(row).count()==2 and abs(tab.locator(row).last.bounding_box()['y']-y)<1
-            ev("change(()=>{current().y=410;current().x=112.387;current().color='#000000'})")
+            ev("change(()=>{current().y=410;current().x=112.387;current().angle=1;current().color='#000000'})")
             previous=startup.read_bytes()
             kb.press('Control+s')
             for _ in range(250):
@@ -284,10 +284,10 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
             ev("async()=>await openNative('/startup')")
             assert ev(r"""()=>{
                 const last=doc.pages[40],word=PM.anuTelugu('తెలుగు')
-                return last.frames.some(f=>f.font==='AnupamaThin'&&f.text===word+'\n'+word)&&
+                return last.frames.some(f=>f.angle===1&&f.font==='AnupamaThin'&&f.text===word+'\n'+word)&&
                  last.frames.filter(f=>f.pasteboard).length===4&&doc.pages[16].frames.some(f=>f.text.includes('ROUTE Map A'))
             }""")
-            print('Added two-line Telugu frame, stable Enter position, Ctrl+S, reload and pasteboard passed')
+            print('Added tilted two-line Telugu frame, stable Enter position, Ctrl+S, reload and pasteboard passed')
         ev('dirty=false')
     finally:
         if proc.poll() is None:
