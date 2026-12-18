@@ -1,7 +1,7 @@
 'use strict'
 // Formatting and keyboard state use UTF-16 offsets, independent of DOM span boundaries.
 let tool='text',selectionState=null,preferredAnu='anu-apple',preferredUnicode='system'
-const styles=['font','size','color','bold','italic','underline','keyboard','tracking','rise','kern','caps','strike']
+const styles=['font','size','color','bold','italic','underline','keyboard','tracking','rise','kern','caps','strike','script']
 const bindings=new Map()
 try{for(const [font,layout] of Object.entries(JSON.parse(localStorage.getItem('anuBindings')||'{}')))bindings.set(font,layout)}catch{}
 function matchingKeyboard(style){
@@ -117,6 +117,7 @@ function fontForKeyboard(){
 function syncControls(state){
  const {style,start,end}=state
  $('barTrack').value=style.tracking||0;$('barRise').value=style.rise||0
+ for(const mode of ['super','sub'])$(mode).classList.toggle('on',style.script===mode)
  const aligned=paragraphAlignments(state.f)[paragraphIndex(state.f,start)]
  $('align').value=aligned==='force'?'justify':aligned
  const legacy=anu.fonts.has(style.font)
@@ -194,7 +195,7 @@ function formatText(key,value){
  const s=activeState()
  if(!s)return
  const {body,f,start,end}=s
- const style={...s.style,[key]:value??!s.style[key]}
+ const style={...s.style,[key]:key==='script'&&!value?undefined:value??!s.style[key]}
  if(key==='font'){
   const legacy=anu.fonts.has(value)
   delete style.keyboard
@@ -211,6 +212,36 @@ function formatText(key,value){
   putRuns(f,[...sliceRuns(f,0,start),...middle,...sliceRuns(f,end,f.text.length)])
  }else if(!f.text){remember();f[key]=style[key]}
  showEdit(s,start,end,style)
+}
+function scriptStyle(mode){
+ const s=activeState()
+ if(!s)return note('Select text or place the caret first')
+ formatText('script',s.style.script===mode?false:mode)
+}
+function formatFraction(){
+ const s=activeState()
+ if(!s)return note('Select a fraction such as 11/2')
+ const {f,body}=s
+ let {start,end}=s
+ if(start===end){
+  const found=Array.from(f.text.matchAll(/\d+\/\d+/g)).find(m=>m.index<=start&&m.index+m[0].length>=start)
+  if(found){start=found.index;end=start+found[0].length}
+ }
+ const match=/^(?:\d+\s+)?(\d+)\/(\d+)$/.exec(f.text.slice(start,end))
+ if(!match)return note('Select digits separated by a slash, such as 11/2 or 5 1/2')
+ const slash=end-match[2].length-1
+ start=slash-match[1].length
+ const part=(a,b,script)=>sliceRuns(f,a,b).map(r=>({...r,script}))
+ const clear=styleAt(f,start).script==='super'&&styleAt(f,slash+1).script==='sub'
+ remember()
+ putRuns(f,[...sliceRuns(f,0,start),...part(start,slash,clear?undefined:'super'),
+  ...part(slash,slash+1,undefined),...part(slash+1,end,clear?undefined:'sub'),...sliceRuns(f,end,f.text.length)])
+ body.combo=null
+ showEdit(s,start,end,{...s.style,script:undefined})
+}
+for(const id of ['super','sub','fraction']){
+ $(id).onpointerdown=e=>e.preventDefault()
+ $(id).onclick=()=>id==='fraction'?formatFraction():scriptStyle(id)
 }
 function chooseKeyboard(){
  const mode=$('keys').value
@@ -466,10 +497,13 @@ function recoverTable(p){
 let boardKey,boardMetrics
 function layoutBoard(){
  const d=$('desk'),p=page(),w=p.w*scale,h=p.h*scale
- const x=Math.ceil(Math.max(d.clientWidth,.8*w,...p.frames.map(f=>-f.x*scale+60)))
- const y=Math.ceil(Math.max(250,d.clientHeight*.6,...p.frames.map(f=>-f.y*scale+60)))
- const right=Math.max(x,...p.frames.map(f=>(f.x+f.w-p.w)*scale+60))
- const bottom=Math.max(y,...p.frames.map(f=>(f.y+f.h-p.h)*scale+60))
+ $('sheet').style.setProperty('--handle-size',Math.max(3,10/scale)+'px')
+ $('sheet').style.setProperty('--hit-size',8/scale+'px')
+ const extents=p.frames.flatMap(f=>f.kind==='line'?lineEnds(f).map(pt=>({...pt,w:0,h:0})):[f])
+ const x=Math.ceil(Math.max(d.clientWidth,.8*w,...extents.map(f=>-f.x*scale+60)))
+ const y=Math.ceil(Math.max(250,d.clientHeight*.6,...extents.map(f=>-f.y*scale+60)))
+ const right=Math.max(x,...extents.map(f=>(f.x+f.w-p.w)*scale+60))
+ const bottom=Math.max(y,...extents.map(f=>(f.y+f.h-p.h)*scale+60))
  const reset=boardKey!==p||scale!==boardMetrics?.scale
  const dx=x-(boardMetrics?.x||0),dy=y-(boardMetrics?.y||0)
  boardKey=p;boardMetrics={x,y,scale}
@@ -515,6 +549,7 @@ function rulers(){
 }
 $('desk').onscroll=rulers
 function setTool(name){
+ cancelSegment()
  tool=name
  if(tool!=='pointer')picked.clear()
  markGroup()
@@ -759,7 +794,7 @@ const menus={
  Utilities:[['Find…',findText,'Ctrl+F'],['Find Next',()=>findText(true),'F3'],['Change All…',replaceAll,'Ctrl+H'],['Word Count',()=>{const t=doc.pages.flatMap(p=>p.frames.map(f=>f.text||'')).join(' ').trim();dialog('Publication statistics',doc.pages.length+' pages · '+(t.match(/\S+/g)||[]).length+' words · '+t.length+' characters')}],['Script Manager',()=>{$('scripts').hidden=false;$('keys').focus();fit()}],['Keyboard Guide','chart'],['Load Font…','loadFont']],
  View:[['Fit in Window',()=>zoomAt(0),'Ctrl+0'],['Actual Size',()=>zoomAt(100),'Ctrl+1'],['Zoom In',()=>zoomStep(1),'Ctrl++'],['Zoom Out',()=>zoomStep(-1),'Ctrl+-'],['Fit Width',()=>{zoomAt(($('desk').clientWidth-48)*75/page().w);$('desk').scrollLeft=boardMetrics.x-24}],['Show / Hide Guides','guides'],['Show / Hide Rulers',()=>$('workspace').classList.toggle('noRules')]],
  Window:[['Dock Control Palette',()=>dockBar()],['Show / Hide Colors',()=>togglePanel('colors')],['Show / Hide Styles',()=>togglePanel('styles')],['Show / Hide Toolbox',()=>togglePanel('tools')],['Show / Hide Control Palette',()=>togglePanel('controlBar')],['Show / Hide Script Manager',()=>togglePanel('scripts')],['Show / Hide Pages',()=>togglePanel('pagePanel')]],
- Help:[['Using Akshara',()=>dialog('Editing a publication','Choose T to edit characters or draw a text frame. Choose the arrow to move objects onto the pasteboard. Shift-click multiple objects to group, align or distribute them. Use Element → Text Wrap on a graphic and File → Color Separations for ink plates. Select characters to format them, or set the font at a caret for new typing. Only artwork inside the page prints.')],['Keyboard Guide','chart'],['Shortcuts',()=>dialog('Keyboard and mouse','Ctrl + plus or minus zooms. Ctrl + 0 fits the page. Ctrl + 1 shows 100%. Pinch or use Ctrl + wheel over the page. Alt-click with the magnifier zooms out. Page Up and Page Down switch pages. Ctrl + G jumps to a page. Ctrl + A selects text in the active frame. Ctrl + X, C and V cut, copy and paste. F3 repeats a search.')],['About Akshara',()=>dialog('About Akshara · '+(window.aksharaVersion||'0.7.7'),'Desktop publishing · Rust and WebView2. Save and Save As write PageMaker PMDs. Check imported artwork, fonts and text wrapping before printing.')]]
+ Help:[['Using Akshara',()=>dialog('Editing a publication','Choose T to edit characters or draw a text frame. Choose the arrow to move objects onto the pasteboard. Shift-click multiple objects to group, align or distribute them. Use Element → Text Wrap on a graphic and File → Color Separations for ink plates. Select characters to format them, or set the font at a caret for new typing. Only artwork inside the page prints.')],['Keyboard Guide','chart'],['Shortcuts',()=>dialog('Keyboard and mouse','Ctrl + plus or minus zooms. Ctrl + 0 fits the page. Ctrl + 1 shows 100%. Pinch or use Ctrl + wheel over the page. Alt-click with the magnifier zooms out. Page Up and Page Down switch pages. Ctrl + G jumps to a page. Ctrl + A selects text in the active frame. Ctrl + X, C and V cut, copy and paste. F3 repeats a search.')],['About Akshara',()=>dialog('About Akshara · '+(window.aksharaVersion||'0.7.8'),'Desktop publishing · Rust and WebView2. Save and Save As write PageMaker PMDs. Check imported artwork, fonts and text wrapping before printing.')]]
 }
 let copied=null,clipText=null
 function copySelection(e,body,cut){
@@ -871,10 +906,11 @@ for(const [id,glyph,title] of [
  const btn=button(glyph,()=>setTool(id),title)
  btn.dataset.tool=id;$('tools').append(btn)
 }
+let draftLine=null,snapDot=null
 setTool('text')
 const board=$('board'),desk=$('desk')
 board.addEventListener('pointerdown',e=>{
- if(e.pointerType==='touch'){e.stopPropagation();return}
+ if(e.pointerType==='touch'&&!['line','straight'].includes(tool)){e.stopPropagation();return}
  if(e.button!==0)return
  if(tool==='hand'||tool==='zoom'){
   e.preventDefault();e.stopPropagation()
@@ -883,6 +919,11 @@ board.addEventListener('pointerdown',e=>{
   board.setPointerCapture(e.pointerId)
   board.onpointermove=m=>{desk.scrollLeft=x+e.clientX-m.clientX;desk.scrollTop=y+e.clientY-m.clientY}
   board.onlostpointercapture=()=>board.onpointermove=null
+  return
+ }
+ if(tool==='line'||tool==='straight'){
+  e.preventDefault();e.stopPropagation()
+  beginSegment(e)
   return
  }
  if(e.target.closest('.frame'))return
@@ -896,28 +937,101 @@ board.addEventListener('pointerdown',e=>{
   const dx=(m.clientX-e.clientX)/scale,dy=(m.clientY-e.clientY)/scale
   return {x:startX+Math.min(0,dx),y:startY+Math.min(0,dy),w:Math.abs(dx),h:Math.abs(dy)}
  }
- board.onpointermove=m=>position(ghost,bounds(m))
+ if(tool==='circle')ghost.style.borderRadius='50%'
+ board.onpointermove=m=>{
+  const b=bounds(m)
+  if(m.shiftKey&&['circle','box'].includes(tool)){
+   const size=Math.max(b.w,b.h)
+   if(b.x<startX)b.x=startX-size
+   if(b.y<startY)b.y=startY-size
+   b.w=b.h=size
+  }
+  position(ghost,b)
+ }
  board.onpointerup=m=>{
   const {x,y,w,h}=bounds(m)
   if(w<4&&h<4)return
-  const line=['line','straight'].includes(tool)
-  const f=frame(line?'line':tool,x,y,Math.max(w,12),Math.max(h,16),'',18,tool==='text'||line?'#000000':'#7792ae')
+  const square=m.shiftKey&&['circle','box'].includes(tool)
+  const size=Math.max(w,h,1)
+  const left=square&&m.clientX<e.clientX?startX-size:x,top=square&&m.clientY<e.clientY?startY-size:y
+  const f=['circle','box','polygon'].includes(tool)
+   ?outlineShape(tool,left,top,square?size:Math.max(w,1),square?size:Math.max(h,1))
+   :frame(tool,x,y,Math.max(w,12),Math.max(h,16),'',18,'#000000')
   if(tool.endsWith('-frame')){f.kind='image';f.shape=tool.split('-')[0]}
-  if(line){
-   const dx=m.clientX-e.clientX,dy=m.clientY-e.clientY
-   f.x=startX;f.y=startY;f.h=1;f.w=Math.hypot(dx,dy)/scale
-   f.angle=Math.atan2(dy,dx)*180/Math.PI
-   if(tool==='straight')f.angle=Math.round(f.angle/45)*45
-  }
   add(f)
  }
  board.onlostpointercapture=()=>{ghost.remove();board.onpointermove=null;board.onpointerup=null}
 },true)
+function cancelSegment(){
+ draftLine?.ghost.remove();draftLine=null
+ snapDot?.remove();snapDot=null
+}
+function lineReadout(f){
+ note(f.w.toFixed(2)+' pt · '+f.angle.toFixed(1)+'°')
+}
+function sheetPoint(e){
+ const r=$('sheet').getBoundingClientRect()
+ return {x:(e.clientX-r.left)/scale,y:(e.clientY-r.top)/scale}
+}
+function lineTarget(point,e,anchor,ignore){
+ let nearest=null,distance=9/scale
+ const constrain=anchor&&(tool==='straight'||e.shiftKey)
+ if(constrain){
+  const s=segment(anchor,point)
+  s.angle=Math.round(s.angle/45)*45
+  point=lineEnds(s)[1]
+ }
+ if(!e.altKey)for(const f of page().frames){
+  if(f===ignore||f.kind!=='line'||hiddenLayer(f)||f.nonprinting&&!view.nonprinting)continue
+  for(const end of lineEnds(f)){
+   const d=Math.hypot(end.x-point.x,end.y-point.y)
+   if(d>=distance)continue
+   if(constrain){
+    const a=segment(anchor,end).angle/45
+    if(Math.abs(a-Math.round(a))>1e-6)continue
+   }
+   distance=d;nearest=end
+  }
+ }
+ if(nearest){
+  if(!snapDot)snapDot=el('div','snapDot')
+  $('sheet').firstChild.append(snapDot)
+  Object.assign(snapDot.style,{left:nearest.x+'px',top:nearest.y+'px'})
+ }else{snapDot?.remove();snapDot=null}
+ return nearest||point
+}
+function beginSegment(e){
+ const a=draftLine?.a||lineTarget(sheetPoint(e),e)
+ if(!draftLine){
+  select(-1)
+  const ghost=el('div','segmentPreview')
+  $('sheet').firstChild.append(ghost)
+  draftLine={a,ghost}
+ }
+ board.setPointerCapture(e.pointerId)
+}
+board.addEventListener('pointermove',e=>{
+ if(tool!=='line'&&tool!=='straight')return
+ const b=lineTarget(sheetPoint(e),e,draftLine?.a)
+ if(!draftLine)return
+ const {a,ghost}=draftLine,s=segment(a,b)
+ Object.assign(ghost.style,{left:a.x+'px',top:a.y+'px',width:s.w+'px',transform:'rotate('+s.angle+'deg)'})
+ lineReadout(s)
+})
+board.addEventListener('pointerup',e=>{
+ if(!draftLine||e.button!==0)return
+ const a=draftLine.a,s=segment(a,lineTarget(sheetPoint(e),e,a))
+ if(s.w*scale<2)return
+ cancelSegment()
+ add({...outlineShape('line',s.x,s.y,s.w,1),angle:s.angle})
+ lineReadout(s)
+})
+board.addEventListener('pointercancel',cancelSegment)
 const bar=$('controlBar')
 bar.innerHTML='<b> T </b><input id="barFont" list="fonts" aria-label="Character font"><input id="barSize" type="number" min="1" aria-label="Character size"><span>pt</span>'
 $('barFont').onchange=()=>{if($('barFont').value)formatText('font',$('barFont').value)}
 $('barSize').onchange=()=>formatText('size',Math.max(1,+$('barSize').value))
-for(const id of ['bold','italic','underline','align'])bar.append($(id))
+for(const id of ['bold','italic','underline','super','sub','fraction','align'])bar.append($(id))
 bar.append($('geometry'))
 function paletteField(parent,id,label,title,min,max,apply){
  const wrap=el('label',''),input=el('input','')

@@ -56,7 +56,7 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
         print('Native Ctrl+S, backup, recent-file reload and blocked unsafe overwrite passed')
         assert tab.locator('header .commandIcon').count()==29
         ev("menus.Help.find(entry=>entry[0]==='About Akshara')[1]()")
-        assert '0.7.7' in tab.inner_text('#contents h2')
+        assert '0.7.8' in tab.inner_text('#contents h2')
         ev("$('popup').close()")
         x,y=ev("()=>{let r=$('sheet').getBoundingClientRect();return [r.left+75,r.top+75]}")
         tab.mouse.move(x,y)
@@ -81,6 +81,19 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
             return bytes.length>0
         }''')
         print('Default text and native PMD paragraph indents passed')
+        assert ev('''async()=>{
+            const f=current(),snapshot=structuredClone(f)
+            try{
+                const st={...styleOf(f),font:'Arial'}
+                putRuns(f,[{...st,text:'12'},{...st,text:'th',script:'super'},
+                    {...st,text:' H'},{...st,text:'2',script:'sub'},{...st,text:'O'}])
+                const file=new File([await checkedPMD()],'scripts.pmd')
+                const {next}=await readPublication(file)
+                const t=next.pages[0].frames[0]
+                return t.text===f.text&&styleAt(t,2).script==='super'&&styleAt(t,6).script==='sub'
+            }finally{delete f.runs;Object.assign(f,snapshot)}
+        }''')
+        print('Native superscript and subscript PMD round trip passed')
         cdp=tab.context.new_cdp_session(tab)
         x,y=ev("()=>{let r=desk.getBoundingClientRect();return [Math.round(r.x+r.width/2),Math.round(r.y+r.height/2)]}")
         tab.mouse.move(x,y)

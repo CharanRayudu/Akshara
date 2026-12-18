@@ -1,11 +1,13 @@
 'use strict'
 // Geometry is expressed in points before the page transform.
-function framePaint(node,body,f){
+function framePaint(node,body,f,interactive=false){
  const shape=f.shape||f.kind,line=shape==='line'
+ node.style.setProperty('--pen',(f.strokeWidth??f.h)+'px')
  const width=f.strokeWidth??(line?f.h:0)
+ if(f.fill==='transparent'&&['circle','box','polygon'].includes(shape)&&f.kind!=='image')node.classList.add('hollow')
  if(!line&&f.fill!==undefined)body.style.backgroundColor=f.fill
  if(line)body.style.backgroundColor='transparent'
- if(!width)return
+ if(!width&&!interactive)return
  const svgName='http://www.w3.org/2000/svg'
  const svg=document.createElementNS(svgName,'svg')
  svg.classList.add('frameStroke')
@@ -27,6 +29,13 @@ function framePaint(node,body,f){
   path.setAttribute('stroke-linecap','round')
  }
  svg.append(path);node.append(svg)
+ if(interactive&&(node.classList.contains('hollow')||line)){
+  const hit=path.cloneNode()
+  hit.removeAttribute('stroke-dasharray')
+  hit.setAttribute('stroke','transparent')
+  hit.classList.add('hitStroke')
+  svg.append(hit)
+ }
 }
 function settingsForm(title,html,apply){
  const form=el('form','publicationSettings')
@@ -289,7 +298,7 @@ async function reviseSource({file,original}){
     throw Error('Page '+(i+1)+': added text or bounds did not round trip.')
    const runs=runsOf(actual)
    if(runsOf(f).some((r,n)=>!runs[n]||runs[n].text!==r.text||runs[n].font!==r.font||
-    Math.abs(runs[n].size-r.size)>.11||runs[n].color!==r.color||['bold','italic','underline'].some(k=>!!runs[n][k]!==!!r[k])))
+    Math.abs(runs[n].size-r.size)>.11||runs[n].script!==r.script||runs[n].color!==r.color||['bold','italic','underline'].some(k=>!!runs[n][k]!==!!r[k])))
     throw Error('Page '+(i+1)+': added character formatting did not round trip.')
    if(paragraphAlignments(f).some((a,n)=>f.text.split('\n')[n]&&paragraphAlignments(actual)[n]!==a))
     throw Error('Page '+(i+1)+': added paragraph alignment did not round trip.')
@@ -325,7 +334,7 @@ async function reviseExisting(file,original,wanted){
   // Changing the number of paragraphs, formatting runs or indents needs a
   // coordinated update to all six story records. Keep the byte patch path for
   // simple equal-length corrections, including recovered table cells.
-  const shapeOfRuns=t=>runsOf(t).map(r=>[r.font,r.size,r.color,!!r.bold,!!r.italic,!!r.underline])
+  const shapeOfRuns=t=>runsOf(t).map(r=>[r.font,r.size,r.color,!!r.bold,!!r.italic,!!r.underline,r.script])
   const indents=['leftIndent','firstLine','rightIndent']
   const breaks=t=>t.split('\n').map(s=>s.length)
   // The editor merges adjacent identical runs during typing. Compare

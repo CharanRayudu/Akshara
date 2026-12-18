@@ -53,10 +53,13 @@ impl Story {
         };
         let size = args[1].parse::<f64>()?;
         let color = format!("#{:06x}", args[5].parse::<u32>()?);
-        self.runs.push(
-            json!({"font":name,"text":text.replace('\r',"\n"),"size":if size>0.0{size}else{12.0},
-            "bold":args[2]!="0","italic":args[3]!="0","underline":args[4]!="0","color":color}),
-        );
+        let flags = args[4].parse::<u8>()?;
+        let mut run = json!({"font":name,"text":text.replace('\r',"\n"),"size":if size>0.0{size}else{12.0},
+            "bold":args[2]!="0","italic":args[3]!="0","underline":flags & 1 != 0,"color":color});
+        if flags & 6 != 0 {
+            run["script"] = json!(if flags & 2 != 0 { "super" } else { "sub" });
+        }
+        self.runs.push(run);
         Ok(())
     }
 

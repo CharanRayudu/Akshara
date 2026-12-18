@@ -340,7 +340,7 @@ function configureMenus(m){
  ...['Column','Copy Master','Autoflow','Margin','Save Page','Apply Master','First','Previous','Next','Last','Duplicate'].map(t=>get('Layout',t))]
  m.Type=[branch('Font',fonts),branch('Size',[...[6,7,8,9,10,11,12,14,16,18,20,24,30,36,48,60,72].map(n=>[n+' pt',()=>formatText('size',n)]),old.Type[2]]),
  branch('Leading',[['Auto',()=>modify({leading:1.2},true)],...[9,10,12,14,16,18,24,36,48,60,72].map(n=>[n+' pt',()=>modify({leading:n/(current()?.size||12)},true)]),old.Type[3]]),
- branch('Type Style',[['Normal',()=>{for(const k of ['bold','italic','underline','strike'])formatText(k,false)}],...old.Type.slice(4,7),['Strikethru',()=>formatText('strike')]]),
+ branch('Type Style',[['Normal',()=>{for(const k of ['bold','italic','underline','strike'])formatText(k,false);formatText('script',false)}],...old.Type.slice(4,7),['Superscript',()=>scriptStyle('super')],['Subscript',()=>scriptStyle('sub')],['Fraction',formatFraction],['Strikethru',()=>formatText('strike')]]),
  ['Expert Kerning…',characterDialog],branch('Expert Tracking',type('tracking',[['Very Loose',100],['Loose',50],['Normal',0],['Tight',-25],['Very Tight',-50]])),
  branch('Horizontal Scale',preset('horizontalScale',[70,80,90,100,110,120,130])),old.Type[0],['Paragraph…',paragraphDialog],['Indents/Tabs…',paragraphDialog],
  ['Hyphenation',()=>modify({hyphenate:!current()?.hyphenate},true)],branch('Alignment',align),

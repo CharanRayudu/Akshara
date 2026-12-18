@@ -16,6 +16,28 @@ To build this installer from the workspace run build-installer.ps1 with the loca
 
 Use Ctrl + Plus or Ctrl + Equals to zoom in and Ctrl + Minus to zoom out. The number pad works too. Ctrl + 0 fits the page. Ctrl + 1 shows actual size. Pinch or use Ctrl + wheel over the page or pasteboard. Two-finger scrolling pans. Click with the magnifier to zoom in, or Alt-click to zoom out. Use Page Up, Page Down and Ctrl + G to navigate.
 
+## Drawing and small type
+
+Choose Line and drag, or click the start and end in sequence. The status bar
+shows length in points and angle in degrees. A green marker indicates a nearby
+endpoint. Hold Alt to skip snapping. Use Constrained Line or hold Shift for
+45-degree steps. Escape cancels a preview. Use Pointer to drag either endpoint
+around the other, or drag the stroke to move it. Ctrl+C and Ctrl+V copy its
+color, thickness and pattern. PMD export currently accepts solid strokes only.
+
+New rectangles and ellipses have a transparent interior and a black outline.
+Select the outline to move it. Drag any of the four ellipse handles to change
+one dimension. Hold Shift while drawing or resizing for a circle. Clicking
+inside a hollow shape reaches the objects underneath it.
+
+In the control palette or Type → Type Style, choose Superscript (x²) or
+Subscript (x₂) for selected characters. Repeat the command to reset them.
+For instance, select only the 2 in (A+B)2 or only th in 12th December.
+Select 11/2 or 5 1/2 and press ½ to raise the numerator and lower the
+denominator. The digits and slash stay editable, and the whole number stays
+on the baseline. This formats the text without changing its numeric value.
+Rebuild the bundled converter with build.ps1 when building from source.
+
 ## Reusable pages
 
 Design a page, optionally typing {{page}} in a text frame. Choose Layout → Save Page as Master. On another page choose Layout → Apply Master Pages and set the range. Choose None to remove a master. Master artwork appears behind local frames. Use Copy Master Guides to copy the margins and guides separately. To update a master, save the edited design under the same name. The original design page is still a normal printable page. Remove it if it was only a template.

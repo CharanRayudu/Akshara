@@ -263,3 +263,18 @@ section:has(#controlBar.floating),section:has(#controlBar[hidden]){grid-template
 #pagePanel #pages{scrollbar-width:thin;min-width:36px}
 #pagePanel #pages button{flex:none;min-width:25px}
 #pages button.emptyImport{border-bottom:2px solid #be7500}
+
+.working .frame:is(.segment,.hollow){outline:none;pointer-events:none}
+.working :is(.segment,.hollow) .body{box-shadow:none;pointer-events:none}
+.working .frameStroke .hitStroke{pointer-events:stroke;stroke-width:max(var(--pen),var(--hit-size,8px))}
+.working .selected.hollow .hitStroke{stroke:#2463c32b}
+.edgeGrip,.snapDot{position:absolute;width:var(--handle-size);height:var(--handle-size);transform:translate(-50%,-50%);background:white;border:1.5px solid #164d9e;z-index:4;pointer-events:auto;cursor:crosshair;touch-action:none}
+.edgeGrip:is([data-grip="0"],[data-grip=w]){left:0;top:50%}
+.edgeGrip:is([data-grip="1"],[data-grip=e]){left:100%;top:50%}
+.edgeGrip[data-grip=n]{left:50%;top:0}
+.edgeGrip[data-grip=s]{left:50%;top:100%}
+.fixedPosition .edgeGrip{display:none}
+.segmentPreview,.snapDot{pointer-events:none;z-index:10000}
+.segmentPreview{position:absolute;height:1px;background:#164d9e;transform-origin:left center;pointer-events:none}
+.snapDot{border:2px solid #098559;background:#dcffed;border-radius:50%}
+#workspace:is([data-tool=line],[data-tool=straight]) #board{cursor:crosshair;touch-action:none}

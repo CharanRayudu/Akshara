@@ -345,7 +345,7 @@ void PMDCollector::paintShape(const OutputShape &shape,
           rgb = (unsigned(col.m_red)<<16) | (unsigned(col.m_green)<<8) | unsigned(col.m_blue);
         }
         std::cerr << "AK run " << c.m_length << " " << c.m_fontSize/10.0 << " "
-                  << int(c.m_bold) << " " << int(c.m_italic) << " " << int(c.m_underline)
+                  << int(c.m_bold) << " " << int(c.m_italic) << " " << (int(c.m_underline) | (int(c.m_super)<<1) | (int(c.m_sub)<<2))
                   << " " << rgb << " " << hexBytes(font) << "\n";
       }
       return;

@@ -38,8 +38,30 @@ function historyStep(from,to){
 }
 $('undo').onclick=()=>historyStep(past,future)
 $('redo').onclick=()=>historyStep(future,past)
+function outlineShape(kind,x,y,w,h){
+ return {...frame(kind,x,y,w,h,'',0,'#000000'),fill:'transparent',stroke:'#000000',strokeWidth:1}
+}
+function lineEnds(f){
+ const a=(f.angle||0)*Math.PI/180
+ return [{x:f.x,y:f.y},{x:f.x+f.w*Math.cos(a),y:f.y+f.w*Math.sin(a)}]
+}
+function segment(a,b){
+ const dx=b.x-a.x,dy=b.y-a.y
+ return {x:a.x,y:a.y,w:Math.hypot(dx,dy),angle:Math.atan2(dy,dx)*180/Math.PI}
+}
+function resizeEllipse(f,start,side,dx,dy,uniform){
+ const theta=(start.angle||0)*Math.PI/180,c=Math.cos(theta),s=Math.sin(theta)
+ const horizontal=side==='e'||side==='w',sign=side==='w'||side==='n'?-1:1
+ const size=horizontal?start.w:start.h
+ const delta=Math.max(1-size,sign*(horizontal?dx*c+dy*s:dy*c-dx*s))
+ const shift=sign*delta/2
+ f.w=uniform||horizontal?size+delta:start.w
+ f.h=uniform||!horizontal?size+delta:start.h
+ f.x=start.x+(start.w-f.w)/2+shift*(horizontal?c:-s)
+ f.y=start.y+(start.h-f.h)/2+shift*(horizontal?s:c)
+}
 function position(node,f){
- Object.assign(node.style,{left:f.x+'px',top:f.y+'px',width:f.w+'px',height:f.h+'px'})
+ Object.assign(node.style,{left:f.x+'px',top:(f.kind==='line'?f.y-f.h/2:f.y)+'px',width:f.w+'px',height:f.h+'px'})
 }
 function draw(p,interactive=false,isMaster=false){
  const root=el('div','page')
@@ -84,19 +106,25 @@ function draw(p,interactive=false,isMaster=false){
     if(f.crop)cropImage(img,f)
    }else if(interactive)body.classList.add('placeholder')
   }else{
-   body.style.backgroundColor=f.color
+   if(f.kind!=='line')body.style.backgroundColor=f.color
    if(f.kind==='polygon')body.style.clipPath='polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%)'
-   if(f.kind==='line'){node.style.transformOrigin='left center';node.style.transform='rotate('+f.angle+'deg)'}
+   if(f.kind==='line'){
+    node.classList.add('segment')
+    node.style.transformOrigin='left center'
+    node.style.setProperty('--pen',(f.strokeWidth??f.h)+'px')
+   }
    if(f.kind==='circle')body.style.borderRadius='50%'
   }
-  framePaint(node,body,f);decorateFrame(node,body,f)
+  framePaint(node,body,f,interactive);decorateFrame(node,body,f)
   if(interactive){
    if(f.nonprinting&&!view.nonprinting||hiddenLayer(f))node.hidden=true
    node.dataset.i=i
    if(f.kind==='text')node.ondblclick=()=>{setTool('text');body.focus()}
    if(f.kind==='image')node.ondblclick=()=>$('photo').click()
    node.onpointerdown=e=>{
-    if(tool==='pointer'){
+    const grip=e.target.dataset.grip
+    if(grip)pickFrame(i,false)
+    else if(tool==='pointer'){
      if(!e.shiftKey&&selectedFrames().includes(f)&&picked.has(f))select(i)
      else pickFrame(i,e.shiftKey)
      if(e.shiftKey){e.preventDefault();return}
@@ -114,12 +142,31 @@ function draw(p,interactive=false,isMaster=false){
      if(!m.buttons)return
      if(!moved){remember();moved=true}
      let dx=Math.round((m.clientX-e.clientX)*20/scale)/20,dy=Math.round((m.clientY-e.clientY)*20/scale)/20
+     if(grip){
+      if(f.kind==='line'){
+       const ends=lineEnds(start),which=Number(grip)
+       const point={x:ends[which].x+dx,y:ends[which].y+dy}
+       ends[which]=lineTarget(point,m,ends[1-which],f)
+       const updated=segment(...ends)
+       if(updated.w<.1)return
+       Object.assign(f,updated)
+       node.style.transform='rotate('+f.angle+'deg)'
+       lineReadout(f)
+      }else resizeEllipse(f,start,grip,dx,dy,m.shiftKey)
+      position(node,f);controls();return
+     }
      if(tool==='pointer'){
       dx=snapDelta(start,dx,'x',resize)
       dy=snapDelta(start,dy,'y',resize)
      }
      if(tool==='rotate'){
-      f.angle=Math.round((start.angle||0)+(angle(m)-angle(e))*180/Math.PI)
+      const degrees=Math.round((start.angle||0)+(angle(m)-angle(e))*180/Math.PI)
+      f.angle=((degrees+540)%360+360)%360-180
+      if(f.kind==='line'){
+       const [a,b]=lineEnds(start),end=lineEnds(f)[1]
+       f.x=(a.x+b.x-end.x+f.x)/2
+       f.y=(a.y+b.y-end.y+f.y)/2
+      }
       node.style.transform='rotate('+f.angle+'deg)'
      }else if(tool==='crop'&&f.kind==='image'&&f.src){
       f.crop={x:(start.crop?.x||0)+dx,y:(start.crop?.y||0)+dy}
@@ -137,7 +184,7 @@ function draw(p,interactive=false,isMaster=false){
      }
      position(node,f);controls()
     }
-    node.onlostpointercapture=()=>{node.onpointermove=null;if(moved)finishFrameMove(members.map(t=>t.item))}
+    node.onlostpointercapture=()=>{node.onpointermove=null;if(grip)cancelSegment();if(moved)finishFrameMove(members.map(t=>t.item))}
    }
   }
  })
@@ -151,14 +198,24 @@ function select(i){
  for(const n of $('sheet').querySelectorAll('.frame')){
   const active=Number(n.dataset.i)===i
   n.classList.toggle('selected',active)
-  if(active&&!n.querySelector('.handle')){
+  if(active&&!n.querySelector('.handle,.edgeGrip')){
+   const f=current()
+   if(f.kind==='line'||f.kind==='circle'){
+    for(const side of f.kind==='line'?['0','1']:['n','e','s','w']){
+     const grip=el('div','edgeGrip')
+     grip.dataset.grip=side
+     grip.title=f.kind==='line'?'Drag endpoint · Shift for 45° · Alt bypasses snapping':'Drag to resize · Shift for a circle'
+     n.append(grip)
+    }
+    continue
+   }
    const move=el('div','handle');move.textContent='✥';move.title='Drag to move'
    const del=el('button','deleteFrame')
    del.type='button';del.title='Delete selected frame';del.textContent='×'
    del.onpointerdown=e=>{e.stopPropagation();e.preventDefault()}
    del.onclick=e=>{e.stopPropagation();$('remove').click()}
    n.append(move,del,el('div','resize'))
-  }else if(!active)n.querySelectorAll('.handle,.resize,.deleteFrame').forEach(h=>h.remove())
+  }else if(!active)n.querySelectorAll('.handle,.resize,.deleteFrame,.edgeGrip').forEach(h=>h.remove())
  }
  controls();markGroup();rulerMarks()
 }
@@ -181,6 +238,7 @@ function controls(){
  for(const k of ['x','y','w','h','font','size','leading','align','direction','color']){
   $(k).value=f[k]??({leading:1.4,align:'left',direction:'auto',color:'#000000'}[k]||'')
  }
+ for(const id of ['super','sub'])$(id).classList.toggle('on',f.script===id)
  for(const k of ['bold','italic','underline'])$(k).classList.toggle('on',!!f[k])
 }
 function thumbs(){
@@ -207,6 +265,7 @@ function fit(){
  layoutBoard()
 }
 function render(){
+ cancelSegment()
  selectionState=null
  refreshSwatches()
  const p=page(),root=draw(p,true)
@@ -259,7 +318,7 @@ $('addText').onclick=()=>{
  const p=page(),m=marginsOf(p)
  add(frame('text',m.left,m.top,p.w-m.left-m.right,Math.min(120,p.h-m.top-m.bottom)))
 }
-for(const k of ['box','circle'])$(k).onclick=()=>add(frame(k,50,110,160,140,'',0,'#df8358'))
+for(const k of ['box','circle'])$(k).onclick=()=>add(outlineShape(k,50,110,160,k==='circle'?160:140))
 $('clone').onclick=()=>copyFrames(selectedFrames(),15)
 for(const k of ['remove','front','back'])$(k).onclick=()=>arrange(k)
 const apple={}

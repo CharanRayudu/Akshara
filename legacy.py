@@ -88,8 +88,10 @@ def make_frame(box):
         else:
             text = part.decode('cp1252','replace')
         runs.append(dict(text=text.replace('\r','\n'),font=font,size=size or 12,
-                         bold=bool(bold),italic=bool(italic),underline=bool(underline),
+                         bold=bool(bold),italic=bool(italic),underline=bool(underline & 1),
                          color=f'#{rgb:06x}'))
+        if underline & 6:
+            runs[-1]['script']='super' if underline & 2 else 'sub'
     if offset < len(raw):
         runs.append(dict(text=raw[offset:].decode('cp1252','replace').replace('\r','\n'),
                          font='Arial',size=12,color='#000000'))

@@ -225,7 +225,7 @@ const PM = (()=>{
    limit=linePosition(f,alignments[paragraph],first,0).available
   }
   for(const r of runsOf(f)){
-   ctx.font=(r.italic?'italic ':'')+(r.bold?'bold ':'')+r.size+'px '+JSON.stringify(r.font)
+   ctx.font=(r.italic?'italic ':'')+(r.bold?'bold ':'')+(r.size*(r.script ? .65 : 1))+'px '+JSON.stringify(r.font)
    for(const [token] of r.text.matchAll(/\n|[^\s]+[ \t]*|[ \t]+|./gu)){
     if(token==='\n'){em=Math.max(em,r.size);count++;flush(82);continue}
     const extent=ctx.measureText(token).width
@@ -289,7 +289,7 @@ const PM = (()=>{
    check(!r.tracking&&!r.rise&&!r.strike&&(!r.caps||r.caps==='normal'),'Advanced character formatting cannot be represented in this PMD')
    const ch=record('chars')
    w(ch,0,r.text.length);w(ch,2,font(r.font));w(ch,4,r.size*10);w(ch,8,color(r.color||'#000000'))
-   w(ch,10,(r.bold?1:0)|(r.italic?2:0)|(r.underline?4:0));return ch
+   w(ch,10,(r.bold?1:0)|(r.italic?2:0)|(r.underline?4:0)|(r.script==='super'?0x200:r.script==='sub'?0x400:0));return ch
   })
   put(start+3,28,chars.length,join(chars))
   const paras=[],styles=[],alignments=paragraphAlignments(f)
@@ -690,7 +690,7 @@ const PM = (()=>{
        w(a,0,u(target,0));pos+=u(target,0)
        if(j===3){
         for(const field of [2,4,8])w(a,field,u(target,field))
-        w(a,10,(u(a,10)&~7)|u(target,10))
+        w(a,10,(u(a,10)&~0x607)|u(target,10))
        }else if(j===4){
         a[3]=target[3]
         for(const field of [10,12,14])w(a,field,u(target,field))
@@ -916,7 +916,7 @@ const PM = (()=>{
     check(result.text===f.text&&['x','y','w','h'].every(k=>Math.abs(f[k]-result[k])<.2),'Text or frame bounds did not round trip')
     for(const [k,run] of runsOf(f).entries()){
      const actual=runsOf(result)[k]
-     check(actual&&['bold','italic','underline'].every(k=>!!actual[k]===!!run[k])&&actual.text===run.text&&actual.font===run.font&&Math.abs(actual.size-run.size)<.11&&actual.color===ink(run.color||'#000000'),'Character formatting did not round trip')
+     check(actual&&actual.script===run.script&&['bold','italic','underline'].every(k=>!!actual[k]===!!run[k])&&actual.text===run.text&&actual.font===run.font&&Math.abs(actual.size-run.size)<.11&&actual.color===ink(run.color||'#000000'),'Character formatting did not round trip')
     }
    }
   }

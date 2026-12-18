@@ -24,10 +24,10 @@ const resources = fetch('/legacy').then(r=>r.json()).then(data=>{
 const legacyMode=()=>$('keys').value.startsWith('anu-')
 function textStyle(node,run,ratio=1){
  Object.assign(node.style,{fontFamily:JSON.stringify(run.font)+', "Nirmala UI", AksharaFallback, "Noto Sans Armenian", "Noto Sans Brahmi", "Noto Sans Ethiopic", "Noto Sans Georgian", "Noto Sans Hebrew", "Noto Sans Khmer", "Noto Sans Lao", "Noto Sans Myanmar", sans-serif',
-  fontSize:run.size*ratio+'px',fontWeight:run.bold?'bold':'normal',
+  fontSize:run.size*ratio*(run.script ? .65 : 1)+'px',fontWeight:run.bold?'bold':'normal',
   fontStyle:run.italic?'italic':'normal',color:run.color,
   letterSpacing:run.tracking?run.tracking/1000+'em':'normal',fontKerning:run.kern||'auto',
-  verticalAlign:run.rise?run.rise*ratio+'px':'baseline',fontVariantCaps:run.caps==='small-caps'?'small-caps':'normal',
+  verticalAlign:((run.rise||0)+run.size*(run.script==='super' ? .35 : run.script==='sub'?-.2:0))*ratio+'px',fontVariantCaps:run.caps==='small-caps'?'small-caps':'normal',
   textTransform:run.caps==='uppercase'?'uppercase':'none',
   textDecoration:[run.underline?'underline':'',run.strike?'line-through':''].join(' ').trim()||'none'})
 }
@@ -73,7 +73,7 @@ function paintStory(body,f,wrapSource=wrapPage(f)){
  paragraphStyle(body,f)
  ensureLanguages(f.text)
  const ratio=f.fitRatio||1
- textStyle(body,f,ratio)
+ textStyle(body,{...f,script:undefined},ratio)
  body.replaceChildren()
  function append(parent,runs){
   for(const r of runs){
@@ -120,7 +120,7 @@ function paintStory(body,f,wrapSource=wrapPage(f)){
   body.append(heading)
   append(body,sliceRuns(f,boundary,f.text.length))
  }else if(f.runs?.length)append(body,f.runs)
- else if(f.rise)append(body,[f])
+ else if(f.rise||f.script)append(body,[f])
  else body.textContent=f.text
  wrapStory(body,f,wrapSource)
  if(!f.tabStop&&f.imported&&f.text.includes('\t')){
