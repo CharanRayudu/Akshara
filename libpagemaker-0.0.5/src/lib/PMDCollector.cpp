@@ -244,8 +244,17 @@ void PMDCollector::paintShape(const OutputShape &shape,
     case STROKE_NORMAL:
       points.insert("draw:stroke", "solid");
       break;
+    case STROKE_CIRCULAR_DOTS:
+    case STROKE_SQUARE_DOTS:
     case STROKE_DASHED:
+    {
+      const bool dash = strokeProps.m_strokeType == STROKE_DASHED;
+      const double weight = strokeProps.m_strokeWidth/5.0;
       points.insert("draw:stroke","dash");
+      points.insert("draw:dots1",1);
+      points.insert("draw:dots1-length",weight*(dash ? 5 : 1),librevenge::RVNG_POINT);
+      points.insert("draw:distance",weight*(dash ? 1.5 : 2),librevenge::RVNG_POINT);
+    }
       break;
     default:
       points.insert("draw:stroke", "solid");
@@ -661,8 +670,17 @@ void PMDCollector::paintShape(const OutputShape &shape,
       case STROKE_NORMAL:
         propList.insert("draw:stroke", "solid");
         break;
+      case STROKE_CIRCULAR_DOTS:
+      case STROKE_SQUARE_DOTS:
       case STROKE_DASHED:
+      {
+        const bool dash = strokeProps.m_strokeType == STROKE_DASHED;
+        const double weight = strokeProps.m_strokeWidth/5.0;
         propList.insert("draw:stroke","dash");
+        propList.insert("draw:dots1",1);
+        propList.insert("draw:dots1-length",weight*(dash ? 5 : 1),librevenge::RVNG_POINT);
+        propList.insert("draw:distance",weight*(dash ? 1.5 : 2),librevenge::RVNG_POINT);
+      }
         break;
       default:
         propList.insert("draw:stroke", "solid");

@@ -328,6 +328,163 @@ const PM = (()=>{
   coords(tr,10,[-width/2,-height/2,width/2,height/2,cx-(width*c-height*s)/2,cy-(width*s+height*c)/2])
   d(tr,22,key);transforms.push(tr);d(shape,28,key)
  }
+ const shapeCodes={line:3,box:4,circle:5,polygon:12}
+ const pens={solid:0,dash:5,dot:7}
+ function coord(b,i,n){check(Math.abs(n*20)<=32767,'Page coordinates too large');w(b,i,n*20)}
+ // PageMaker can represent empty picture frames as standalone outlines.
+ // For decorated stories, put the background before the text record.
+ function frameParts(f){
+  const empty=f.kind==='image'&&!f.src,story=f.kind==='text'
+  if(!empty&&!(story&&(f.strokeWidth||f.fill&&f.fill!=='transparent')))return [f]
+  const box={...f,kind:empty?f.shape||'box':'box',text:'',stroke:f.stroke||'#000000',
+   fill:f.fill||'transparent',strokeWidth:f.strokeWidth??(empty?1:0)}
+  delete box.shape
+  if(empty||!f.text)return [box]
+  return [box,{...f,strokeWidth:0,fill:'transparent'}]
+ }
+ function writeDrawing(f,p,sh,color,put,slot,transforms,allocate){
+  check(Object.hasOwn(shapeCodes,f.kind)&&!f.radius&&!f.wrap&&!f.mask,'Unsupported drawing or wrap')
+  const pattern=f.strokeType||'solid',line=f.kind==='line'
+  check(Object.hasOwn(pens,pattern),'Unsupported stroke')
+  const weight=Math.round((f.strokeWidth??(line?f.h:0))*5)
+  check(weight>=0&&weight<=500&&(!line||weight>0),'Invalid stroke weight')
+  sh[0]=shapeCodes[f.kind];sh[32]=pens[pattern];w(sh,35,weight)
+  d(sh,28,free)
+  if(line){
+   sh[4]=color(f.stroke||f.color)
+   const [a,b]=lineEnds(f)
+   const x=a.x-p.w/2,y=a.y-p.h/2,x2=b.x-p.w/2,y2=b.y-p.h/2
+   w(sh,38,(x2<x?256:0)+(y2<y?1:0))
+   for(const [j,v] of [x,y,x2,y2].entries())coord(sh,40+2*j,v)
+   for(const [j,v] of [Math.min(x,x2),Math.min(y,y2),Math.max(x,x2),Math.max(y,y2)+weight/5].entries())coord(sh,6+2*j,v)
+   w(sh,48,0);sh[51]=0
+   return
+  }
+  writeBounds(sh,f,p,transforms,allocate)
+  sh[4]=f.fill==='transparent'?0:color(f.fill||f.color)
+  sh[38]=f.fill==='transparent'?0:2;sh[224]=100
+  sh[40]=color(f.stroke||'#000000');sh[44]=100
+  if(f.kind==='polygon'){
+   const points=polygonPoints(f),data=new Uint8Array((points.length+1)*4)
+   for(const [j,[x,y]] of [...points,points[0]].entries()){
+    coord(data,4*j,(f.angle?-f.w/2:f.x-p.w/2)+x*f.w/100)
+    coord(data,4*j+2,(f.angle?-f.h/2:f.y-p.h/2)+y*f.h/100)
+   }
+   w(sh,46,slot);w(sh,48,1);w(sh,52,1);sh[56]=3;w(sh,58,1000);w(sh,60,1);w(sh,64,points.length)
+   put(slot,17,points.length+1,data)
+  }
+ }
+ // Rehydrate only drawings whose complete shape record can be reproduced
+ // from our native template. Foreign shapes, groups and split directories
+ // remain untouched in the background publication.
+ function splitDrawings(bytes,pages,requested){
+  const data=stream(bytes),table=records(data),template=record('rect')
+  const read=(at,type,size,leaf=false)=>{
+   if(!leaf&&data[at+1]===1){
+    const off=l(data,at+4),n=u(data,at+2),rows=[]
+    check(off+10*n<=data.length)
+    for(let i=0;i<n;i++){
+     const part=read(off+10*i,type,size,true)
+     check(rows.length+part.length<=65535)
+     rows.push(...part)
+    }
+    return rows
+   }
+   check(at!=null&&data[at+1]===type,'Invalid drawing directory')
+   const n=u(data,at+2),off=l(data,at+4)
+   check(!n||off+n*size<=data.length)
+   return Array.from({length:n},(_,i)=>data.subarray(off+i*size,off+(i+1)*size))
+  }
+  const sheets=read(table[1],5,472),colors=read(table[8],21,210)
+  const pageSlots=sheets.map(row=>u(row,2))
+  check(new Set(pageSlots).size===pageSlots.length,'Shared shape lists')
+  check(sheets.length===pages.length)
+  const transforms=new Map()
+  for(const at of table)if(data[at+1]===40){
+   for(const tr of read(at,40,26))transforms.set(l(tr,22),tr)
+  }
+  function paint(index){
+   const c=colors[index]
+   check(c)
+   const name=new TextDecoder().decode(c.subarray(0,Math.max(0,c.indexOf(0))))
+   const value=({Black:'#000000',Paper:'#ffffff',Red:'#ff0000',Green:'#00ff00',Blue:'#0000ff'})[name]||name
+   return ink(value)
+  }
+  const number=(b,i)=>view(b).getInt16(i,true)/20
+  function decode(sh,p){
+   const kind=Object.keys(shapeCodes).find(k=>shapeCodes[k]===sh[0])
+   const strokeType=Object.keys(pens).find(k=>pens[k]===sh[32])
+   if(!kind||!strokeType)return
+   const line=kind==='line',stroke=paint(sh[line?4:40])
+   const fill=line||sh[38]===0?'transparent':paint(sh[4])
+   const f={...outlineShape(kind,0,0,1,1),fill,stroke,strokeType,strokeWidth:u(sh,35)/5,color:fill==='transparent'?stroke:fill}
+   const key=l(sh,28),tr=transforms.get(key)
+   if(line){
+    const point=k=>({x:number(sh,k)+p.w/2,y:number(sh,k+2)+p.h/2})
+    Object.assign(f,segment(point(40),point(44)))
+   }else{
+    const x=number(sh,6)+p.w/2,y=number(sh,8)+p.h/2
+    const w=number(sh,10)-number(sh,6),h=number(sh,12)-number(sh,8)
+    Object.assign(f,{x,y,w,h})
+    if(key!==free){
+     check(tr&&l(tr,4)===0)
+     f.angle=-view(tr).getInt32(0,true)/1000
+     f.w=number(tr,14)-number(tr,10);f.h=number(tr,16)-number(tr,12)
+     f.x+=(w-f.w)/2;f.y+=(h-f.h)/2
+    }
+    if(kind==='polygon'){
+     const points=read(table[u(sh,46)],17,4)
+     check(points.length>=4&&points.length<=201)
+     const ox=f.angle?-f.w/2:f.x-p.w/2,oy=f.angle?-f.h/2:f.y-p.h/2
+     f.vertices=points.slice(0,-1).map(pt=>[(number(pt,0)-ox)*100/f.w,(number(pt,2)-oy)*100/f.h])
+     check(points[0].every((v,i)=>points.at(-1)[i]===v))
+    }
+   }
+   check(f.w>0&&f.h>0)
+   const copy=template.slice()
+   const mapColor=s=>s===stroke?sh[line?4:40]:sh[4]
+   writeDrawing(f,p,copy,mapColor,()=>{},u(sh,46),[],()=>key)
+   // Bounds can differ by a twip after reversing a rotation.
+   if(!copy.subarray(0,254).every((v,i)=>v===sh[i]||(i>=6&&i<14)))return
+   for(let j=6;j<14;j+=2)check(Math.abs(number(sh,j)-number(copy,j))<.11)
+   return f
+  }
+  const drawings=[]
+  for(const [i,p] of pages.entries()){
+   const at=table[u(sheets[i],2)]
+   if(data[at+1]!==25)continue
+   const list=read(at,25,258)
+   let n=list.length
+   const limit=requested?requested.filter(a=>a.i===i).length:n
+   const found=[]
+   while(n&&found.length<limit){
+    let frame
+    try{frame=decode(list[n-1],p)}catch{break}
+    if(!frame)break
+    found.push({i,frame});n--
+   }
+   if(found.length){
+    w(data,at+2,n)
+    drawings.push(...found.reverse())
+   }
+  }
+  if(requested){
+   check(drawings.length===requested.length,'Missing drawing after PMD save')
+   for(const [j,{i,frame:f}] of drawings.entries()){
+    const expected=requested[j].frame
+    check(i===requested[j].i&&f.kind===expected.kind&&f.strokeType===(expected.strokeType||'solid')&&
+     f.stroke===ink(expected.stroke||(f.kind==='line'?expected.color:'#000000'))&&
+     Math.abs(f.strokeWidth-(expected.strokeWidth??(f.kind==='line'?expected.h:0)))<=.101,'Changed drawing stroke or type')
+    if(f.kind==='line'){
+     const ends=lineEnds(expected)
+     check(lineEnds(f).every((pt,k)=>Math.hypot(pt.x-ends[k].x,pt.y-ends[k].y)<.16),'Line endpoints changed')
+    }else{
+     check(f.fill===(expected.fill??expected.color).toLowerCase()&&['x','y','w','h','angle'].every(k=>Math.abs((f[k]||0)-(expected[k]||0))<.16),'Drawing geometry or fill changed')
+    }
+   }
+  }
+  return drawings.length?{bytes:compound(data),drawings}:null
+ }
  function create(doc,seed){
   check(doc.pages.length&&!doc.masters?.length,'Detach master pages first')
   const {w:width,h:height}=doc.pages[0]
@@ -352,7 +509,6 @@ const PM = (()=>{
    if(!fonts.includes(name))fonts.push(name)
    return fonts.indexOf(name)
   }
-  function coord(b,i,n){check(Math.abs(n*20)<=32767,'Page coordinates too large');w(b,i,n*20)}
   global[0]&=~3
   w(global,46,1) // Open new publications at the first page. Total pages are stored at 48.
   for(const [i,n] of [-width/2,-height/2,width/2,height/2].entries())coord(global,54+2*i,n)
@@ -391,14 +547,13 @@ const PM = (()=>{
    w(pg,2,sid);pages.push(pg)
    for(const f of p.frames){
     check(!f.mask&&!f.radius&&!f.href&&!f.nonprinting&&!f.layer&&(!f.tabStop||f.tabStop===36)&&!f.forceJustify&&!f.hyphenate&&(!f.horizontalScale||f.horizontalScale===100)&&!f.gray&&(f.brightness??100)===100&&(f.contrast??100)===100,'This frame uses features the PMD writer cannot preserve')
-    check(['text','box','circle','line','image'].includes(f.kind)&&!f.wrap,'Unsupported shape or text wrap')
-    check(!f.strokeType||f.strokeType==='solid','Dashed and dotted strokes cannot be represented in this PMD')
+    check((['text','image'].includes(f.kind)||Object.hasOwn(shapeCodes,f.kind))&&!f.wrap,'Unsupported shape or text wrap')
     const text=f.kind==='text',line=f.kind==='line'
     const sh=record(text?'shape':'rect')
     sh[0]=text?1:line?3:f.kind==='circle'?5:4
     for(const [i,v] of [f.x-width/2,f.y-height/2,f.x+f.w-width/2,f.y+(line?0:f.h)-height/2].entries())coord(sh,6+i*2,v)
     d(sh,28,free);d(sh,254,allocate(25))
-    if(f.angle&&!line)writeBounds(sh,f,p,transforms,allocate)
+    if(f.angle&&(text||f.kind==='image'))writeBounds(sh,f,p,transforms,allocate)
     if(text){
      writeStory(f,sh,allocate(26),table.length,put,font,color,seed,blocks,l(pg,468),allocate(27))
     }else if(f.kind==='image'){
@@ -416,19 +571,7 @@ const PM = (()=>{
       put(table.length,1,n,join([sub,pixels]))
       table.at(-1)[10]=3;table.at(-1)[11]=14
      }
-    }else if(line){
-     sh[4]=color(f.stroke||f.color)
-     const pen=Math.round((f.strokeWidth??f.h)*5)
-     w(sh,35,pen);w(sh,38,0)
-     const rad=(f.angle||0)*Math.PI/180
-     const x=f.x-width/2,y=f.y-height/2,x2=x+f.w*Math.cos(rad),y2=y+f.w*Math.sin(rad)
-     for(const [j,v] of [x,y,x2,y2].entries())coord(sh,40+2*j,v)
-     for(const [j,v] of [Math.min(x,x2),Math.min(y,y2),Math.max(x,x2),Math.max(y,y2)+pen/5].entries())coord(sh,6+2*j,v)
-     w(sh,48,0);sh[51]=0
-    }else{
-     sh[4]=color(f.fill&&f.fill!=='transparent'?f.fill:f.color);sh[38]=f.fill==='transparent'?0:2;sh[224]=100
-     sh[40]=color(f.stroke||'#000000');w(sh,35,(f.strokeWidth||0)*5);sh[44]=100
-    }
+    }else writeDrawing(f,p,sh,color,put,table.length,transforms,allocate)
     if(f.pasteboard)boardShapes.push(sh);else shapes.push(sh)
    }
    put(sid,25,shapes.length,join(shapes))
@@ -506,10 +649,12 @@ const PM = (()=>{
    check(!f.wrap&&!f.chain&&!f.mask&&!f.nonprinting&&!f.layer&&!f.href&&!f.pasteboard&&
     (!f.horizontalScale||f.horizontalScale===100)&&(!f.tabStop||f.tabStop===36),'Unsupported added frame properties')
    if(!groups.has(sid))groups.set(sid,rows(sid,25,258))
-   const shape=record('shape')
-   writeBounds(shape,f,page,transforms,allocate)
+   const shape=record(f.kind==='text'?'shape':'rect')
    d(shape,254,allocate(25))
-   writeStory(f,shape,allocate(26),table.length,put,font,color,true,blocks,l(pages[i],468),allocate(27))
+   if(f.kind==='text'){
+    writeBounds(shape,f,page,transforms,allocate)
+    writeStory(f,shape,allocate(26),table.length,put,font,color,true,blocks,l(pages[i],468),allocate(27))
+   }else writeDrawing(f,page,shape,color,put,table.length,transforms,allocate)
    groups.get(sid).push(shape)
   }
   if(transforms.length!==previous){
@@ -886,7 +1031,7 @@ const PM = (()=>{
    }
    const master=masterPage(doc.pages[i])
    if(master){check(!master.art,'Imported master artwork');p.frames.unshift(...master.frames)}
-   p.frames=p.frames.filter(f=>f.kind!=='text'||f.text||f.strokeWidth||f.fill&&f.fill!=='transparent')
+   p.frames=p.frames.flatMap(frameParts).filter(f=>f.kind!=='text'||f.text)
    for(const f of p.frames){
     if(f.kind==='text')convertTelugu(f)
     if(f.kind==='image')await raster(f)
@@ -903,7 +1048,7 @@ const PM = (()=>{
    if(i)page.frames=page.frames.filter(f=>!f.pasteboard)
    check(Math.abs(page.w-p.w)<.15&&Math.abs(page.h-p.h)<.15&&frames.length===page.frames.length,'Page geometry did not round trip')
    const artwork=new DOMParser().parseFromString(page.art,'image/svg+xml')
-   check(artwork.querySelectorAll('polygon,polyline,ellipse,line,path').length>=p.frames.filter(f=>['line','box','circle'].includes(f.kind)).length,'Missing graphic on re-import')
+   check(artwork.querySelectorAll('polygon,polyline,ellipse,line,path').length>=p.frames.filter(f=>Object.hasOwn(shapeCodes,f.kind)).length,'Missing graphic on re-import')
    const pictures=p.frames.filter(f=>f.kind==='image')
    if(pictures.length)check((page.art.match(/data:image\/png;base64/g)||[]).length===pictures.length,'Picture could not be reopened')
    for(const [j,f] of frames.entries()){
@@ -922,5 +1067,5 @@ const PM = (()=>{
   }
   return bytes
  }
- return {appendFrames,convertTelugu,anuTelugu,portableSeed,create,exportNew,revise,stream,decodeRaster}
+ return {frameParts,splitDrawings,appendFrames,convertTelugu,anuTelugu,portableSeed,create,exportNew,revise,stream,decodeRaster}
 })()

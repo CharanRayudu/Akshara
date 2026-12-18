@@ -56,7 +56,7 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
         print('Native Ctrl+S, backup, recent-file reload and blocked unsafe overwrite passed')
         assert tab.locator('header .commandIcon').count()==29
         ev("menus.Help.find(entry=>entry[0]==='About Akshara')[1]()")
-        assert '0.7.8' in tab.inner_text('#contents h2')
+        assert '0.7.9' in tab.inner_text('#contents h2')
         ev("$('popup').close()")
         x,y=ev("()=>{let r=$('sheet').getBoundingClientRect();return [r.left+75,r.top+75]}")
         tab.mouse.move(x,y)
@@ -313,6 +313,32 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
                  last.frames.filter(f=>f.pasteboard).length===4&&doc.pages[16].frames.some(f=>f.text.includes('ROUTE Map A'))
             }""")
             print('Added tilted two-line Telugu frame, stable Enter position, Ctrl+S, reload and pasteboard passed')
+            ev("""change(()=>{
+                const f=frame('text',140,690,245,60,'',18,'#000000')
+                putRuns(f,[{...styleOf(f),text:'(ల+చ)'},{...styleOf(f),text:'2',script:'super'}])
+                doc.pages[40].frames.push(f,
+                    {...outlineShape('box',120,90,220,100),angle:8},
+                    {...outlineShape('line',130,240,210,1),angle:-3,strokeType:'dash'},
+                    {...outlineShape('line',340,120,230,1),angle:77,strokeType:'dot'},
+                    outlineShape('polygon',225,520,80,85),
+                    {...outlineShape('circle',120,310,120,60),angle:-12})
+            })""")
+            for attempt in range(2):
+                if attempt:
+                    ev("change(()=>doc.pages[40].frames.find(f=>f.kind==='polygon').angle=21)")
+                kb.press('Control+s')
+                for _ in range(600):
+                    if ev("!savingPMD"):break
+                    tab.wait_for_timeout(100)
+                assert not ev("dirty"),ev("$('contents').textContent")
+                ev("async()=>await openNative('/startup')")
+                assert ev("""()=>{const fs=doc.pages[40].frames
+                    return doc.pages.length===41&&fs.filter(f=>f.pasteboard).length===4&&
+                        fs.some(f=>f.kind==='line'&&f.strokeType==='dot')&&fs.some(f=>f.kind==='line'&&f.strokeType==='dash')&&
+                        fs.some(f=>f.kind==='circle'&&f.angle===-12)&&fs.some(f=>f.kind==='box'&&f.angle===8)&&
+                        fs.some(f=>f.text.endsWith(')2')&&runsOf(f).at(-1).script==='super')}""")
+            assert ev("doc.pages[40].frames.some(f=>f.kind==='polygon'&&f.angle===21)")
+            print('Page 41 mixed Telugu superscript, polygon, ellipse, box and patterned lines passed two desktop saves')
         ev('dirty=false')
     finally:
         if proc.poll() is None:

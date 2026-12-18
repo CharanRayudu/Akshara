@@ -114,6 +114,7 @@ function paragraphStyle(body,f){
  body.lang=f.lang||'en'
 }
 function polygonPoints(f){
+ if(f.vertices)return f.vertices
  if(!f.sides)return [[25,0],[75,0],[100,50],[75,100],[25,100],[0,50]]
  const n=Math.min(100,Math.max(3,f.sides))*(f.star?2:1)
  return Array.from({length:n},(_,i)=>{
@@ -351,7 +352,7 @@ function configureMenus(m){
  branch('Arrange',arrangeMenu),old.Element[7],old.Element[2],...old.Element.slice(0,2),
  ['Lock Position',()=>modify({locked:true})],['Unlock',()=>modify({locked:false})],['Mask',()=>maskSelection()],['Unmask',()=>maskSelection(true)],
  branch('Image',[['Image Control…',imagePanel],old.Element[9]]),
- ['Polygon Settings…',()=>{const f=current();if(f?.kind!=='polygon'&&f?.shape!=='polygon')return note('Select a polygon');values('Polygon Settings',[['sides','Sides',f.sides||6,3,100],['star','Star inset (%)',f.star||0,0,95]],o=>{modify(o)})}],
+ ['Polygon Settings…',()=>{const f=current();if(f?.kind!=='polygon'&&f?.shape!=='polygon')return note('Select a polygon');values('Polygon Settings',[['sides','Sides',f.sides||6,3,100],['star','Star inset (%)',f.star||0,0,95]],o=>{modify({...o,vertices:undefined})})}],
  ['Rounded Corners…',()=>{if(!current())return note('Select a rectangle');values('Rounded Corners',[['radius','Radius (pt)',current().radius||0,0,1000]],o=>{modify(o)})}],
  ['Link Info…',()=>dialog('Link Info',current()?.fileName||'No source filename for this object')],
  ['Non-Printing',()=>modify({nonprinting:!current()?.nonprinting})],['Remove Transformation',()=>modify({angle:0,crop:null,horizontalScale:100})],

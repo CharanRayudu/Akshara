@@ -23,7 +23,7 @@ shows length in points and angle in degrees. A green marker indicates a nearby
 endpoint. Hold Alt to skip snapping. Use Constrained Line or hold Shift for
 45-degree steps. Escape cancels a preview. Use Pointer to drag either endpoint
 around the other, or drag the stroke to move it. Ctrl+C and Ctrl+V copy its
-color, thickness and pattern. PMD export currently accepts solid strokes only.
+color, thickness and pattern. Native PMD export supports solid, dashed and dotted strokes.
 
 New rectangles and ellipses have a transparent interior and a black outline.
 Select the outline to move it. Drag any of the four ellipse handles to change
@@ -165,8 +165,13 @@ when the existing font and ink tables can represent the changes. Akshara
 writes both paragraph alignment and cached line positions. Line lengths
 depend on local font metrics and may change after PageMaker recomposes text.
 
-On existing PMD pages, use the Text tool to add plain text boxes. Akshara
-checks the added text, formatting and placement after rereading the PMD.
+On existing pages, add text, lines, rectangles, ellipses or polygons. Akshara
+checks added drawings, text, formatting and placement before writing. Matching
+native drawings at the end of a page's object list reopen with editable
+handles. Other artwork stays in the background. Empty picture frames save
+as outlines. An outlined text frame may reopen as separate text and border.
+Filled text backgrounds, placed images on imported pages and some layered
+or wrapped drawings may still prevent saving.
 Adding pages, deleting imported frames or editing linked stories may still
 prevent saving. Keep a copy before switching between editors.
 Groups, links and masters can flatten. Advanced effects, arbitrary Unicode,

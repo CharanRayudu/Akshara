@@ -23,9 +23,9 @@ function framePaint(node,body,f,interactive=false){
  path.setAttribute('fill','none')
  path.setAttribute('stroke',f.stroke||(line?f.color:'#000000'))
  path.setAttribute('stroke-width',width)
- if(f.strokeType==='dash')path.setAttribute('stroke-dasharray',width*4+' '+width*2)
+ if(f.strokeType==='dash')path.setAttribute('stroke-dasharray',width*5+' '+width*1.5)
  if(f.strokeType==='dot'){
-  path.setAttribute('stroke-dasharray','0 '+width*2.5)
+  path.setAttribute('stroke-dasharray','0 '+width*3)
   path.setAttribute('stroke-linecap','round')
  }
  svg.append(path);node.append(svg)
@@ -271,13 +271,34 @@ async function checkedPMD(strict=!!sourcePMD&&doc.pages.some(p=>p.art)){
   return PM.exportNew()
  }
 }
-async function reviseSource({file,original}){
+async function reviseSource({file,original,unmodified,snapshot}){
+ if(unmodified&&JSON.stringify(doc)===JSON.stringify(snapshot))
+  return new Uint8Array(await unmodified.arrayBuffer())
  const wanted=structuredClone(doc),additions=[]
+ // Keep the unmodified native shape directory for text-only edits, including
+ // single-byte corrections. Never repack a drawing just because it was opened.
+ if(snapshot&&wanted.pages.length===snapshot.pages.length&&wanted.pages.every((p,i)=>{
+  const n=original.pages[i].frames.length
+  return p.frames.length===snapshot.pages[i].frames.length&&
+   JSON.stringify(p.frames.slice(n))===JSON.stringify(snapshot.pages[i].frames.slice(n))
+ })){
+  const {next}=await readPublication(unmodified)
+  for(const [i,p] of wanted.pages.entries()){
+   p.frames.length=original.pages[i].frames.length
+   p.art=next.pages[i].art
+   p.emptyImport=next.pages[i].emptyImport
+  }
+  return reviseExisting(unmodified,next,wanted)
+ }
  for(const [i,p] of wanted.pages.entries()){
   const page=original.pages[i]
   if(!page||p.frames.length<=page.frames.length)continue
-  for(const frame of p.frames.splice(page.frames.length)){
-   if(frame.kind!=='text'||frame.imported||frame.pasteboard)throw Error('Page '+(i+1)+': only new text frames can be appended here.')
+  const extra=p.frames.splice(page.frames.length)
+  if(extra.some(f=>f.kind==='text'&&f.text&&f.fill&&f.fill!=='transparent'))
+   throw Error('A filled background would cover the appended text. Use a transparent text frame.')
+  for(const frame of extra.flatMap(PM.frameParts)){
+   if(frame.imported||frame.pasteboard)throw Error('Page '+(i+1)+': cannot append a linked original or pasteboard item.')
+   if(frame.kind!=='text'){additions.push({i,frame});continue}
    if(!frame.text&&!frame.fill&&!frame.strokeWidth)continue
    PM.convertTelugu(frame)
    additions.push({i,frame})
@@ -285,10 +306,21 @@ async function reviseSource({file,original}){
  }
  const bytes=await reviseExisting(file,original,wanted)
  if(!additions.length)return bytes
- const result=PM.appendFrames(bytes,wanted,additions)
- const {next}=await readPublication(new File([result],file.name))
+ const drawings=additions.filter(a=>a.frame.kind!=='text')
+ const result=PM.appendFrames(bytes,wanted,[...additions.filter(a=>a.frame.kind==='text'),...drawings])
+ const split=drawings.length?PM.splitDrawings(result,wanted.pages,drawings):null
+ const {next}=await readPublication(new File([split?.bytes||result],file.name))
+ if(split){
+  const full=await readPublication(new File([result],file.name))
+  if(full.next.pages.length!==next.pages.length)throw Error('Page count changed after adding drawings.')
+  const count=p=>new DOMParser().parseFromString(p.art||'<svg/>','image/svg+xml').querySelectorAll('polygon,polyline,ellipse,line,path').length
+  for(const i of new Set(drawings.map(a=>a.i))){
+   if(count(full.next.pages[i])-count(next.pages[i])!==drawings.filter(a=>a.i===i).length)
+    throw Error('Page '+(i+1)+': missing artwork on re-import.')
+  }
+ }
  for(const [i,p] of next.pages.entries()){
-  const added=additions.filter(a=>a.i===i)
+  const added=additions.filter(a=>a.i===i&&a.frame.kind==='text')
   if(!added.length)continue
   const count=wanted.pages[i].frames.filter(f=>!f.pasteboard).length
   const frames=p.frames.splice(count,added.length)

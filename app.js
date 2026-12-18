@@ -432,10 +432,29 @@ async function openPublication(file,token=null){
   if(file.size>128*1024*1024)throw Error('PMD files must be 128 MB or smaller')
   file=new File([await file.arrayBuffer()],file.name,{lastModified:file.lastModified})
  }
- const {next,fitted}=await readPublication(file)
+ const openedFile=file
+ let {next,fitted}=await readPublication(file)
+ // Only separate recognized native drawings on a private working copy.
+ // Keep the rest of the page as its original PageMaker records.
+ let split
+ if(/\.pmd$/i.test(file.name)){
+  try{split=PM.splitDrawings(new Uint8Array(await file.arrayBuffer()),next.pages)}
+  catch{ /* Unsupported layouts retain the complete native artwork. */ }
+  if(split){
+   const base=new File([split.bytes],file.name)
+   const plain=await readPublication(base)
+   if(plain.next.pages.length!==next.pages.length)throw Error('Inconsistent drawing page count')
+   file=base;next=plain.next;fitted=plain.fitted
+  }
+ }
  const origin=/\.pmd$/i.test(file.name)?{file,original:structuredClone(next)}:null
- newTab(next,true);sourcePMD=origin;destination=token;file.nativeToken=token
- rememberFile(file);lastSaved=structuredClone(next);savedOwner=doc
+ if(split){
+  for(const {i,frame} of split.drawings)next.pages[i].frames.push(frame)
+  origin.unmodified=openedFile
+  origin.snapshot=structuredClone(next)
+ }
+ newTab(next,true);sourcePMD=origin;destination=token;openedFile.nativeToken=token
+ rememberFile(openedFile);lastSaved=structuredClone(next);savedOwner=doc
  dirty=false;paintTabs()
  const empty=doc.pages.flatMap((p,i)=>p.emptyImport&&!p.frames.some(f=>!f.pasteboard)?[i+1]:[])
  const summary=/\.akshara$/i.test(file.name)?'Publication opened':'PMD imported · '+fitted+' frames resized to fit'

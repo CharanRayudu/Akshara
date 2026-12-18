@@ -32,7 +32,7 @@ with sync_playwright() as pw:
     tab.click('.publicationSettings button')
     assert ev("current().fill==='#23cc75'&&current().strokeWidth===3")
     ev('prepare()')
-    assert tab.locator('#output .frameStroke rect').first.get_attribute('stroke-dasharray')=='12 6'
+    assert tab.locator('#output .frameStroke rect').first.get_attribute('stroke-dasharray')=='15 4.5'
     ev("""()=>{doc.pages=[blank(),blank()];index=sel=0;
         page().frames=[frame('text',20,20,140,55,'alpha bravo hello world second line flowing over',14)]
         doc.pages[1].frames=[frame('text',20,20,210,110,'',14)]
