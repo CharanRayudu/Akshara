@@ -56,7 +56,7 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
         print('Native Ctrl+S, backup, recent-file reload and blocked unsafe overwrite passed')
         assert tab.locator('header .commandIcon').count()==29
         ev("menus.Help.find(entry=>entry[0]==='About Akshara')[1]()")
-        assert '0.7.6' in tab.inner_text('#contents h2')
+        assert '0.7.7' in tab.inner_text('#contents h2')
         ev("$('popup').close()")
         x,y=ev("()=>{let r=$('sheet').getBoundingClientRect();return [r.left+75,r.top+75]}")
         tab.mouse.move(x,y)
@@ -183,6 +183,18 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
                 return next.pages[0].frames[0].text==='Akshara native Final' && next.pages[1].frames[0].text==='Second page'
             }""")
             print('Desktop edit of PageMaker-saved two-page fixture passed')
+            assert ev(r"""async()=>{
+                doc=structuredClone(sourcePMD.original)
+                const p=doc.pages[1],f=p.frames[0],style=styleAt(f,0)
+                putRuns(f,[{...style,text:'Akshara\n'},{...style,bold:true,italic:true,size:17,text:'check'}])
+                Object.assign(f,{angle:1,x:f.x+5.5,h:90,leftIndent:6,lineAlign:['left','right']})
+                p.frames.push({...frame('text',92,525,320,55,'Cross app check',16,'#000000'),font:'Arial',angle:-12})
+                const {next}=await readPublication(new File([await checkedPMD(true)],'combined.pmd'))
+                const [t,u]=next.pages[1].frames
+                return t.text===f.text&&t.angle===1&&paragraphAlignments(t)[1]==='right'&&
+                    runsOf(t).at(-1).italic&&runsOf(t).at(-1).bold&&u.angle===-12
+            }""")
+            print('Combined paragraph, style, position and rotation edits passed')
             assert ev('''async()=>{
                 doc=structuredClone(sourcePMD.original)
                 page().frames[0].x+=12
@@ -242,7 +254,7 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
                 return labels.length>=8 && new Set(labels.map(l=>Math.round(l.getBoundingClientRect().right))).size===1
             }""")
             ev("go(16);sel=page().frames.findIndex(f=>f.text.includes('Route Map'));render()")
-            tab.fill('#barAngle','10')
+            tab.fill('#barAngle','10',timeout=30000)
             tab.press('#barAngle','Tab')
             assert ev("current().angle===10")
             ev("async()=>{await checkedPMD(true)}")

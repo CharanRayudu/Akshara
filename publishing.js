@@ -304,10 +304,12 @@ async function reviseExisting(file,original,wanted){
  let fail='Unsupported change to publication structure.'
  const processed=new Set()
  for(const [i,p] of trial.pages.entries())for(const [j,f] of p.frames.entries()){
-  const after=wanted.pages[i]?.frames[j],to=after?.text
+  const after=wanted.pages[i]?.frames[j]
   if(!after)throw Error('Page '+(i+1)+': removing frames is not yet supported.')
   if(f.kind!=='text'||processed.has(f))continue
   processed.add(f)
+  if(after.kind==='text'&&after.text!==f.text)PM.convertTelugu(after)
+  const to=after.text
   const source={page:i,pages:trial.pages.length,x:f.x-p.w/2,y:f.y-p.h/2,w:f.w,h:f.h,angle:f.angle}
   const geometry=['x','y','w','h','angle']
   fail='Page '+(i+1)+', frame '+(j+1)+': unsupported edit to an imported frame.'
@@ -319,6 +321,34 @@ async function reviseExisting(file,original,wanted){
    }
    changes.push({f,before:f.text,to:f.text,frame:{...after,text:f.text},geometry:p,source})
    for(const key of geometry)if(after[key]!=null)f[key]=after[key];else delete f[key]
+  }
+  // Changing the number of paragraphs, formatting runs or indents needs a
+  // coordinated update to all six story records. Keep the byte patch path for
+  // simple equal-length corrections, including recovered table cells.
+  const shapeOfRuns=t=>runsOf(t).map(r=>[r.font,r.size,r.color,!!r.bold,!!r.italic,!!r.underline])
+  const indents=['leftIndent','firstLine','rightIndent']
+  const breaks=t=>t.split('\n').map(s=>s.length)
+  // The editor merges adjacent identical runs during typing. Compare
+  // against that same normalization before rebuilding native paragraphs.
+  const prior={...f}
+  if(f.text!==to&&f.text.length===to?.length)updateStoryText(prior,to)
+  const currentRuns=runsOf(after)
+  const runsChanged=JSON.stringify(shapeOfRuns(prior))!==JSON.stringify(shapeOfRuns(after))||
+   (f.text.length===to?.length&&runsOf(prior).some((r,n)=>r.text.length!==currentRuns[n]?.text.length))
+  const paragraphEdit=f.text.includes('\n')||to?.includes('\n')
+  const alignmentEdited=paragraphAlignments(f).join()!==paragraphAlignments(after).join()
+  const rebuild=indents.some(k=>(f[k]||0)!==(after[k]||0))||runsChanged||
+    (paragraphEdit&&JSON.stringify(breaks(f.text))!==JSON.stringify(breaks(to||'')))||
+    (alignmentEdited&&f.text!==to)
+  if(rebuild&&!f.cell&&!f.pasteboard&&to&&after.kind==='text'){
+   changes.push({f,before:f.text,to,frame:after,source,rebuild:true})
+   putRuns(f,runsOf(after))
+   f.lineAlign=paragraphAlignments(after)
+   for(const k of indents){
+    if(!after[k]){delete f[k];delete after[k]}
+    else f[k]=after[k]=Math.round(after[k]*20)/20
+   }
+   continue
   }
   if(f.text===to){
    const frame=wanted.pages[i].frames[j]
@@ -338,7 +368,7 @@ async function reviseExisting(file,original,wanted){
   if(before.length===to.length)updateStoryText(f,to)
   else{f.text=to;if(wanted.pages[i].frames[j].runs)f.runs=structuredClone(wanted.pages[i].frames[j].runs);else delete f.runs}
  }
- const alignment=changes.some(c=>c.alignOnly||c.before.length!==c.to.length)
+ const alignment=changes.some(c=>c.rebuild||c.alignOnly||c.before.length!==c.to.length)
  if(comparable(trial,alignment)!==comparable(wanted,alignment)){
   for(const [i,p] of trial.pages.entries())for(const [j,f] of p.frames.entries()){
    const other=wanted.pages[i]?.frames[j]
@@ -365,7 +395,9 @@ async function reviseExisting(file,original,wanted){
    // Compare before rounding. PMD coordinates are stored in 1/20 point units.
    for(const k of ['x','y','w','h']){
     if(Math.abs(frame[k]-c.frame[k])>.06)throw Error('Frame bounds changed during save.')
-    frame[k]=c.frame[k]
+    // Keep the representable value for the second verification after
+    // appending more frames. 'wanted' is a private save snapshot.
+    wanted.pages[i].frames[j][k]=frame[k]
    }
   }
   if(comparable(check.next,alignment)!==comparable(wanted,alignment))throw Error('The revised PMD did not pass verification. The file was left unchanged.')

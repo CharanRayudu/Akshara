@@ -202,24 +202,37 @@ const PM = (()=>{
  }
  // Native cached lines count encoded characters, including hard returns.
  // Break at word boundaries first and only split a long word if it cannot fit.
+ function linePosition(f,alignment,first,width){
+  const left=(f.leftIndent||0)+(first?f.firstLine||0:0)
+  const available=f.w-left-(f.rightIndent||0)
+  const space=Math.max(0,available-width)
+  return {available:Math.max(1,available),offset:left+(alignment==='right'?space:alignment==='center'?space/2:0)}
+ }
  function layoutLines(f,template){
   const ctx=document.createElement('canvas').getContext('2d'),result=[]
-  let width=0,em=0,count=0
+  const alignments=paragraphAlignments(f)
+  let width=0,em=0,count=0,paragraph=0,first=true
+  let limit=linePosition(f,alignments[0],first,0).available
   function flush(flags){
    const line=template.slice(),advance=Math.round(20*em*(f.leading||1.2))
    w(line,0,count);w(line,2,flags);w(line,6,advance);w(line,8,em*16)
    w(line,12,Math.min(65535,width*20));w(line,14,f.w*20)
+   const {offset}=linePosition(f,alignments[paragraph],first,width)
+   w(line,10,offset*20)
    result.push(line);width=em=count=0
+   first=flags===82
+   if(first)paragraph++
+   limit=linePosition(f,alignments[paragraph],first,0).available
   }
   for(const r of runsOf(f)){
    ctx.font=(r.italic?'italic ':'')+(r.bold?'bold ':'')+r.size+'px '+JSON.stringify(r.font)
    for(const [token] of r.text.matchAll(/\n|[^\s]+[ \t]*|[ \t]+|./gu)){
     if(token==='\n'){em=Math.max(em,r.size);count++;flush(82);continue}
     const extent=ctx.measureText(token).width
-    if(count&&width+extent>f.w)flush(50)
-    for(const piece of extent<=f.w?[token]:token){
+    if(count&&width+extent>limit)flush(50)
+    for(const piece of extent<=limit?[token]:token){
      const advance=piece===token?extent:ctx.measureText(piece).width
-     if(count&&width+advance>f.w)flush(50)
+     if(count&&width+advance>limit)flush(50)
      width+=advance;em=Math.max(em,r.size);count+=piece.length
     }
    }
@@ -227,12 +240,45 @@ const PM = (()=>{
   if(count)flush(64)
   return result
  }
- function writeStory(f,sh,id,start,put,font,color,seed,blocks){
+ // A native record ID is scoped to a class, independent of the directory
+ // index. Each 14-byte class entry ends with the next unallocated ID.
+ function recordIds(base,table){
+  const directory=l(base,86),classes=base[42]
+  check(directory>=154&&classes>40&&directory+14*classes<=base.length,'Missing native record counters')
+  const counters=new Map()
+  for(const [type,size] of [[5,472],[25,258],[26,36],[27,24],[40,26]]){
+   const at=directory+14*type
+   check(u(base,at+4)===size,'Unexpected native record length')
+   counters.set(type,at+10)
+   let next=Math.max(1,l(base,at+10))
+   function scan(r){
+    if(r[1]!==type)return
+    const start=l(r,4),count=u(r,2)
+    check(start+count*size<=base.length,'Truncated native record list')
+    for(let i=1;i<=count;i++)next=Math.max(next,l(base,start+i*size-4)+1)
+   }
+   for(const r of table){
+    if(r[1]===1&&r[11]===type){
+     for(let i=0;i<u(r,2);i++)scan(base.subarray(l(r,4)+10*i))
+    }else scan(r)
+   }
+   check(next<free,'Record identifiers exhausted')
+   d(base,at+10,next)
+  }
+  return type=>{
+   const at=counters.get(type),id=l(base,at)
+   check(id<free-1,'Record identifiers exhausted')
+   d(base,at,id+1)
+   return id
+  }
+ }
+ function writeStory(f,sh,id,start,put,font,color,seed,blocks,pageId=1,frameId=1){
   check(!f.strokeWidth&&(!f.fill||f.fill==='transparent'),'Text frame border or fill cannot be represented in this PMD')
   const bytes=encodeText(f),block=record('block')
   blocks.push(block);d(sh,32,id);d(block,32,id)
   for(let j=0;j<6;j++)w(block,j*2,start+j)
-  const props=record('props'),lines=record('lines')
+  const props=record('props').slice(0,24),lines=record('lines')
+  d(sh,36,frameId);d(props,20,frameId);d(props,6,pageId)
   w(props,0,bytes.length);w(props,10,f.w*20);w(lines,14,f.w*20)
   const lineRecords=layoutLines(f,lines)
   const height=lineRecords.reduce((h,line)=>h+u(line,6),0)
@@ -261,7 +307,7 @@ const PM = (()=>{
  }
  // PMD stores the rotated bounding rectangle in the shape and the original
  // dimensions plus the transformed upper-left corner in a 26-byte XFORM.
- function writeBounds(shape,frame,page,transforms){
+ function writeBounds(shape,frame,page,transforms,allocate){
   const angle=Math.round((frame.angle||0)*1000),r=angle*Math.PI/180000
   const c=Math.cos(r),s=Math.sin(r)
   const width=Math.round(frame.w*20),height=Math.round(frame.h*20)
@@ -276,7 +322,7 @@ const PM = (()=>{
   }
   coords(shape,6,[cx-dx,cy-dy,cx+dx,cy+dy])
   if(!angle){d(shape,28,free);return}
-  const tr=new Uint8Array(26),key=transforms.reduce((a,t)=>Math.max(a,l(t,22)),0)+1
+  const tr=new Uint8Array(26),key=allocate(40)
   check(key<free&&transforms.length<65535,'Transform directory full')
   d(tr,0,-angle)
   coords(tr,10,[-width/2,-height/2,width/2,height/2,cx-(width*c-height*s)/2,cy-(width*s+height*c)/2])
@@ -331,13 +377,14 @@ const PM = (()=>{
   if(!seed)for(const [i,type] of [0,0,0,0,16,37,25,20,21,48,25,42,40,7,46,49,6,47,25,25].entries())if(type)put(i,type,0,new Uint8Array())
   color('#ffffff');color('#000000');font('Arial')
   const boardShapes=[],transforms=[]
-  let objectId=0
+  const serial={}
+  const allocate=seed?recordIds(base,table):type=>serial[type]=(serial[type]||0)+1
   for(const p of doc.pages){
    check(!p.art&&p.w===width&&p.h===height,'Imported artwork or mixed page sizes cannot be represented in this PMD')
    const pg=seed?part(1,472):record('page'),sid=table.length,shapes=[]
    table.push(new Uint8Array(16))
    if(seed){
-    d(pg,468,pages.length+1)
+    d(pg,468,allocate(5))
     pg.fill(0,8,16)
     guides(pg,448,p,true)
    }
@@ -350,10 +397,10 @@ const PM = (()=>{
     const sh=record(text?'shape':'rect')
     sh[0]=text?1:line?3:f.kind==='circle'?5:4
     for(const [i,v] of [f.x-width/2,f.y-height/2,f.x+f.w-width/2,f.y+(line?0:f.h)-height/2].entries())coord(sh,6+i*2,v)
-    d(sh,28,free);d(sh,254,++objectId)
-    if(f.angle&&!line)writeBounds(sh,f,p,transforms)
+    d(sh,28,free);d(sh,254,allocate(25))
+    if(f.angle&&!line)writeBounds(sh,f,p,transforms,allocate)
     if(text){
-     writeStory(f,sh,blocks.length+1,table.length,put,font,color,seed,blocks)
+     writeStory(f,sh,allocate(26),table.length,put,font,color,seed,blocks,l(pg,468),allocate(27))
     }else if(f.kind==='image'){
      const {header,pixels}=f.bitmap
      sh[0]=6;w(sh,48,table.length)
@@ -450,10 +497,7 @@ const PM = (()=>{
    a.set(s.slice(1).match(/../g).map(v=>parseInt(v,16)),38)
    return colors.push(a)-1
   }
-  let story=blocks.reduce((n,a)=>Math.max(n,l(a,32)),0),object=0
-  for(const [j,r] of table.entries())if(r[1]===25||r[1]===1&&r[11]===25){
-   for(const shape of rows(j,25,258))object=Math.max(object,l(shape,254))
-  }
+  const allocate=recordIds(base,table)
   const slot=table.findIndex(r=>r[1]===40||r[1]===1&&r[11]===40)
   const transforms=slot<0?[]:rows(slot,40,26),previous=transforms.length
   const groups=new Map()
@@ -463,10 +507,9 @@ const PM = (()=>{
     (!f.horizontalScale||f.horizontalScale===100)&&(!f.tabStop||f.tabStop===36),'Unsupported added frame properties')
    if(!groups.has(sid))groups.set(sid,rows(sid,25,258))
    const shape=record('shape')
-   writeBounds(shape,f,page,transforms)
-   check(story<0xfffffffe&&object<0xfffffffe,'No free frame identifiers')
-   d(shape,254,++object)
-   writeStory(f,shape,++story,table.length,put,font,color,true,blocks)
+   writeBounds(shape,f,page,transforms,allocate)
+   d(shape,254,allocate(25))
+   writeStory(f,shape,allocate(26),table.length,put,font,color,true,blocks,l(pages[i],468),allocate(27))
    groups.get(sid).push(shape)
   }
   if(transforms.length!==previous){
@@ -548,7 +591,7 @@ const PM = (()=>{
   let transformsChanged=false
   // Match against the unedited stream, including when a text patch and a
   // geometry update refer to the same original frame.
-  const initial=base.slice()
+  const initial=base.slice(),allocate=recordIds(base,table)
   // Repeated labels can live in identical boxes on different pages. Match
   // the native page first, then compare the original (possibly tilted) bounds.
   const pages=entries(5,472)
@@ -564,7 +607,7 @@ const PM = (()=>{
    }else add(r)
    return addresses
   }
-  for(const {before,frame,alignOnly,geometry,source} of [...changes].sort((a,b)=>Number(!!b.geometry)-Number(!!a.geometry))){
+  for(const {before,frame,alignOnly,geometry,source,rebuild} of [...changes].sort((a,b)=>Number(!!b.geometry)-Number(!!a.geometry))){
    const pattern=raw(before),replacement=encodeText(frame)
    const hits=table.flatMap((r,i)=>r[1]===13&&u(r,2)===pattern.length&&pattern.every((v,k)=>initial[l(r,4)+k]===v)?[i]:[])
    let candidates=blocks.filter(off=>hits.includes(u(base,off+4)))
@@ -591,12 +634,73 @@ const PM = (()=>{
      check([0,free].includes(oldId),'Transformed frame')
      check(Math.abs(view(base).getInt16(at+6,true)/20-source.x)<.06&&Math.abs(view(base).getInt16(at+8,true)/20-source.y)<.06,'Spread or grouped coordinates')
     }
-    writeBounds(base.subarray(at,at+258),frame,geometry,transforms)
+    writeBounds(base.subarray(at,at+258),frame,geometry,transforms,allocate)
     if(frame.angle)transformsChanged=true
     if(frame.w!==source.w){
      const info=table[u(base,block)]
      if(info?.[1]===27&&u(info,2)===1)w(base,l(info,4)+10,frame.w*20)
     }
+    continue
+   }
+   if(rebuild){
+    check(linked(block).length===1,'Cannot recompose linked frames independently')
+    const seq=[0,1,2,3,4,5].map(j=>u(initial,block+j*2))
+    const types=[27,9,13,28,11,12],sizes=[24,16,1,30,80,4]
+    const old=seq.map((index,j)=>{
+     const r=table[index]
+     check(r&&r[1]===types[j]&&u(r,2)>0&&blocks.every(b=>b===block||u(initial,b+2*j)!==index),'Shared or split story records')
+     const at=l(r,4),size=sizes[j]
+     check(at+u(r,2)*size<=initial.length,'Invalid story record length')
+     return Array.from({length:u(r,2)},(_,k)=>initial.subarray(at+k*size,at+(k+1)*size))
+    })
+    check(old[0].length===1&&u(old[0][0],0)===before.length,'Partial frame or overflow story')
+    const fonts=entries(19,94),colors=entries(21,210)
+    const name=at=>new TextDecoder('windows-1252').decode(initial.subarray(at,at+64)).split('\0')[0]
+    const font=s=>{
+     const n=fonts.findIndex(at=>name(at)===s)
+     check(n>=0,'Typeface '+s+' is missing from this publication')
+     return n
+    }
+    const color=s=>{
+     const n=colors.findIndex(at=>name(at)===s||s==='#000000'&&name(at)==='Black'||s==='#ffffff'&&name(at)==='Paper')
+     check(n>=0,'The chosen ink is missing from this publication')
+     return n
+    }
+    // Match unchanged prefixes and suffixes to their original style bytes.
+    let prefix=0,suffix=0
+    while(prefix<Math.min(before.length,frame.text.length)&&before[prefix]===frame.text[prefix])prefix++
+    while(suffix<Math.min(before.length,frame.text.length)-prefix&&before.at(-1-suffix)===frame.text.at(-1-suffix))suffix++
+    function replace(j,type,n,data){
+     const size=sizes[j]
+     if(j===0){
+      const a=old[0][0].slice()
+      for(const k of [0,4,10,12,14])w(a,k,u(data,k))
+      data=a
+     }else if(j>=3){
+      const starts=[],sourceRuns=old[j]
+      let total=0
+      for(const r of sourceRuns){starts.push(total);total+=u(r,0)}
+      check(total===before.length,'Incomplete formatting records')
+      let pos=0,idx=0
+      for(let k=0;k<n;k++){
+       const target=data.subarray(k*size,(k+1)*size)
+       const originalPos=pos<prefix?pos:pos>=frame.text.length-suffix?pos-diff:Math.max(0,prefix-1)
+       while(idx+1<starts.length&&starts[idx+1]<=originalPos)idx++
+       const a=sourceRuns[idx].slice()
+       w(a,0,u(target,0));pos+=u(target,0)
+       if(j===3){
+        for(const field of [2,4,8])w(a,field,u(target,field))
+        w(a,10,(u(a,10)&~7)|u(target,10))
+       }else if(j===4){
+        a[3]=target[3]
+        for(const field of [10,12,14])w(a,field,u(target,field))
+       }
+       target.set(a)
+      }
+     }
+     put(seq[j],type,n,data)
+    }
+    writeStory(frame,record('shape'),1,0,replace,font,color,false,[])
     continue
    }
    if(alignOnly){
@@ -622,6 +726,17 @@ const PM = (()=>{
     }
     check(pos===before.length,'Incomplete paragraph properties')
     put(seq,11,out.length,join(out))
+    const cache=table[u(base,block+2)]
+    check(cache?.[1]===9,'Unsupported split line cache')
+    let start=0,para=0,first=true
+    for(let j=0;j<u(cache,2);j++){
+     const at=l(cache,4)+16*j,end=start+u(base,at)
+     const {offset}=linePosition(frame,align[para],first,u(base,at+12)/20)
+     w(base,at+10,offset*20)
+     first=before[end-1]==='\n'
+     if(first)para++
+     start=end
+    }
     continue
    }
    let head=0,tail=0
@@ -637,7 +752,7 @@ const PM = (()=>{
     if(type===9){
      if(n===1&&!before.includes('\n')){
       const lines=layoutLines(frame,base.slice(off,off+16))
-      if(lines.length===1)w(base,off+12,u(lines[0],12))
+      if(lines.length===1)for(const k of [10,12])w(base,off+k,u(lines[0],k))
      }
      if(n>1)continue
     }

@@ -137,6 +137,12 @@ New, appended and edited text boxes share the same native PMD rotation
 writer. Akshara reopens the saved bytes to check the angle and bounds.
 PMD coordinates are quantized to 1/20 point and angles to 1/1000 degree.
 
+Independent imported text boxes support combined changes to text, hard
+returns, per-paragraph alignment, indents, character styling and rotation
+when the existing font and ink tables can represent the changes. Akshara
+writes both paragraph alignment and cached line positions. Line lengths
+depend on local font metrics and may change after PageMaker recomposes text.
+
 On existing PMD pages, use the Text tool to add plain text boxes. Akshara
 checks the added text, formatting and placement after rereading the PMD.
 Adding pages, deleting imported frames or editing linked stories may still

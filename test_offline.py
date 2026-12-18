@@ -117,5 +117,33 @@ with sync_playwright() as pw:
     }""")
     print('Identical rotated frames on separate pages, mixed drawing, resize, longer title and added tilted label passed')
     assert not errors,errors
+    assert ev(r"""async()=>{
+        const pages=[blank(),blank()]
+        for(const p of pages)p.frames.push({...frame('text',80,80,300,70,'First label',18,'#000000'),font:'Arial'})
+        newTab({name:'Roundtrip',pages})
+        let file=new File([await checkedPMD()],'Roundtrip.pmd')
+        for(const angle of [1,-7]){
+            const {next}=await readPublication(file)
+            doc=structuredClone(next)
+            const p=doc.pages[1],f=p.frames[0],style=styleAt(f,0)
+            putRuns(f,[{...style,text:'Akshara\n'},{...style,bold:true,italic:true,size:17,text:'check '+angle}])
+            Object.assign(f,{angle,x:f.x+5.5,h:90,leftIndent:6,lineAlign:['left','right']})
+            if(angle===1)p.frames.push({...frame('text',92,525,320,55,'Cross app check',16,'#000000'),font:'Arial',angle:-12})
+            const output=await reviseSource({original:next,file})
+            const base=PM.stream(output),v=new DataView(base.buffer,base.byteOffset,base.byteLength)
+            for(const type of [5,25,26,27,40]){
+                const counter=v.getUint32(v.getUint32(86,true)+14*type+10,true)
+                if(counter<=(type===5||type===40?2:3))throw Error('Record counter '+type+' = '+counter)
+            }
+            file=new File([output],file.name)
+            const {next:again}=await readPublication(file)
+            const [t,u]=again.pages[1].frames
+            if(t.text!==f.text||t.angle!==angle||paragraphAlignments(t)[1]!=='right'||!runsOf(t).at(-1).bold||
+               !runsOf(t).at(-1).italic||u.angle!==-12||again.pages[0].frames[0].text!=='First label')return false
+        }
+        return true
+    }""")
+    print('Two saves with native counters, mixed styles, hard returns, independent alignment and rotations passed')
+    assert not errors,errors
     browser.close()
 http.shutdown()
