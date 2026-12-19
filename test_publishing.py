@@ -82,7 +82,7 @@ with sync_playwright() as pw:
             for(const f of candidates.slice(0,6)){
                 const text=f.text
                 updateStoryText(f,text.replace(/[0-9]/,x=>x==='8'?'9':'8'))
-                try{const data=await checkedPMD();return data.length===sourcePMD.file.size}
+                try{const data=await checkedPMD();return data.length===(sourcePMD.unmodified||sourcePMD.file).size}
                 catch(e){updateStoryText(f,text)}
             }
             return false
@@ -91,7 +91,7 @@ with sync_playwright() as pw:
         assert result
         if ev('doc.pages.length')==41:
             ev("""()=>{
-                doc=structuredClone(sourcePMD.original)
+                doc=structuredClone(sourcePMD.snapshot||sourcePMD.original)
                 go(40)
                 add(frame('text',112,390,350,100,'తెలుగు\\nతెలుగు',18,'#000000'))
                 add({...frame('text',112,550,350,80,'Second box',18,'#000000'),font:'Arial'})

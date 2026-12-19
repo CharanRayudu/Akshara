@@ -338,6 +338,7 @@ const PM = (()=>{
   if(!empty&&!(story&&(f.strokeWidth||f.fill&&f.fill!=='transparent')))return [f]
   const box={...f,kind:empty?f.shape||'box':'box',text:'',stroke:f.stroke||'#000000',
    fill:f.fill||'transparent',strokeWidth:f.strokeWidth??(empty?1:0)}
+  if(empty)box.emptyFrame=true
   delete box.shape
   if(empty||!f.text)return [box]
   return [box,{...f,strokeWidth:0,fill:'transparent'}]
@@ -364,14 +365,27 @@ const PM = (()=>{
   sh[4]=f.fill==='transparent'?0:color(f.fill||f.color)
   sh[38]=f.fill==='transparent'?0:2;sh[224]=100
   sh[40]=color(f.stroke||'#000000');sh[44]=100
+  // PageMaker 7 empty content frame, with four 12 pt insets. Polygons
+  // carry an additional 20-byte vertex descriptor before the frame data.
+  if(f.emptyFrame){
+   const offset=f.kind==='polygon'?70:50
+   for(let i=0;i<8;i+=2)w(sh,offset+i,240)
+   sh[offset+12]=1;sh[218]=9
+  }
   if(f.kind==='polygon'){
-   const points=polygonPoints(f),data=new Uint8Array((points.length+1)*4)
-   for(const [j,[x,y]] of [...points,points[0]].entries()){
+   const points=polygonPoints(f),vertices=f.emptyFrame?points:[...points,points[0]]
+   const data=new Uint8Array(vertices.length*4)
+   if(f.emptyFrame){
+    sh.copyWithin(182,162,190)
+    sh.fill(0,162,182)
+   }
+   for(const [j,[x,y]] of vertices.entries()){
     coord(data,4*j,(f.angle?-f.w/2:f.x-p.w/2)+x*f.w/100)
     coord(data,4*j+2,(f.angle?-f.h/2:f.y-p.h/2)+y*f.h/100)
    }
    w(sh,46,slot);w(sh,48,1);w(sh,52,1);sh[56]=3;w(sh,58,1000);w(sh,60,1);w(sh,64,points.length)
-   put(slot,17,points.length+1,data)
+   if(f.polygonDescriptor?.length===16)sh.set(f.polygonDescriptor,48)
+   put(slot,17,vertices.length,data)
   }
  }
  // Rehydrate only drawings whose complete shape record can be reproduced
@@ -434,19 +448,26 @@ const PM = (()=>{
     }
     if(kind==='polygon'){
      const points=read(table[u(sh,46)],17,4)
-     check(points.length>=4&&points.length<=201)
+     const implicit=sh[218]===9&&points.length===u(sh,64)
+     check(points.length>=(implicit?3:4)&&points.length<=201)
+     if(implicit)points.push(points[0])
      const ox=f.angle?-f.w/2:f.x-p.w/2,oy=f.angle?-f.h/2:f.y-p.h/2
      f.vertices=points.slice(0,-1).map(pt=>[(number(pt,0)-ox)*100/f.w,(number(pt,2)-oy)*100/f.h])
      check(points[0].every((v,i)=>points.at(-1)[i]===v))
     }
    }
    check(f.w>0&&f.h>0)
+   if(!line&&sh[218]===9)f.emptyFrame=true
+   if(kind==='polygon'&&f.emptyFrame)f.polygonDescriptor=Array.from(sh.subarray(48,64))
    const copy=template.slice()
    const mapColor=s=>s===stroke?sh[line?4:40]:sh[4]
    writeDrawing(f,p,copy,mapColor,()=>{},u(sh,46),[],()=>key)
    // Bounds can differ by a twip after reversing a rotation.
    if(!copy.subarray(0,254).every((v,i)=>v===sh[i]||(i>=6&&i<14)))return
    for(let j=6;j<14;j+=2)check(Math.abs(number(sh,j)-number(copy,j))<.11)
+   if(f.emptyFrame&&!requested){
+    f.kind='image';f.shape=kind;delete f.emptyFrame
+   }
    return f
   }
   const drawings=[]
@@ -454,25 +475,23 @@ const PM = (()=>{
    const at=table[u(sheets[i],2)]
    if(data[at+1]!==25)continue
    const list=read(at,25,258)
-   let n=list.length
-   const limit=requested?requested.filter(a=>a.i===i).length:n
-   const found=[]
-   while(n&&found.length<limit){
+   // Adobe can append a story after a drawing. Compact only the private
+   // working stream, retaining every unrecognized record in its original order.
+   const first=requested?list.length-requested.filter(a=>a.i===i).length:0
+   let n=0
+   for(const [j,row] of list.entries()){
     let frame
-    try{frame=decode(list[n-1],p)}catch{break}
-    if(!frame)break
-    found.push({i,frame});n--
+    if(j>=first)try{frame=decode(row,p)}catch{ /* Keep foreign records intact. */ }
+    if(frame)drawings.push({i,frame})
+    else list[n++].set(row)
    }
-   if(found.length){
-    w(data,at+2,n)
-    drawings.push(...found.reverse())
-   }
+   if(n!==list.length)w(data,at+2,n)
   }
   if(requested){
    check(drawings.length===requested.length,'Missing drawing after PMD save')
    for(const [j,{i,frame:f}] of drawings.entries()){
     const expected=requested[j].frame
-    check(i===requested[j].i&&f.kind===expected.kind&&f.strokeType===(expected.strokeType||'solid')&&
+    check(i===requested[j].i&&f.kind===expected.kind&&!!f.emptyFrame===!!expected.emptyFrame&&f.strokeType===(expected.strokeType||'solid')&&
      f.stroke===ink(expected.stroke||(f.kind==='line'?expected.color:'#000000'))&&
      Math.abs(f.strokeWidth-(expected.strokeWidth??(f.kind==='line'?expected.h:0)))<=.101,'Changed drawing stroke or type')
     if(f.kind==='line'){

@@ -39,6 +39,9 @@ with sync_playwright() as pw:
  ['circle',80,540,170,80,-20,'solid'],['polygon',330,540,130,93,19,'dash']]){
   p.frames.push({...outlineShape(kind,x,y,w,h),angle,strokeWidth:2,strokeType})
  }
+ for(const [i,shape] of ['box','circle','polygon'].entries()){
+  p.frames.push({...outlineShape('image',65+i*125,45,95,32),shape,angle:i*3})
+ }
 }""")
         if not path:
             assert ev("""async()=>{
@@ -48,7 +51,11 @@ with sync_playwright() as pw:
                 const lines=Array.from(svg.querySelectorAll('line'))
                 if(lines.length!==4||!lines[1].style.strokeDasharray.includes('10')||
                    !lines[2].style.strokeDasharray.includes('4'))return false
-                await openPublication(file)
+                // PageMaker appends the next story after the graphics.
+                const later={...frame('text',70,740,260,60,'After the drawings',14,'#000000'),font:'Arial'}
+                const bytes=PM.appendFrames(new Uint8Array(await file.arrayBuffer()),next,[{i:0,frame:later}])
+                await openPublication(new File([bytes],'returned.pmd'))
+                if(!page().frames.some(f=>f.text===later.text))throw Error('Lost trailing story')
                 return true
             }""")
         print('Pages',ev('doc.pages.length'))
@@ -56,12 +63,13 @@ with sync_playwright() as pw:
             const n=doc.pages.length
             for(let i=0;i<2;i++){
                 const p=doc.pages.at(-1),items=p.frames.filter(f=>f.kind!=='text')
-                if(items.length!==9)throw Error('Drawing count '+items.length)
+                if(items.length!==12)throw Error('Drawing count '+items.length)
                 items[1].x+=4;items[4].angle+=3
                 const b=await checkedPMD(true)
                 await openPublication(new File([b],'repeat.pmd'))
                 const last=doc.pages.at(-1),shapes=last.frames.filter(f=>f.kind!=='text')
-                if(doc.pages.length!==n||shapes.length!==9||shapes[1].strokeType!=='dash'||shapes[2].strokeType!=='dot'||
+                if(doc.pages.length!==n||shapes.length!==12||
+                   shapes.slice(-3).some((f,i)=>f.kind!=='image'||f.shape!==['box','circle','polygon'][i]||(f.angle||0)!==i*3)||shapes[1].strokeType!=='dash'||shapes[2].strokeType!=='dot'||
                    Math.abs(shapes[1].x-items[1].x)>.1||shapes[4].angle!==items[4].angle||
                    !last.frames.some(f=>f.text.includes('(A+B)')&&styleAt(f,5).script==='super'&&styleAt(f,10).script==='sub'))throw Error('Reopen failed')
             }

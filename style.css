@@ -111,8 +111,9 @@ footer{justify-content:end}#status{overflow:hidden;text-overflow:ellipsis;max-wi
 }
 @media print{#menus{display:none!important}}
 .body{font-variant-ligatures:none}
+.body.naturalText{overflow:visible}
 
-.placeholder{border:1px solid #465567;background:linear-gradient(to top right,transparent 49.6%,#8992a0 50%,transparent 50.4%),linear-gradient(to top left,transparent 49.6%,#8992a0 50%,transparent 50.4%)}
+.placeholder{background:linear-gradient(to top right,transparent 49.6%,#9294d8 50%,transparent 50.4%),linear-gradient(to top left,transparent 49.6%,#9294d8 50%,transparent 50.4%)}
 #colors button{width:18px;height:18px;padding:0;margin:2px}
 #colors,#styles{margin-top:10px}
 #styles button{width:100%;margin:0;text-align:left}

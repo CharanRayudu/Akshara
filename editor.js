@@ -154,6 +154,23 @@ function activeState(){
  const f=current()
  return selectionState={body,f,start:0,end:f.text.length,style:styleOf(f)}
 }
+function growStory(body,f){
+ if(f.chain||f.cell||f.locked||f.pasteboard||!body.isConnected)return
+ const height=body.style.height
+ body.style.height='auto'
+ const needed=body.scrollHeight
+ body.style.height=height
+ body.scrollTop=0
+ if(needed<=Math.ceil(f.h))return
+ // Rotation is around the center. Keep the original top edge in place.
+ const angle=(f.angle||0)*Math.PI/180,delta=(needed-f.h)/2
+ f.x-=Math.sin(angle)*delta
+ f.y+=(Math.cos(angle)-1)*delta
+ f.h=needed
+ position(body.parentElement,f)
+ layoutBoard()
+ controls()
+}
 function showEdit(s,start,end,style){
  if(s.f.chain){
   const focus=reflow(s.f,start)
@@ -172,6 +189,7 @@ function showEdit(s,start,end,style){
   end=Math.min(end,s.f.text.length);start=Math.min(start,end)
  }
  paintStory(s.body,s.f)
+ growStory(s.body,s.f)
  selectRange(s.body,start,end)
  selectionState={...s,start,end,style}
  syncControls(selectionState)
@@ -643,6 +661,23 @@ function focusControl(id){
  fit();input.focus();input.scrollIntoView({block:'nearest'})
  if(input.tagName==='INPUT'&&input.type!=='color')input.select()
 }
+// Older exports retained the geometry but lost the empty frame flag.
+function toggleEmptyFrame(){
+ const f=current()
+ if(!f||f.src||!['box','circle','polygon'].includes(f.kind==='image'?f.shape:f.kind))
+  return note('Select a rectangle, ellipse, polygon or empty graphic frame')
+ if(f.locked)return note('Position locked')
+ change(()=>{
+  if(f.kind==='image'){
+   f.kind=f.shape
+   delete f.shape
+   delete f.polygonDescriptor
+  }else{
+   f.shape=f.kind
+   f.kind='image'
+  }
+ })
+}
 function selectStory(){
  const s=activeState()
  if(!s){note('Choose a text frame first');return}
@@ -790,11 +825,11 @@ const menus={
  Edit:[['Undo','undo','Ctrl+Z'],['Redo','redo','Ctrl+Y'],['Cut',()=>clipboard('cut'),'Ctrl+X'],['Copy',()=>clipboard('copy'),'Ctrl+C'],['Paste',pasteObject,'Ctrl+V'],['Clear',clearSelection],['Select All',selectStory,'Ctrl+A'],['Duplicate','clone']],
  Layout:[['Autoflow…',()=>textFlowDialog(true)],['Save Page as Master…',saveMaster],['Apply Master Pages…',masterDialog],['Copy Master Guides',copyMasterGuides],['Margin Guides…',marginDialog],['Column Guides…',columnGuides],['Clear Ruler Guides',()=>change(()=>page().guides=[])],['Go to Page…',goDialog,'Ctrl+G'],['First Page',()=>go(0),'Ctrl+Home'],['Previous Page',()=>go(index-1),'PgUp'],['Next Page',()=>go(index+1),'PgDn'],['Last Page',()=>go(doc.pages.length-1),'Ctrl+End'],['Insert Pages…',()=>{const count=Number(prompt('Blank pages to insert',1));if(Number.isInteger(count)&&count>0&&count<=100)change(()=>{const p=page();doc.pages.splice(++index,0,...Array.from({length:count},()=>blank(p.w,p.h,p.margins)));sel=-1})}],['Sort Pages…',sortPages],['Duplicate Page','copyPage'],['Remove Page','removePage']],
  Type:[['Character…',characterDialog],['Font…',()=>focusControl('barFont')],['Size…',()=>focusControl('barSize')],['Leading…',()=>focusControl('leading')],['Bold','bold','Ctrl+B'],['Italic','italic','Ctrl+I'],['Underline','underline','Ctrl+U'],...['left','center','right','justify'].map(a=>['Align '+a,()=>alignParagraphs(a)])],
- Element:[['Group',()=>groupSelection(),'Ctrl+Alt+G'],['Ungroup',()=>groupSelection(true),'Ctrl+Alt+Shift+G'],['Text Wrap…',wrapDialog],['Stroke…',()=>paintDialog('stroke')],['Fill…',()=>paintDialog('fill')],['Link Text Frames…',()=>textFlowDialog()],['Unlink Story',unlinkFrames],['Align Objects…',alignObjects],['Rotate…',rotateSelection],['Reset crop',()=>{if(current()?.kind==='image')change(()=>delete current().crop)}],['Bring to Front','front'],['Bring Forward',()=>arrange('up')],['Send Backward',()=>arrange('down')],['Send to Back','back'],['Fill / Text Color…',()=>$('color').click()],['Duplicate','clone'],['Remove','remove']],
+ Element:[['Group',()=>groupSelection(),'Ctrl+Alt+G'],['Ungroup',()=>groupSelection(true),'Ctrl+Alt+Shift+G'],['Convert Shape / Empty Frame',toggleEmptyFrame],['Text Wrap…',wrapDialog],['Stroke…',()=>paintDialog('stroke')],['Fill…',()=>paintDialog('fill')],['Link Text Frames…',()=>textFlowDialog()],['Unlink Story',unlinkFrames],['Align Objects…',alignObjects],['Rotate…',rotateSelection],['Reset crop',()=>{if(current()?.kind==='image')change(()=>delete current().crop)}],['Bring to Front','front'],['Bring Forward',()=>arrange('up')],['Send Backward',()=>arrange('down')],['Send to Back','back'],['Fill / Text Color…',()=>$('color').click()],['Duplicate','clone'],['Remove','remove']],
  Utilities:[['Find…',findText,'Ctrl+F'],['Find Next',()=>findText(true),'F3'],['Change All…',replaceAll,'Ctrl+H'],['Word Count',()=>{const t=doc.pages.flatMap(p=>p.frames.map(f=>f.text||'')).join(' ').trim();dialog('Publication statistics',doc.pages.length+' pages · '+(t.match(/\S+/g)||[]).length+' words · '+t.length+' characters')}],['Script Manager',()=>{$('scripts').hidden=false;$('keys').focus();fit()}],['Keyboard Guide','chart'],['Load Font…','loadFont']],
  View:[['Fit in Window',()=>zoomAt(0),'Ctrl+0'],['Actual Size',()=>zoomAt(100),'Ctrl+1'],['Zoom In',()=>zoomStep(1),'Ctrl++'],['Zoom Out',()=>zoomStep(-1),'Ctrl+-'],['Fit Width',()=>{zoomAt(($('desk').clientWidth-48)*75/page().w);$('desk').scrollLeft=boardMetrics.x-24}],['Show / Hide Guides','guides'],['Show / Hide Rulers',()=>$('workspace').classList.toggle('noRules')]],
  Window:[['Dock Control Palette',()=>dockBar()],['Show / Hide Colors',()=>togglePanel('colors')],['Show / Hide Styles',()=>togglePanel('styles')],['Show / Hide Toolbox',()=>togglePanel('tools')],['Show / Hide Control Palette',()=>togglePanel('controlBar')],['Show / Hide Script Manager',()=>togglePanel('scripts')],['Show / Hide Pages',()=>togglePanel('pagePanel')]],
- Help:[['Using Akshara',()=>dialog('Editing a publication','Choose T to edit characters or draw a text frame. Choose the arrow to move objects onto the pasteboard. Shift-click multiple objects to group, align or distribute them. Use Element → Text Wrap on a graphic and File → Color Separations for ink plates. Select characters to format them, or set the font at a caret for new typing. Only artwork inside the page prints.')],['Keyboard Guide','chart'],['Shortcuts',()=>dialog('Keyboard and mouse','Ctrl + plus or minus zooms. Ctrl + 0 fits the page. Ctrl + 1 shows 100%. Pinch or use Ctrl + wheel over the page. Alt-click with the magnifier zooms out. Page Up and Page Down switch pages. Ctrl + G jumps to a page. Ctrl + A selects text in the active frame. Ctrl + X, C and V cut, copy and paste. F3 repeats a search.')],['About Akshara',()=>dialog('About Akshara · '+(window.aksharaVersion||'0.7.9'),'Desktop publishing · Rust and WebView2. Save and Save As write PageMaker PMDs. Check imported artwork, fonts and text wrapping before printing.')]]
+ Help:[['Using Akshara',()=>dialog('Editing a publication','Choose T to edit characters or draw a text frame. Choose the arrow to move objects onto the pasteboard. Shift-click multiple objects to group, align or distribute them. Use Element → Text Wrap on a graphic and File → Color Separations for ink plates. Select characters to format them, or set the font at a caret for new typing. Only artwork inside the page prints.')],['Keyboard Guide','chart'],['Shortcuts',()=>dialog('Keyboard and mouse','Ctrl + plus or minus zooms. Ctrl + 0 fits the page. Ctrl + 1 shows 100%. Pinch or use Ctrl + wheel over the page. Alt-click with the magnifier zooms out. Page Up and Page Down switch pages. Ctrl + G jumps to a page. Ctrl + A selects text in the active frame. Ctrl + X, C and V cut, copy and paste. F3 repeats a search.')],['About Akshara',()=>dialog('About Akshara · '+(window.aksharaVersion||'0.7.10'),'Desktop publishing · Rust and WebView2. Save and Save As write PageMaker PMDs. Check imported artwork, fonts and text wrapping before printing.')]]
 }
 let copied=null,clipText=null
 function copySelection(e,body,cut){
@@ -957,7 +992,7 @@ board.addEventListener('pointerdown',e=>{
   const f=['circle','box','polygon'].includes(tool)
    ?outlineShape(tool,left,top,square?size:Math.max(w,1),square?size:Math.max(h,1))
    :frame(tool,x,y,Math.max(w,12),Math.max(h,16),'',18,'#000000')
-  if(tool.endsWith('-frame')){f.kind='image';f.shape=tool.split('-')[0]}
+  if(tool.endsWith('-frame'))Object.assign(f,outlineShape('image',f.x,f.y,f.w,f.h),{shape:tool.split('-')[0]})
   add(f)
  }
  board.onlostpointercapture=()=>{ghost.remove();board.onpointermove=null;board.onpointerup=null}

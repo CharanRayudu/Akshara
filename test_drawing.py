@@ -77,6 +77,13 @@ with sync_playwright() as pw:
     mouse.click(*at(150,180))
     kb.press('Escape')
     assert ev("!draftLine&&!document.querySelector('.segmentPreview')")
+    tool('box-frame')
+    drag((100,530),(250,590))
+    assert ev("current().kind==='image'&&current().shape==='box'&&current().strokeWidth===1")
+    ev("toggleEmptyFrame()")
+    assert ev("current().kind==='box'&&!current().shape")
+    ev("toggleEmptyFrame()")
+    assert ev("current().kind==='image'&&current().shape==='box'")
     print('Both endpoints, click snapping, constraint, stroke paste, hollow hit testing and circle grips passed')
     ev("""()=>{newTab({name:'Scripts',pages:[blank()]})
         add({...frame('text',80,80,400,110,'(A+B)2 H2O 12th 5 1/2 11/2',18,'#000000'),font:'Arial'})}""")
@@ -98,6 +105,23 @@ with sync_playwright() as pw:
         return styleAt(result.next.pages[0].frames[0],13).script==='sub'
     }""")
     print('Superscript, subscript, ordinals and fractions survived PMD creation and revision')
+    ev("""()=>{newTab({name:'Grow',pages:[blank()]})
+        add({...frame('text',80,80,105,32,'First',12,'#000000'),angle:24,font:'Arial'})
+        const n=document.querySelector('#sheet .selected .body')
+        selectRange(n,5,5);capture(n,true)}""")
+    for line in ['Second','Third','Fourth']:
+        kb.press('Enter')
+        before=ev("current().h")
+        kb.insert_text(line)
+        assert ev("current().h") == before
+    assert ev(r"""()=>{
+        const f=current(),node=document.querySelector('#sheet .selected .body')
+        const theta=f.angle*Math.PI/180,delta=(f.h-32)/2
+        return f.text==='First\nSecond\nThird\nFourth'&&f.h>=67&&
+         Math.abs(f.x-80+Math.sin(theta)*delta)<.01&&Math.abs(f.y-80+(1-Math.cos(theta))*delta)<.01&&
+         node.scrollHeight<=node.clientHeight&&node.scrollTop===0
+    }""")
+    print('Enter expands a rotated frame once per line, with its top edge fixed')
     assert not errors,errors
     browser.close()
 http.shutdown()

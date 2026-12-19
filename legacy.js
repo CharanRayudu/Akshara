@@ -73,6 +73,7 @@ function paintStory(body,f,wrapSource=wrapPage(f)){
  paragraphStyle(body,f)
  ensureLanguages(f.text)
  const ratio=f.fitRatio||1
+ body.classList.toggle('naturalText',!!(f.imported&&!f.cell&&!f.pasteboard&&!f.chain&&ratio===1))
  textStyle(body,{...f,script:undefined},ratio)
  body.replaceChildren()
  function append(parent,runs){
@@ -174,6 +175,8 @@ async function fitStories(publication,importing){
    probe.replaceChildren(body)
    paintStory(body,f)
    const over=()=>body.scrollHeight>body.clientHeight||body.scrollWidth>body.clientWidth||!!(f.cell&&body.scrollHeight>body.clientHeight)
+   // Overset blank paragraphs must not shrink a visible label or headline.
+   if(!f.cell&&!f.pasteboard&&!f.chain&&f.text.trimEnd().split('\n').length<=2)continue
    if(!over())continue
    let lo=.25,hi=1
    for(let i=0;i<8;i++){
