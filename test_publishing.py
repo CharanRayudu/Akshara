@@ -69,11 +69,35 @@ with sync_playwright() as pw:
     }""")
     assert ev("""async()=>{page().frames[0].nonprinting=true;try{await checkedPMD();return false}catch{return true}}""")
     print('PMD text correction and layout rejection passed')
+    # Real native records, without relying on a sidecar or the original tab.
+    assert ev("""async()=>{
+        newTab({name:'Structure',pages:[blank(),blank()]})
+        for(const [i,p] of doc.pages.entries()){
+            p.frames.push({...frame('text',60,80,200,60,i?'bravo':'alpha ',14,'#000000'),
+                font:'Arial',chain:'story',order:i})
+        }
+        for(const [i,kind] of ['box','circle'].entries()){
+            doc.pages[0].frames.push({...outlineShape(kind,80+100*i,250,60,50),group:'art'})
+        }
+        for(let i=0;i<2;i++){
+            const bytes=await checkedPMD(true)
+            await openPublication(new File([bytes],'structure.pmd'))
+            const [a,b]=doc.pages.map(p=>p.frames.find(f=>f.chain))
+            const art=doc.pages[0].frames.filter(f=>f.group)
+            if(!a||!b||a.chain!==b.chain||a.order!==0||b.order!==1||
+               a.text!=='alpha '||b.text!==(i?'delta':'bravo')||art.length!==2||
+               art[0].group!==art[1].group||Math.abs(art[0].x-80-i*4)>.1)return false
+            updateStoryText(b,'delta')
+            for(const f of art)f.x+=4
+        }
+        return true
+    }""")
+    print('Two-page linked story and moving group passed')
     for file in Path('Telugu typing').glob('sale *.pmd'):
         with tab.expect_file_chooser() as fc:
             tab.click('#openFile')
         fc.value.set_files(file)
-        for _ in range(200):
+        for _ in range(1200):
             if ev('doc.name')==file.stem:break
             tab.wait_for_timeout(100)
         assert ev('doc.name')==file.stem
@@ -82,16 +106,41 @@ with sync_playwright() as pw:
             for(const f of candidates.slice(0,6)){
                 const text=f.text
                 updateStoryText(f,text.replace(/[0-9]/,x=>x==='8'?'9':'8'))
-                try{const data=await checkedPMD();return data.length===(sourcePMD.unmodified||sourcePMD.file).size}
+                try{
+                    const data=await checkedPMD()
+                    if(!sourcePMD.native)return data.length===(sourcePMD.unmodified||sourcePMD.file).size
+                    const expanded=PM.relationships(data,doc,true)
+                    if(!expanded)return false
+                    const {next}=await readPublication(new File([expanded.bytes],'correction.pmd'))
+                    return next.pages.some(p=>p.frames.some(t=>t.text===f.text))
+                }
                 catch(e){updateStoryText(f,text)}
             }
             return false
         }""")
         print('In-memory correction,',ev('doc.pages.length'),'pages',result)
         assert result
+        if ev('doc.pages.some(p=>p.frames.some(f=>f.cell))'):
+            assert ev("""async()=>{
+                const cells=()=>doc.pages.flatMap(p=>p.frames.filter(f=>f.cell))
+                const before=cells().map(f=>f.text)
+                for(let i=0;i<2;i++){
+                    for(const f of cells()){
+                        const runs=runsOf(f).map(r=>({...r}))
+                        runs[0].text=i?runs[0].text.slice(1):runs[0].text[0]+runs[0].text
+                        putRuns(f,runs)
+                    }
+                    const data=await checkedPMD(true)
+                    await openPublication(new File([data],'cells.pmd'))
+                    if(cells().length!==before.length||cells().some((f,j)=>
+                        f.text!==(i?before[j]:before[j][0]+before[j])))return false
+                }
+                return true
+            }""")
+            print('Variable-length table cells passed')
         if ev('doc.pages.length')==41:
             ev("""()=>{
-                doc=structuredClone(sourcePMD.snapshot||sourcePMD.original)
+                doc=structuredClone(sourcePMD.expanded||sourcePMD.snapshot||sourcePMD.original)
                 go(40)
                 add(frame('text',112,390,350,100,'తెలుగు\\nతెలుగు',18,'#000000'))
                 add({...frame('text',112,550,350,80,'Second box',18,'#000000'),font:'Arial'})
@@ -103,7 +152,7 @@ with sync_playwright() as pw:
             with tab.expect_file_chooser() as fc:
                 tab.click('#openFile')
             fc.value.set_files({'name':'added.pmd','mimeType':'application/octet-stream','buffer':saved})
-            for _ in range(300):
+            for _ in range(1200):
                 if ev("doc.name==='added'"):break
                 tab.wait_for_timeout(100)
             assert ev("doc.name==='added'")

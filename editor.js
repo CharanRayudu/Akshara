@@ -406,6 +406,7 @@ function recoverTable(p){
  // Narrow ruled columns can have one story with a hard break per row.
  // Require both ends of every separator to agree with the text column.
  let ruled=false
+ const source=(f,start)=>({text:f.text,start,x:f.x,y:f.y,w:f.w,h:f.h})
  p.frames=p.frames.flatMap(f=>{
   if(!f.imported||f.kind!=='text'||f.angle||f.text.includes('\t'))return [f]
   const rows=f.text.split('\n')
@@ -421,7 +422,7 @@ function recoverTable(p){
   let pos=0
   const edges=[Math.max(f.y-3,rules[0]-gap),...rules,rules.at(-1)+gap]
   return rows.map((row,i)=>{
-   const cell={...f,cell:true,y:edges[i]+1,h:edges[i+1]-edges[i]-2,leading:1.04,fitRatio:1,
+   const cell={...f,tableSource:source(f,pos),cell:true,y:edges[i]+1,h:edges[i+1]-edges[i]-2,leading:1.04,fitRatio:1,
     align:paragraphAlignments(f)[i]||f.align}
    delete cell.paragraphs
    delete cell.lineAlign
@@ -486,7 +487,7 @@ function recoverTable(p){
   while(start<end&&/\s/.test(f.text[start]))start++
   while(end>start&&/\s/.test(f.text[end-1]))end--
   if(start===end)return
-  const block={...f,x:left,y:top,w:width,h:height,align:'center',leading:cell?1.04:1.13,cell,fitRatio:1}
+  const block={...f,tableSource:source(f,start),x:left,y:top,w:width,h:height,align:'center',leading:cell?1.04:1.13,cell,fitRatio:1}
   putRuns(block,sliceRuns(f,start,end))
   parts.push(block)
  }
@@ -838,7 +839,7 @@ const menus={
  Utilities:[['Find…',findText,'Ctrl+F'],['Find Next',()=>findText(true),'F3'],['Change All…',replaceAll,'Ctrl+H'],['Word Count',()=>{const t=doc.pages.flatMap(p=>p.frames.map(f=>f.text||'')).join(' ').trim();dialog('Publication statistics',doc.pages.length+' pages · '+(t.match(/\S+/g)||[]).length+' words · '+t.length+' characters')}],['Script Manager',()=>{$('scripts').hidden=false;$('keys').focus();fit()}],['Keyboard Guide','chart'],['Load Font…','loadFont']],
  View:[['Fit in Window',()=>zoomAt(0),'Ctrl+0'],['Actual Size',()=>zoomAt(100),'Ctrl+1'],['Zoom In',()=>zoomStep(1),'Ctrl++'],['Zoom Out',()=>zoomStep(-1),'Ctrl+-'],['Fit Width',()=>{zoomAt(($('desk').clientWidth-48)*75/page().w);$('desk').scrollLeft=boardMetrics.x-24}],['Show / Hide Guides','guides'],['Show / Hide Rulers',()=>$('workspace').classList.toggle('noRules')]],
  Window:[['Dock Control Palette',()=>dockBar()],['Show / Hide Colors',()=>togglePanel('colors')],['Show / Hide Styles',()=>togglePanel('styles')],['Show / Hide Toolbox',()=>togglePanel('tools')],['Show / Hide Control Palette',()=>togglePanel('controlBar')],['Show / Hide Script Manager',()=>togglePanel('scripts')],['Show / Hide Pages',()=>togglePanel('pagePanel')]],
- Help:[['Using Akshara',()=>dialog('Editing a publication','Choose T to edit characters or draw a text frame. Choose the arrow to move objects onto the pasteboard. Shift-click multiple objects to group, align or distribute them. Use Element → Text Wrap on a graphic and File → Color Separations for ink plates. Select characters to format them, or set the font at a caret for new typing. Only artwork inside the page prints.')],['Keyboard Guide','chart'],['Shortcuts',()=>dialog('Keyboard and mouse','Ctrl + plus or minus zooms. Ctrl + 0 fits the page. Ctrl + 1 shows 100%. Pinch or use Ctrl + wheel over the page. Alt-click with the magnifier zooms out. Page Up and Page Down switch pages. Ctrl + G jumps to a page. Ctrl + A selects text in the active frame. Ctrl + X, C and V cut, copy and paste. F3 repeats a search.')],['About Akshara',()=>dialog('About Akshara · '+(window.aksharaVersion||'0.7.11'),'Desktop publishing · Rust and WebView2. Save and Save As write PageMaker PMDs. Check imported artwork, fonts and text wrapping before printing.')]]
+ Help:[['Using Akshara',()=>dialog('Editing a publication','Choose T to edit characters or draw a text frame. Choose the arrow to move objects onto the pasteboard. Shift-click multiple objects to group, align or distribute them. Use Element → Text Wrap on a graphic and File → Color Separations for ink plates. Select characters to format them, or set the font at a caret for new typing. Only artwork inside the page prints.')],['Keyboard Guide','chart'],['Shortcuts',()=>dialog('Keyboard and mouse','Ctrl + plus or minus zooms. Ctrl + 0 fits the page. Ctrl + 1 shows 100%. Pinch or use Ctrl + wheel over the page. Alt-click with the magnifier zooms out. Page Up and Page Down switch pages. Ctrl + G jumps to a page. Ctrl + A selects text in the active frame. Ctrl + X, C and V cut, copy and paste. F3 repeats a search.')],['About Akshara',()=>dialog('About Akshara · '+(window.aksharaVersion||'0.7.12'),'Desktop publishing · Rust and WebView2. Save and Save As write PageMaker PMDs. Check imported artwork, fonts and text wrapping before printing.')]]
 }
 let copied=null,clipText=null
 function copySelection(e,body,cut){

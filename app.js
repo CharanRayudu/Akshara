@@ -426,7 +426,7 @@ async function readPublication(file){
  const fitted=await fitStories(next,repaired||adapted||!/\.akshara$/i.test(file.name))
  return {next,fitted}
 }
-async function openPublication(file,token=null){
+async function openPublication(file,token=null,expand=true){
  // A Windows overwrite invalidates disk-backed File objects in every open tab.
  if(/\.pmd$/i.test(file.name)){
   if(file.size>128*1024*1024)throw Error('PMD files must be 128 MB or smaller')
@@ -434,6 +434,15 @@ async function openPublication(file,token=null){
  }
  const openedFile=file
  let {next,fitted}=await readPublication(file)
+ let structure
+ if(expand&&/\.pmd$/i.test(file.name)){
+  try{structure=PM.relationships(new Uint8Array(await file.arrayBuffer()),next,true)}catch{ /* Preserve unsupported native layouts intact. */ }
+  if(structure){
+   file=new File([structure.bytes],file.name)
+   ;({next,fitted}=await readPublication(file))
+  }
+ }
+ const working=file
  // Only separate recognized native drawings on a private working copy.
  // Keep the rest of the page as its original PageMaker records.
  let split
@@ -454,8 +463,12 @@ async function openPublication(file,token=null){
  const origin=/\.pmd$/i.test(file.name)?{file,original:structuredClone(next)}:null
  if(split){
   for(const {i,frame} of split.drawings)next.pages[i].frames.push(frame)
-  origin.unmodified=openedFile
+  origin.unmodified=working
   origin.snapshot=structuredClone(next)
+ }
+ if(structure){
+  try{structure.apply(next)}catch{return openPublication(openedFile,token,false)}
+  origin.hidden=structure.hidden;origin.native=openedFile;origin.expanded=structuredClone(next)
  }
  newTab(next,true);sourcePMD=origin;destination=token;openedFile.nativeToken=token
  rememberFile(openedFile);lastSaved=structuredClone(next);savedOwner=doc

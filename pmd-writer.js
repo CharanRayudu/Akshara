@@ -612,7 +612,7 @@ const PM = (()=>{
 
  // Keep native record numbers stable. PageMaker uses a directory of
  // 256-entry leaves for large publications. Each added story needs six slots.
- function appendFrames(bytes,publication, additions){
+ function appendFrames(bytes,publication, additions,edit){
   const base=stream(bytes),table=records(base).map(at=>base.slice(at,at+16))
   function rows(id,type,size){
    const result=[],r=table[id]
@@ -663,6 +663,7 @@ const PM = (()=>{
   const slot=table.findIndex(r=>r[1]===40||r[1]===1&&r[11]===40)
   const transforms=slot<0?[]:rows(slot,40,26),previous=transforms.length
   const groups=new Map()
+  if(edit&&edit({rows,put,table,pages,blocks,allocate,lists:groups})===false)return bytes
   for(const {i,frame:f} of additions){
    const page=publication.pages[i],sid=u(pages[i],2)
    check(!f.wrap&&!f.chain&&!f.mask&&!f.nonprinting&&!f.layer&&!f.href&&!f.pasteboard&&
@@ -701,6 +702,183 @@ const PM = (()=>{
   base[8]|=1;base[16]=4;d(base,30,0)
   d(base,22,pos);d(base,26,pos)
   return compound(join(parts))
+ }
+ // Use a private expanded copy for the editor. Adobe keeps a single set of
+ // text/style streams per story and a pair of type-14 sentinels per group.
+ function relationships(bytes,publication,unpack=false,hidden=[]){
+  const links=new Map(),groups=new Map(),bindings=[]
+  const add=(map,id,item)=>{if(!map.has(id))map.set(id,[]);map.get(id).push(item)}
+  if(!unpack&&!publication.pages.some(p=>p.frames.some(f=>f.group||f.chain)))return bytes
+  const result=appendFrames(bytes,publication,[],({rows,put,table,pages,blocks,allocate,lists})=>{
+   const directory=pages.map((pg,i)=>({i,id:u(pg,2),list:rows(u(pg,2),25,258)}))
+   check(new Set(directory.map(dir=>dir.id)).size===directory.length,'Shared spread directory')
+   const changed=new Set()
+   const types=[27,9,13,28,11,12],sizes=[24,16,1,30,80,4]
+   function streams(block){
+    return types.map((t,j)=>{
+     const id=u(block,j*2)
+     check(!blocks.some(b=>b!==block&&u(b,j*2)===id),'Shared story stream')
+     return rows(id,t,sizes[j])
+    })
+   }
+   function write(block,data){
+    data.forEach((items,j)=>put(u(block,2*j),types[j],items.length,join(items)))
+   }
+   function locate(sh,p){
+    const kind=sh[0]
+    const found=p.frames.filter(f=>{
+     if(f.pasteboard||f.cell||(f.kind==='text'?1:shapeCodes[f.shape||f.kind])!==kind)return false
+     const tmp=new Uint8Array(258)
+     if(kind===3)writeDrawing(f,p,tmp,()=>0,()=>{},0,[],()=>1)
+     else writeBounds(tmp,f,p,[],()=>1)
+     return [6,8,10,12].every(k=>Math.abs(view(tmp).getInt16(k,true)-view(sh).getInt16(k,true))<=3)
+    })
+    check(found.length===1,'Ambiguous group or link position')
+    return found[0]
+   }
+   if(unpack){
+    const byStory=new Map()
+    for(const dir of directory){
+     let active=null
+     for(const sh of dir.list){
+      if(sh[0]===14){
+       if(sh[40]===2&&!active)active={start:sh,members:[]}
+       else if(active&&sh[40]===1){
+        const {start,members}=active,id=l(start,254)
+        if(l(start,32)===l(sh,254)&&members.length>1&&members.every(row=>
+         [1,3,4,5,12].includes(row[0])&&l(row,220)===id&&u(row,2)===1088)&&
+         [start,sh].every(row=>l(row,28)===free&&l(row,220)===id)){
+         dir.list=dir.list.filter(row=>row!==start&&row!==sh)
+         changed.add(dir)
+         for(const row of members){
+          w(row,2,0);d(row,220,0)
+          const block=row[0]===1&&blocks.find(b=>l(b,32)===l(row,32))
+          const group='group-'+id
+          if(block&&!u(table[u(block,4)],2))hidden.push({group,i:dir.i,id:l(row,254)})
+          else bindings.push({row,i:dir.i,group})
+         }
+        }
+        active=null
+       }else throw Error('Nested native group')
+       continue
+      }
+      if(active)active.members.push(sh)
+      if(sh[0]===1)add(byStory,l(sh,32),{dir,sh})
+     }
+    }
+    for(const [id,items] of byStory){
+     if(items.length<2)continue
+     const block=blocks.find(b=>l(b,32)===id)
+     check(block,'Missing linked story')
+     const data=streams(block)
+     let start=0,line=0
+     check(data[0].length===items.length,'Incomplete linked frames')
+     data[0].forEach((prop,order)=>{
+      const match=items.find(t=>l(t.sh,36)===l(prop,20))
+      check(match,'Missing linked frame')
+      const {dir,sh}=match
+      const end=start+u(prop,0),last=line+u(prop,4)
+      const slice=arr=>{
+       let pos=0
+       return arr.flatMap(r=>{
+        const n=Math.min(pos+u(r,0),end)-Math.max(pos,start)
+        pos+=u(r,0)
+        if(n<=0)return []
+        const copy=r.slice();w(copy,0,n);return [copy]
+       })
+      }
+      const part=[ [prop],data[1].slice(line,last),data[2].slice(start,end),...data.slice(3).map(slice)]
+      check(end>start&&part.slice(1).every((a,j)=>j===1?a.length===end-start:a.reduce((n,r)=>n+u(r,0),0)===end-start),'Incomplete flow records')
+      const dest=order?block.slice():block
+      if(order){
+       d(dest,32,allocate(26));blocks.push(dest)
+       types.forEach((_,j)=>w(dest,2*j,table.length+j))
+      }
+      write(dest,part)
+      d(sh,32,l(dest,32));sh[40]=1;sh[41]=2
+      changed.add(dir)
+      bindings.push({row:sh,i:dir.i,chain:'story-'+id,order})
+      start=end;line=last
+     })
+     check(start===data[2].length&&line===data[1].length,'Overset native story')
+    }
+    if(!bindings.length)return false
+   }else{
+    for(const dir of directory){
+     const p=publication.pages[dir.i]
+     for(const f of p.frames){
+      if(!f.group&&!f.chain)continue
+      const candidates=dir.list.filter(sh=>{
+       try{return locate(sh,p)===f}catch{return false}
+      })
+      check(candidates.length===1,'Cannot identify a group member or linked frame on page '+(dir.i+1))
+      const sh=candidates[0]
+      check(!l(sh,220)&&!u(sh,2),'Already grouped or locked frame')
+      if(f.group)add(groups,f.group,{dir,sh})
+      if(f.chain)add(links,f.chain,{dir,sh,f})
+      changed.add(dir)
+     }
+    }
+    for(const chain of links.values()){
+     if(chain.length<2)continue
+     chain.sort((a,b)=>a.f.order-b.f.order)
+     const combined=types.map(()=>[])
+     let first
+     for(const [n,{sh}] of chain.entries()){
+      const block=blocks.find(b=>l(b,32)===l(sh,32))
+      check(block&&sh[0]===1,'Invalid chain member')
+      const data=streams(block)
+      check(data[0].length===1&&u(data[0][0],0)===data[2].length,'Invalid linked story length')
+      data.forEach((arr,j)=>{
+       check(combined[j].length+arr.length<=65535,'Linked story exceeds the native record limit')
+       for(const item of arr)combined[j].push(item)
+      })
+      if(!n)first=block
+      else{
+       blocks.splice(blocks.indexOf(block),1)
+       types.forEach((_,j)=>table[u(block,2*j)]=new Uint8Array(16))
+      }
+      d(sh,32,l(first,32));sh[40]=Number(n===0);sh[41]=n===chain.length-1?2:3
+     }
+     write(first,combined)
+    }
+    // Adobe can group a zero-length story that the text renderer omits.
+    // Keep that native member attached when the visible group survives.
+    for(const {group,i,id} of hidden){
+     if(!groups.has(group))continue
+     const dir=directory[i],sh=dir.list.find(row=>row[0]===1&&l(row,254)===id)
+     check(sh,'Missing empty group member')
+     groups.get(group).push({dir,sh})
+     changed.add(dir)
+    }
+    for(const members of groups.values()){
+     if(members.length<2)continue
+     const dir=members[0].dir
+     check(members.every(t=>t.dir===dir),'Group spans multiple pages')
+     const shapes=dir.list.filter(sh=>members.some(t=>t.sh===sh))
+     const a=allocate(25),b=allocate(25),marker=new Uint8Array(258)
+     marker[0]=14;marker[1]=3;w(marker,2,1088);w(marker,14,2049)
+     d(marker,28,free);d(marker,32,b);d(marker,42,free);d(marker,220,a)
+     marker[230]=1;marker.fill(255,246,254)
+     for(const k of [6,8,10,12]){
+      const vals=shapes.map(sh=>view(sh).getInt16(k,true))
+      w(marker,k,(k<10?Math.min(...vals):Math.max(...vals))&65535)
+     }
+     const end=marker.slice()
+     marker[40]=2;end[40]=1;d(marker,254,a);d(end,254,b)
+     for(const sh of shapes){w(sh,2,1088);d(sh,220,a)}
+     dir.list=dir.list.flatMap(sh=>sh===shapes.at(-1)?[marker,...shapes,end]:shapes.includes(sh)?[]:[sh])
+    }
+   }
+   for(const dir of changed)lists.set(dir.id,dir.list)
+   if(unpack)bindings.forEach(t=>t.locate=locate)
+  })
+  if(!unpack)return result
+  if(!bindings.length)return null
+  return {bytes:result,hidden,apply(pub){
+   const mapped=bindings.map(({row,i,locate,...props})=>[locate(row,pub.pages[i]),props])
+   for(const [f,props] of mapped)Object.assign(f,props)
+  }}
  }
  function revise(bytes,changes){
   const base=stream(bytes),offsets=records(base)
@@ -772,7 +950,7 @@ const PM = (()=>{
    return addresses
   }
   const deleted=new Set()
-  for(const {before,frame,alignOnly,geometry,source,rebuild,remove} of [...changes].sort((a,b)=>Number(!!b.geometry)-Number(!!a.geometry))){
+  for(const {before,frame,alignOnly,geometry,source,rebuild,remove,cells} of [...changes].sort((a,b)=>Number(!!b.geometry)-Number(!!a.geometry))){
    const pattern=raw(before),replacement=remove?pattern:encodeText(frame)
    const hits=table.flatMap((r,i)=>r[1]===13&&u(r,2)===pattern.length&&pattern.every((v,k)=>initial[l(r,4)+k]===v)?[i]:[])
    let candidates=blocks.filter(off=>hits.includes(u(base,off+4)))
@@ -788,6 +966,40 @@ const PM = (()=>{
    check(candidates.length===1,'Cannot identify a unique native story')
    const block=candidates[0],id=u(base,block+4),diff=replacement.length-pattern.length
    check(blocks.filter(off=>u(base,off+4)===id).length===1,'Shared story')
+   if(cells){
+    // Retain the original tab leaders, borders, paragraph styles and line
+    // boundaries. Only resize the runs containing the edited characters.
+    const spans=cells.map(({start,end,to})=>{
+     const delta=to.length-(end-start)
+     // Trim matching ends before mapping the insertion/deletion to its
+     // containing run. An insertion at a boundary inherits the next run.
+     while(to.length&&end>start&&before[end-1]===to.at(-1)){end--;to=to.slice(0,-1)}
+     while(to.length&&end>start&&before[start]===to[0]){start++;to=to.slice(1)}
+     if(start===end&&start===before.length)start--
+     return {start,end,delta}
+    })
+    for(const [j,type,size] of [[0,27,24],[1,9,16],[3,28,30],[4,11,80],[5,12,4]]){
+     const seq=u(initial,block+j*2),rec=table[seq]
+     check(rec?.[1]===type&&blocks.every(b=>b===block||u(initial,b+j*2)!==seq),'Shared table formatting')
+     let offset=0
+     for(let n=0;n<u(rec,2);n++){
+      const at=l(rec,4)+n*size,count=u(initial,at),end=offset+count
+      let length=count
+      for(const edit of spans){
+       if(edit.start>=end||edit.end<offset||edit.end===offset&&edit.start<offset)continue
+       const delta=edit.delta
+       if(!delta)continue
+       check(edit.start>=offset&&edit.end<=end,'Table edit crosses a formatting or line boundary')
+       length+=delta
+      }
+      check(length>=0&&length<=65535,'Invalid table run length')
+      w(base,at,length);offset=end
+     }
+     check(offset===before.length,'Incomplete table story')
+    }
+    put(id,13,replacement.length,replacement)
+    continue
+   }
    if(remove){
     const matches=linked(block)
     check(matches.length===1&&!deleted.has(block),'Cannot remove a shared or linked story')
@@ -1124,5 +1336,5 @@ const PM = (()=>{
   }
   return bytes
  }
- return {frameParts,splitDrawings,appendFrames,convertTelugu,anuTelugu,portableSeed,create,exportNew,revise,stream,decodeRaster}
+ return {relationships,frameParts,splitDrawings,appendFrames,convertTelugu,anuTelugu,portableSeed,create,exportNew,revise,stream,decodeRaster}
 })()

@@ -105,7 +105,7 @@ function characterDialog(){
 }
 function separateCopy(f){
  const copy=structuredClone(f)
- delete copy.sourceSlot;delete copy.imported;delete copy.cell;delete copy.fitRatio
+ delete copy.tableSource;delete copy.sourceSlot;delete copy.imported;delete copy.cell;delete copy.fitRatio
  delete copy.pasteboard;delete copy.chain;delete copy.order;delete copy.autoflow
  return copy
 }
@@ -219,6 +219,7 @@ function detachFrame(f){
  putRuns(target,(chain[k+1]?[f,target]:[target,f]).flatMap(runsOf))
  delete f.chain;delete f.order;delete f.autoflow
  const rest=chainOf(target)
+ if(rest.length===1){delete target.chain;delete target.order;delete target.autoflow;return}
  rest.forEach((t,i)=>t.frame.order=i)
  const auto=target.autoflow
  target.autoflow=false;reflow(target);target.autoflow=auto
@@ -234,7 +235,7 @@ function comparable(publication,normalizeAlignment=false){
  for(const p of copy.pages)for(const f of p.frames){
   if(f.kind!=='text')continue
   // Fitting is calculated by the renderer and can change after any edit.
-  delete f.sourceSlot;delete f.boardSlot;delete f.fitRatio
+  delete f.tableSource;delete f.sourceSlot;delete f.boardSlot;delete f.fitRatio
   if(!f.angle)delete f.angle
   for(const k of ['x','y','w','h','angle'])if(f[k]!=null)f[k]=Math.round(f[k]*10)/10
   if(normalizeAlignment){
@@ -263,16 +264,25 @@ function pmdByte(c){
  return winByte.get(c)
 }
 async function checkedPMD(strict=!!sourcePMD&&doc.pages.some(p=>p.art)){
- if(!sourcePMD)return PM.exportNew()
- if(!strict&&!doc.pages.some(p=>p.art))return PM.exportNew()
- try{return await reviseSource(sourcePMD)}
+ if(sourcePMD?.native&&JSON.stringify(doc)===JSON.stringify(sourcePMD.expanded))
+  return new Uint8Array(await sourcePMD.native.arrayBuffer())
+ const layout=structuredClone(doc)
+ const plain=structuredClone(layout)
+ for(const p of plain.pages)for(const f of p.frames){
+  delete f.chain;delete f.order;delete f.autoflow;delete f.group
+ }
+ const hidden=sourcePMD?.hidden
+ const wrap=bytes=>PM.relationships(bytes,layout,false,hidden)
+ if(!sourcePMD)return wrap(await PM.exportNew())
+ if(!strict&&!doc.pages.some(p=>p.art))return wrap(await PM.exportNew())
+ try{return wrap(await reviseSource(sourcePMD,plain))}
  catch(error){
   if(strict)throw Error('Save stopped to protect existing content. '+error.message+' The original PMD was left unchanged.')
   if(!window.aksharaDesktop&&!doc.pages.some(p=>p.frames.some(f=>/[ఀ-౿]/.test(f.text))))throw error
-  return PM.exportNew()
+  return wrap(await PM.exportNew())
  }
 }
-async function reviseSource({file,original,unmodified,snapshot}){
+async function reviseSource({file,original,unmodified,snapshot},doc){
  if(unmodified&&JSON.stringify(doc)===JSON.stringify(snapshot))
   return new Uint8Array(await unmodified.arrayBuffer())
  const wanted=structuredClone(doc),additions=[]
@@ -389,7 +399,7 @@ async function reviseSource({file,original,unmodified,snapshot}){
 async function reviseExisting(file,original,wanted){
  const trial=structuredClone(original),changes=[]
  let fail='Unsupported change to publication structure.'
- const processed=new Set()
+ const processed=new Set(),tables=new Map()
  for(const [i,p] of trial.pages.entries())for(const [j,f] of p.frames.entries()){
   const after=wanted.pages[i]?.frames[j]
   if(!after)throw Error('Page '+(i+1)+': removing frames is not yet supported.')
@@ -427,6 +437,19 @@ async function reviseExisting(file,original,wanted){
   const rebuild=indents.some(k=>(f[k]||0)!==(after[k]||0))||runsChanged||
     (paragraphEdit&&JSON.stringify(breaks(f.text))!==JSON.stringify(breaks(to||'')))||
     (alignmentEdited&&f.text!==to)
+  if(f.tableSource&&f.text!==to){
+   const t=f.tableSource,key=[i,t.x,t.y,t.w,t.h].join('/')
+   if(!to||/[\t\n]/.test(to)||alignmentEdited||after.kind!=='text')throw Error(fail)
+   if(!tables.has(key)){
+    const change={before:t.text,frame:{...f,text:t.text},source:{...source,x:t.x-p.w/2,y:t.y-p.h/2,w:t.w,h:t.h},cells:[]}
+    tables.set(key,change);changes.push(change)
+   }
+   const c=tables.get(key)
+   if(c.before!==t.text||t.text.slice(t.start,t.start+f.text.length)!==f.text)throw Error(fail)
+   c.cells.push({start:t.start,end:t.start+f.text.length,to})
+   putRuns(f,runsOf(after))
+   continue
+  }
   if(rebuild&&!f.cell&&!f.pasteboard&&to&&after.kind==='text'){
    changes.push({f,before:f.text,to,frame:after,source,rebuild:true})
    putRuns(f,runsOf(after))
@@ -455,7 +478,16 @@ async function reviseExisting(file,original,wanted){
   if(before.length===to.length)updateStoryText(f,to)
   else{f.text=to;if(wanted.pages[i].frames[j].runs)f.runs=structuredClone(wanted.pages[i].frames[j].runs);else delete f.runs}
  }
- const alignment=changes.some(c=>c.rebuild||c.alignOnly||c.before.length!==c.to.length)
+ for(const c of tables.values()){
+  let end=c.before.length
+  for(const edit of c.cells.sort((a,b)=>b.start-a.start)){
+   if(edit.end>end)throw Error('Overlapping table cells')
+   c.frame.text=c.frame.text.slice(0,edit.start)+edit.to+c.frame.text.slice(edit.end)
+   end=edit.start
+  }
+  c.to=c.frame.text
+ }
+ const alignment=tables.size>0||changes.some(c=>c.rebuild||c.alignOnly||c.before.length!==c.to.length)
  if(comparable(trial,alignment)!==comparable(wanted,alignment)){
   for(const [i,p] of trial.pages.entries())for(const [j,f] of p.frames.entries()){
    const other=wanted.pages[i]?.frames[j]
