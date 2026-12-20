@@ -771,13 +771,14 @@ const PM = (()=>{
    }else add(r)
    return addresses
   }
-  for(const {before,frame,alignOnly,geometry,source,rebuild} of [...changes].sort((a,b)=>Number(!!b.geometry)-Number(!!a.geometry))){
-   const pattern=raw(before),replacement=encodeText(frame)
+  const deleted=new Set()
+  for(const {before,frame,alignOnly,geometry,source,rebuild,remove} of [...changes].sort((a,b)=>Number(!!b.geometry)-Number(!!a.geometry))){
+   const pattern=raw(before),replacement=remove?pattern:encodeText(frame)
    const hits=table.flatMap((r,i)=>r[1]===13&&u(r,2)===pattern.length&&pattern.every((v,k)=>initial[l(r,4)+k]===v)?[i]:[])
    let candidates=blocks.filter(off=>hits.includes(u(base,off+4)))
    const linked=off=>shapes.filter(at=>l(base,at+32)===l(base,off+32))
-   if(candidates.length>1&&source){
-    const page=source.pages===pages.length?pageShapes(source.page):null
+   if((remove||candidates.length>1)&&source){
+    const page=frame.pasteboard?null:source.pages===pages.length?pageShapes(source.page):null
     const rad=(source.angle||0)*Math.PI/180,c=Math.abs(Math.cos(rad)),s=Math.abs(Math.sin(rad))
     const x=source.x+(source.w*(1-c)-source.h*s)/2,y=source.y+(source.h*(1-c)-source.w*s)/2
     candidates=candidates.filter(off=>linked(off).some(at=>
@@ -787,6 +788,24 @@ const PM = (()=>{
    check(candidates.length===1,'Cannot identify a unique native story')
    const block=candidates[0],id=u(base,block+4),diff=replacement.length-pattern.length
    check(blocks.filter(off=>u(base,off+4)===id).length===1,'Shared story')
+   if(remove){
+    const matches=linked(block)
+    check(matches.length===1&&!deleted.has(block),'Cannot remove a shared or linked story')
+    const shape=matches[0],slot=frame.pasteboard?6:u(initial,pages[source.page]+2)
+    const belongs=(index,type,size,at)=>{
+     const row=table[index],offset=l(row,4)
+     return row[1]===type&&at>=offset&&at<offset+size*u(row,2)&&(at-offset)%size===0
+    }
+    check(belongs(slot,25,258,shape)&&belongs(2,26,36,block),'Split or shared frame directory')
+    const types=[27,9,13,28,11,12]
+    for(const [j,type] of types.entries()){
+     const idx=u(initial,block+2*j)
+     check(table[idx]?.[1]===type&&blocks.every(b=>b===block||u(initial,b+2*j)!==idx),'Shared story properties')
+     base.fill(0,offsets[idx],offsets[idx]+16)
+    }
+    deleted.add(block);deleted.add(shape)
+    continue
+   }
    if(geometry){
     const matches=linked(block)
     check(matches.length===1,'Cannot identify a unique text frame')
@@ -936,6 +955,24 @@ const PM = (()=>{
    }
    put(id,13,replacement.length,replacement)
   }
+  // Compact after all matches are resolved. Surviving records retain their
+  // IDs, so later stories and pasteboard items still reference the same data.
+  if(deleted.size)for(const [i,r] of table.entries()){
+   const size=r[1]===25?258:r[1]===26?36:0
+   if(!size)continue
+   const start=l(r,4),n=u(r,2)
+   let count=0
+   for(let j=0;j<n;j++){
+    const at=start+j*size
+    if(deleted.has(at))continue
+    if(j!==count)base.copyWithin(start+count*size,at,at+size)
+    count++
+   }
+   if(count<n){
+    w(base,offsets[i]+2,count)
+    base.fill(0,start+count*size,start+n*size)
+   }
+  }
   if(transformsChanged){
    const slot=table.findIndex(r=>r[1]===40)
    check(slot>=0&&table.filter(r=>r[1]===40).length===1,'Unsupported transform directory')
@@ -1015,10 +1052,11 @@ const PM = (()=>{
   if(!/[\u0c00-\u0c7f]/.test(f.text))return
   const out=[]
   for(const run of runsOf(f)){
+   const face=anu.fonts.has(run.font)?run.font:'AnupamaThin'
    for(const text of run.text.split(/([\u0c00-\u0c7f]+)/)){
     if(!text)continue
-    if(/[\u0c00-\u0c7f]/.test(text))out.push({...run,font:'AnupamaThin',text:anuTelugu(text)})
-    else out.push({...run,text,...(/^\s+$/.test(text)&&/[\u0c00-\u0c7f]/.test(run.text)?{font:'AnupamaThin'}:{})})
+    if(/[\u0c00-\u0c7f]/.test(text))out.push({...run,font:face,text:anuTelugu(text)})
+    else out.push({...run,text,...(/^\s+$/.test(text)&&/[\u0c00-\u0c7f]/.test(run.text)?{font:face}:{})})
    }
   }
   putRuns(f,out)

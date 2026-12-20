@@ -4,7 +4,7 @@ const el=(tag,cls)=>Object.assign(document.createElement(tag),{className:cls})
 const note=s=>$('status').textContent=s
 const blank=(w=595,h=842,margins)=>({w,h,frames:[],margins:margins&&{...margins}})
 function frame(kind,x,y,w,h,text='',size=22,color='#173f3b'){
- return {kind,x,y,w,h,text,size,color,font:'Noto Serif Telugu',leading:1.4}
+ return {kind,x,y,w,h,text,size,color,font:kind==='text'?'Noto Serif Telugu':undefined,leading:1.4}
 }
 const demo=blank()
 demo.frames=[
@@ -416,7 +416,7 @@ async function readPublication(file){
  const board=next.pages[0].pasteboard
  if(board){
   delete next.pages[0].pasteboard
-  for(const f of board.frames)f.pasteboard=true
+  board.frames.forEach((f,j)=>{f.pasteboard=true;f.boardSlot=j})
   for(const p of next.pages){
    p.frames.push(...board.frames)
    if(board.art&&/<(?:svg:)?(?:polygon|rect|ellipse|path|line|image)\b/.test(board.art))p.boardArt=board.art
@@ -446,6 +446,10 @@ async function openPublication(file,token=null){
    if(plain.next.pages.length!==next.pages.length)throw Error('Inconsistent drawing page count')
    file=base;next=plain.next;fitted=plain.fitted
   }
+ }
+ // Keep the source slot through undo/redo, even when adjacent stories match.
+ if(/\.pmd$/i.test(file.name))for(const p of next.pages){
+  p.frames.forEach((f,j)=>{if(!f.pasteboard)f.sourceSlot=j})
  }
  const origin=/\.pmd$/i.test(file.name)?{file,original:structuredClone(next)}:null
  if(split){

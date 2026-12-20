@@ -76,6 +76,30 @@ with sync_playwright() as pw:
             return true
         }""")
         print('Two native mixed text, lines, shapes, patterns and rotation saves passed')
+    # Identical text, a rotated duplicate, and drawings must stay independent.
+    ev("""()=>{newTab({name:'Deletion',pages:[blank()]})
+      const p=page()
+      for(const [i,font] of ['AnupamaThin','AnupamaBold','AnupamaThin'].entries()){
+        p.frames.push({...frame('text',60,90+i*60,260,45,PM.anuTelugu('తెలుగు'),18,'#000000'),
+         font,angle:i===2?13:0})
+      }
+      p.frames.push(outlineShape('circle',100,280,100,80),outlineShape('box',350,320,80,80))
+    }""")
+    assert ev("""async()=>{
+      const reopen=async()=>openPublication(new File([await checkedPMD(true)],'Delete.pmd'))
+      await reopen()
+      setTool('pointer')
+      for(const i of [3,2,0]){select(i);arrange('remove')}
+      page().frames.push({...outlineShape('image',85,620,70,50),shape:'polygon',angle:15})
+      await reopen()
+      const fs=page().frames
+      if(fs.length!==3||fs[0].font!=='AnupamaBold'||fs[0].text!==PM.anuTelugu('తెలుగు')||
+         fs[1].kind!=='box'||fs[2].shape!=='polygon'||fs[2].angle!==15)return false
+      select(0);arrange('remove')
+      await reopen()
+      return page().frames.length===2&&page().frames.every(f=>!f.font&&f.kind!=='text')
+    }""")
+    print('Deleted duplicate stories, rotated text, a drawing and the final text without changing surviving fonts')
     assert not errors,errors
     browser.close()
 http.shutdown()

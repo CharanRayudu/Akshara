@@ -29,7 +29,8 @@ function putRuns(f,runs){
   else list.push({...r})
  }
  f.text=list.map(r=>r.text).join('')
- if(list.length===1)Object.assign(f,styleOf(list[0]))
+ // Keep the frame's summary typeface in sync when a run is deleted.
+ if(list.length)Object.assign(f,styleOf(list.reduce((best,r)=>r.text.length>best.text.length?r:best)))
  if(list.length>1)f.runs=list
  else delete f.runs
 }
@@ -112,6 +113,10 @@ function selectRange(body,start,end=start){
 }
 function fontForKeyboard(){
  if(legacyMode())return $('anuFont').value||'AnupamaThin'
+ if($('keys').value==='system'&&sourcePMD){
+  const prior=page().frames.find(f=>f.kind==='text'&&!f.pasteboard&&!anu.fonts.has(f.font))
+  return prior?.font||'Arial'
+ }
  return ['system','apple','doe'].includes($('keys').value)?'Noto Serif Telugu':'Nirmala UI'
 }
 function syncControls(state){
@@ -284,7 +289,11 @@ function chooseKeyboard(){
  if(mode.includes('_'))note('Beta layout · Select a matching legacy font and verify output')
 }
 $('keys').onchange=chooseKeyboard
-$('anuFont').onchange=()=>formatText('font',$('anuFont').value)
+$('anuFont').onchange=()=>{
+ const font=$('anuFont').value
+ if(!activeState())$('keys').value=matchingKeyboard({font})
+ else formatText('font',font)
+}
 for(const k of ['bold','italic','underline'])$(k).onclick=()=>formatText(k)
 for(const k of ['size','color','font']){
  const old=$(k).onchange
@@ -829,7 +838,7 @@ const menus={
  Utilities:[['Find…',findText,'Ctrl+F'],['Find Next',()=>findText(true),'F3'],['Change All…',replaceAll,'Ctrl+H'],['Word Count',()=>{const t=doc.pages.flatMap(p=>p.frames.map(f=>f.text||'')).join(' ').trim();dialog('Publication statistics',doc.pages.length+' pages · '+(t.match(/\S+/g)||[]).length+' words · '+t.length+' characters')}],['Script Manager',()=>{$('scripts').hidden=false;$('keys').focus();fit()}],['Keyboard Guide','chart'],['Load Font…','loadFont']],
  View:[['Fit in Window',()=>zoomAt(0),'Ctrl+0'],['Actual Size',()=>zoomAt(100),'Ctrl+1'],['Zoom In',()=>zoomStep(1),'Ctrl++'],['Zoom Out',()=>zoomStep(-1),'Ctrl+-'],['Fit Width',()=>{zoomAt(($('desk').clientWidth-48)*75/page().w);$('desk').scrollLeft=boardMetrics.x-24}],['Show / Hide Guides','guides'],['Show / Hide Rulers',()=>$('workspace').classList.toggle('noRules')]],
  Window:[['Dock Control Palette',()=>dockBar()],['Show / Hide Colors',()=>togglePanel('colors')],['Show / Hide Styles',()=>togglePanel('styles')],['Show / Hide Toolbox',()=>togglePanel('tools')],['Show / Hide Control Palette',()=>togglePanel('controlBar')],['Show / Hide Script Manager',()=>togglePanel('scripts')],['Show / Hide Pages',()=>togglePanel('pagePanel')]],
- Help:[['Using Akshara',()=>dialog('Editing a publication','Choose T to edit characters or draw a text frame. Choose the arrow to move objects onto the pasteboard. Shift-click multiple objects to group, align or distribute them. Use Element → Text Wrap on a graphic and File → Color Separations for ink plates. Select characters to format them, or set the font at a caret for new typing. Only artwork inside the page prints.')],['Keyboard Guide','chart'],['Shortcuts',()=>dialog('Keyboard and mouse','Ctrl + plus or minus zooms. Ctrl + 0 fits the page. Ctrl + 1 shows 100%. Pinch or use Ctrl + wheel over the page. Alt-click with the magnifier zooms out. Page Up and Page Down switch pages. Ctrl + G jumps to a page. Ctrl + A selects text in the active frame. Ctrl + X, C and V cut, copy and paste. F3 repeats a search.')],['About Akshara',()=>dialog('About Akshara · '+(window.aksharaVersion||'0.7.10'),'Desktop publishing · Rust and WebView2. Save and Save As write PageMaker PMDs. Check imported artwork, fonts and text wrapping before printing.')]]
+ Help:[['Using Akshara',()=>dialog('Editing a publication','Choose T to edit characters or draw a text frame. Choose the arrow to move objects onto the pasteboard. Shift-click multiple objects to group, align or distribute them. Use Element → Text Wrap on a graphic and File → Color Separations for ink plates. Select characters to format them, or set the font at a caret for new typing. Only artwork inside the page prints.')],['Keyboard Guide','chart'],['Shortcuts',()=>dialog('Keyboard and mouse','Ctrl + plus or minus zooms. Ctrl + 0 fits the page. Ctrl + 1 shows 100%. Pinch or use Ctrl + wheel over the page. Alt-click with the magnifier zooms out. Page Up and Page Down switch pages. Ctrl + G jumps to a page. Ctrl + A selects text in the active frame. Ctrl + X, C and V cut, copy and paste. F3 repeats a search.')],['About Akshara',()=>dialog('About Akshara · '+(window.aksharaVersion||'0.7.11'),'Desktop publishing · Rust and WebView2. Save and Save As write PageMaker PMDs. Check imported artwork, fonts and text wrapping before printing.')]]
 }
 let copied=null,clipText=null
 function copySelection(e,body,cut){

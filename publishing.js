@@ -105,6 +105,7 @@ function characterDialog(){
 }
 function separateCopy(f){
  const copy=structuredClone(f)
+ delete copy.sourceSlot;delete copy.imported;delete copy.cell;delete copy.fitRatio
  delete copy.pasteboard;delete copy.chain;delete copy.order;delete copy.autoflow
  return copy
 }
@@ -233,7 +234,7 @@ function comparable(publication,normalizeAlignment=false){
  for(const p of copy.pages)for(const f of p.frames){
   if(f.kind!=='text')continue
   // Fitting is calculated by the renderer and can change after any edit.
-  delete f.fitRatio
+  delete f.sourceSlot;delete f.boardSlot;delete f.fitRatio
   if(!f.angle)delete f.angle
   for(const k of ['x','y','w','h','angle'])if(f[k]!=null)f[k]=Math.round(f[k]*10)/10
   if(normalizeAlignment){
@@ -275,6 +276,50 @@ async function reviseSource({file,original,unmodified,snapshot}){
  if(unmodified&&JSON.stringify(doc)===JSON.stringify(snapshot))
   return new Uint8Array(await unmodified.arrayBuffer())
  const wanted=structuredClone(doc),additions=[]
+ // Remove only missing original stories. A drawing or a freshly pasted
+ // story may now occupy the same array index as a removed story.
+ const removals=[],kept=structuredClone(original),seen=new Set()
+ for(const [i,p] of wanted.pages.entries()){
+  const old=original.pages[i]
+  if(!old||!old.frames.some(f=>f.sourceSlot!=null||f.pasteboard))continue
+  const bySlot=new Map(),extras=[],board=[]
+  for(const f of p.frames){
+   if(f.pasteboard)board.push(f)
+   else if(f.sourceSlot==null)extras.push(f)
+   else{
+    if(bySlot.has(f.sourceSlot)||old.frames[f.sourceSlot]?.sourceSlot!==f.sourceSlot)
+     throw Error('Ambiguous source frame on page '+(i+1))
+    bySlot.set(f.sourceSlot,f)
+   }
+  }
+  const survivors=[]
+  kept.pages[i].frames=old.frames.filter(f=>{
+   const live=f.pasteboard?board.find(b=>b.boardSlot===f.boardSlot):bySlot.get(f.sourceSlot)
+   if(live&&(!f.text||live.text)){survivors.push(live);return true}
+   if(f.cell||f.chain||f.kind!=='text')throw Error('Cannot remove part of a linked story or table.')
+   if(!seen.has(f)){
+    seen.add(f)
+    removals.push({before:f.text,frame:f,remove:true,source:{page:i,pages:original.pages.length,
+     x:f.x-old.w/2,y:f.y-old.h/2,w:f.w,h:f.h,angle:f.angle}})
+   }
+   return false
+  })
+  p.frames=[...survivors,...extras]
+ }
+ if(removals.length){
+  const bytes=PM.revise(new Uint8Array(await file.arrayBuffer()),removals)
+  file=new File([bytes],file.name)
+  const {next}=await readPublication(file)
+  for(const [i,p] of next.pages.entries()){
+   p.margins=kept.pages[i]?.margins
+   // The reader derives this flag from the visible records, including
+   // when the final story disappears from an otherwise blank working page.
+   if(kept.pages[i])kept.pages[i].emptyImport=wanted.pages[i].emptyImport=p.emptyImport
+  }
+  if(comparable(next,true)!==comparable(kept,true))throw Error('Remaining content changed during deletion.')
+  original=kept
+  snapshot=null
+ }
  // Keep the unmodified native shape directory for text-only edits, including
  // single-byte corrections. Never repack a drawing just because it was opened.
  if(snapshot&&wanted.pages.length===snapshot.pages.length&&wanted.pages.every((p,i)=>{
@@ -321,6 +366,7 @@ async function reviseSource({file,original,unmodified,snapshot}){
  }
  for(const [i,p] of next.pages.entries()){
   const added=additions.filter(a=>a.i===i&&a.frame.kind==='text')
+  if(added.length)p.emptyImport=wanted.pages[i].emptyImport
   if(!added.length)continue
   const count=wanted.pages[i].frames.filter(f=>!f.pasteboard).length
   const frames=p.frames.splice(count,added.length)
