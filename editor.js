@@ -527,7 +527,7 @@ function layoutBoard(){
  const d=$('desk'),p=page(),w=p.w*scale,h=p.h*scale
  $('sheet').style.setProperty('--handle-size',Math.max(3,10/scale)+'px')
  $('sheet').style.setProperty('--hit-size',8/scale+'px')
- const extents=p.frames.flatMap(f=>f.kind==='line'?lineEnds(f).map(pt=>({...pt,w:0,h:0})):[f])
+ const extents=p.frames.map(objectBounds)
  const x=Math.ceil(Math.max(d.clientWidth,.8*w,...extents.map(f=>-f.x*scale+60)))
  const y=Math.ceil(Math.max(250,d.clientHeight*.6,...extents.map(f=>-f.y*scale+60)))
  const right=Math.max(x,...extents.map(f=>(f.x+f.w-p.w)*scale+60))
@@ -689,6 +689,7 @@ function toggleEmptyFrame(){
  })
 }
 function selectStory(){
+ if(tool==='pointer')return selectObjects()
  const s=activeState()
  if(!s){note('Choose a text frame first');return}
  setTool('text');selectRange(s.body,0,s.f.text.length);capture(s.body,true)
@@ -839,7 +840,7 @@ const menus={
  Utilities:[['Find…',findText,'Ctrl+F'],['Find Next',()=>findText(true),'F3'],['Change All…',replaceAll,'Ctrl+H'],['Word Count',()=>{const t=doc.pages.flatMap(p=>p.frames.map(f=>f.text||'')).join(' ').trim();dialog('Publication statistics',doc.pages.length+' pages · '+(t.match(/\S+/g)||[]).length+' words · '+t.length+' characters')}],['Script Manager',()=>{$('scripts').hidden=false;$('keys').focus();fit()}],['Keyboard Guide','chart'],['Load Font…','loadFont']],
  View:[['Fit in Window',()=>zoomAt(0),'Ctrl+0'],['Actual Size',()=>zoomAt(100),'Ctrl+1'],['Zoom In',()=>zoomStep(1),'Ctrl++'],['Zoom Out',()=>zoomStep(-1),'Ctrl+-'],['Fit Width',()=>{zoomAt(($('desk').clientWidth-48)*75/page().w);$('desk').scrollLeft=boardMetrics.x-24}],['Show / Hide Guides','guides'],['Show / Hide Rulers',()=>$('workspace').classList.toggle('noRules')]],
  Window:[['Dock Control Palette',()=>dockBar()],['Show / Hide Colors',()=>togglePanel('colors')],['Show / Hide Styles',()=>togglePanel('styles')],['Show / Hide Toolbox',()=>togglePanel('tools')],['Show / Hide Control Palette',()=>togglePanel('controlBar')],['Show / Hide Script Manager',()=>togglePanel('scripts')],['Show / Hide Pages',()=>togglePanel('pagePanel')]],
- Help:[['Using Akshara',()=>dialog('Editing a publication','Choose T to edit characters or draw a text frame. Choose the arrow to move objects onto the pasteboard. Shift-click multiple objects to group, align or distribute them. Use Element → Text Wrap on a graphic and File → Color Separations for ink plates. Select characters to format them, or set the font at a caret for new typing. Only artwork inside the page prints.')],['Keyboard Guide','chart'],['Shortcuts',()=>dialog('Keyboard and mouse','Ctrl + plus or minus zooms. Ctrl + 0 fits the page. Ctrl + 1 shows 100%. Pinch or use Ctrl + wheel over the page. Alt-click with the magnifier zooms out. Page Up and Page Down switch pages. Ctrl + G jumps to a page. Ctrl + A selects text in the active frame. Ctrl + X, C and V cut, copy and paste. F3 repeats a search.')],['About Akshara',()=>dialog('About Akshara · '+(window.aksharaVersion||'0.7.12'),'Desktop publishing · Rust and WebView2. Save and Save As write PageMaker PMDs. Check imported artwork, fonts and text wrapping before printing.')]]
+ Help:[['Using Akshara',()=>dialog('Editing a publication','Choose T to edit characters or draw a text frame. Choose the arrow to move objects onto the pasteboard. Shift-click multiple objects to group, align or distribute them. Use Element → Text Wrap on a graphic and File → Color Separations for ink plates. Select characters to format them, or set the font at a caret for new typing. Only artwork inside the page prints.')],['Keyboard Guide','chart'],['Shortcuts',()=>dialog('Keyboard and mouse','Ctrl + plus or minus zooms. Ctrl + 0 fits the page. Ctrl + 1 shows 100%. Pinch or use Ctrl + wheel over the page. Alt-click with the magnifier zooms out. Page Up and Page Down switch pages. Ctrl + G jumps to a page. Ctrl + A selects text in the active frame. Ctrl + X, C and V cut, copy and paste. F3 repeats a search.')],['About Akshara',()=>dialog('About Akshara · '+(window.aksharaVersion||'0.7.13'),'Desktop publishing · Rust and WebView2. Save and Save As write PageMaker PMDs. Check imported artwork, fonts and text wrapping before printing.')]]
 }
 let copied=null,clipText=null
 function copySelection(e,body,cut){
@@ -928,6 +929,7 @@ document.addEventListener('keydown',e=>{
   const k=e.key.toLowerCase(),id={n:'fresh',d:'photo',b:'bold',i:'italic',u:'underline'}[k]
   if(id){e.preventDefault();$(id).click()}
   if(k==='a'&&e.shiftKey){e.preventDefault();runCommand(menus.Edit.find(a=>a[0]==='Deselect All')[1]);return}
+  if(k==='a'&&tool==='pointer'){e.preventDefault();selectObjects();return}
   if(k==='a'&&current()?.kind==='text'){
    e.preventDefault();const s=activeState();setTool('text');selectRange(s.body,0,s.f.text.length);capture(s.body,true)
   }
@@ -971,12 +973,14 @@ board.addEventListener('pointerdown',e=>{
   beginSegment(e)
   return
  }
- if(e.target.closest('.frame'))return
- select(-1)
- if(['pointer','rotate','crop'].includes(tool))return
+ if(e.target.closest('.frame,.moveSelection'))return
+ const marquee=tool==='pointer',extend=marquee&&e.shiftKey
+ if(!extend)select(-1)
+ if(['rotate','crop'].includes(tool))return
+ if(marquee){document.activeElement.blur();selectionState=null}
  e.preventDefault();e.stopPropagation()
  const rect=$('sheet').getBoundingClientRect(),startX=(e.clientX-rect.left)/scale,startY=(e.clientY-rect.top)/scale
- const ghost=el('div','rubber')
+ const ghost=el('div',marquee?'rubber marquee':'rubber')
  $('sheet').firstChild.append(ghost);board.setPointerCapture(e.pointerId)
  const bounds=m=>{
   const dx=(m.clientX-e.clientX)/scale,dy=(m.clientY-e.clientY)/scale
@@ -996,6 +1000,7 @@ board.addEventListener('pointerdown',e=>{
  board.onpointerup=m=>{
   const {x,y,w,h}=bounds(m)
   if(w<4&&h<4)return
+  if(marquee)return selectObjects({x,y,w,h},extend)
   const square=m.shiftKey&&['circle','box'].includes(tool)
   const size=Math.max(w,h,1)
   const left=square&&m.clientX<e.clientX?startX-size:x,top=square&&m.clientY<e.clientY?startY-size:y

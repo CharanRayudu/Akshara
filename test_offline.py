@@ -86,7 +86,7 @@ with sync_playwright() as pw:
                 doc=structuredClone(next)
                 const f=doc.pages[0].frames[0]
                 f.angle=a+.5;f.x+=5.73;f.w+=4
-                const bytes=await reviseSource({original:next,file})
+                const bytes=await reviseSource({original:next,file},doc)
                 const {next:again}=await readPublication(new File([bytes],'again.pmd'))
                 const [first,second]=again.pages[0].frames
                 return Math.abs(first.angle-f.angle)<.0011&&Math.abs(first.x-f.x)<.1&&
@@ -109,7 +109,7 @@ with sync_playwright() as pw:
         t.angle=-5;t.x+=20;t.h+=10
         putRuns(t,[{...styleAt(t,0),text:'Revised heading'}])
         doc.pages[1].frames.push({...frame('text',90,320,180,60,'New label',15,'#000000'),font:'Arial',angle:1})
-        const bytes=await reviseSource({file,original:next})
+        const bytes=await reviseSource({file,original:next},doc)
         const {next:again}=await readPublication(new File([bytes],'Mixed.pmd'))
         const [a,b]=again.pages
         return a.frames[0].angle===12&&a.frames[0].text==='Repeated label'&&a.art===next.pages[0].art&&
@@ -129,7 +129,7 @@ with sync_playwright() as pw:
             putRuns(f,[{...style,text:'Akshara\n'},{...style,bold:true,italic:true,size:17,text:'check '+angle}])
             Object.assign(f,{angle,x:f.x+5.5,h:90,leftIndent:6,lineAlign:['left','right']})
             if(angle===1)p.frames.push({...frame('text',92,525,320,55,'Cross app check',16,'#000000'),font:'Arial',angle:-12})
-            const output=await reviseSource({original:next,file})
+            const output=await reviseSource({original:next,file},doc)
             const base=PM.stream(output),v=new DataView(base.buffer,base.byteOffset,base.byteLength)
             for(const type of [5,25,26,27,40]){
                 const counter=v.getUint32(v.getUint32(86,true)+14*type+10,true)

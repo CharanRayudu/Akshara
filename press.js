@@ -17,12 +17,58 @@ function pickFrame(i,shift){
  for(const item of siblings(f))remove?picked.delete(item):picked.add(item)
  select(remove?page().frames.indexOf([...picked].at(-1)):i)
 }
+// Page coordinates, independent of zoom and pasteboard scroll position.
+function objectBounds(f){
+ if(f.kind==='line'){
+  const [a,b]=lineEnds(f)
+  return {x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),w:Math.abs(a.x-b.x),h:Math.abs(a.y-b.y)}
+ }
+ const angle=(f.angle||0)*Math.PI/180,c=Math.abs(Math.cos(angle)),s=Math.abs(Math.sin(angle))
+ const w=c*f.w+s*f.h,h=s*f.w+c*f.h
+ return {x:f.x+(f.w-w)/2,y:f.y+(f.h-h)/2,w,h}
+}
+function selectObjects(rect,extend=false){
+ const p=page(),items=new Set(extend?selectedFrames():[])
+ for(const f of p.frames){
+  if(hiddenLayer(f)||f.nonprinting&&!view.nonprinting)continue
+  const b=objectBounds(f)
+  if(rect&&(b.x<rect.x||b.y<rect.y||b.x+b.w>rect.x+rect.w||b.y+b.h>rect.y+rect.h))continue
+  for(const item of siblings(f))items.add(item)
+ }
+ pickedPage=p;picked=items
+ select(p.frames.indexOf([...items].at(-1)))
+}
+function selectionOutline(items){
+ const root=$('sheet').firstElementChild
+ if(!root)return
+ let box=root.querySelector('.selectionOutline')
+ if(tool!=='pointer'||items.length<2){box?.remove();return}
+ if(!box){
+  box=el('div','selectionOutline')
+  const handle=el('div','moveSelection')
+  handle.title='Drag selection';handle.textContent='✥'
+  handle.onpointerdown=e=>{
+   e.stopPropagation()
+   const node=root.querySelector('.frame[data-i="'+sel+'"]')
+   if(node)node.onpointerdown(e)
+  }
+  box.append(handle);root.append(box)
+ }
+ let x=Infinity,y=Infinity,right=-Infinity,bottom=-Infinity
+ for(const f of items){
+  const b=objectBounds(f)
+  x=Math.min(x,b.x);y=Math.min(y,b.y)
+  right=Math.max(right,b.x+b.w);bottom=Math.max(bottom,b.y+b.h)
+ }
+ position(box,{x,y,w:right-x,h:bottom-y})
+}
 function markGroup(){
  const included=new Set(selectedFrames())
  for(const n of $('sheet').querySelectorAll('.frame[data-i]')){
   const f=page().frames[+n.dataset.i]
   n.classList.toggle('coSelected',f!==current()&&included.has(f))
  }
+ selectionOutline([...included])
  if(included.size>1)$('type').textContent=included.size+' objects selected'
 }
 function groupSelection(undo=false){

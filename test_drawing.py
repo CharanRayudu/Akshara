@@ -100,7 +100,7 @@ with sync_playwright() as pw:
         doc=structuredClone(next)
         const u=doc.pages[0].frames[0]
         putRuns(u,runsOf(u).map(r=>r.text==='th'?{...r,script:'sub'}:r))
-        const updated=await reviseSource({file,original:next})
+        const updated=await reviseSource({file,original:next},doc)
         const result=await readPublication(new File([updated],file.name))
         return styleAt(result.next.pages[0].frames[0],13).script==='sub'
     }""")

@@ -122,6 +122,7 @@ function draw(p,interactive=false,isMaster=false){
    if(f.kind==='text')node.ondblclick=()=>{setTool('text');body.focus()}
    if(f.kind==='image')node.ondblclick=()=>$('photo').click()
    node.onpointerdown=e=>{
+    if(e.button!==0)return
     const grip=e.target.dataset.grip
     if(grip)pickFrame(i,false)
     else if(tool==='pointer'){
@@ -137,11 +138,14 @@ function draw(p,interactive=false,isMaster=false){
     const members=selectedFrames().map(item=>({item,start:{...item},node:root.querySelector('[data-i="'+p.frames.indexOf(item)+'"]')}))
     const rect=node.getBoundingClientRect()
     const angle=ev=>Math.atan2(ev.clientY-rect.top-rect.height/2,ev.clientX-rect.left-rect.width/2)
-    let moved=false
-    node.onpointermove=m=>{
+    // Keep the selection under the pointer when the viewport scrolls.
+    const viewport=$('desk'),scrollX=viewport.scrollLeft,scrollY=viewport.scrollTop
+    let moved=false,scrollTick=0
+    const move=m=>{
      if(!m.buttons)return
      if(!moved){remember();moved=true}
-     let dx=Math.round((m.clientX-e.clientX)*20/scale)/20,dy=Math.round((m.clientY-e.clientY)*20/scale)/20
+     let dx=Math.round((m.clientX-e.clientX+viewport.scrollLeft-scrollX)*20/scale)/20
+     let dy=Math.round((m.clientY-e.clientY+viewport.scrollTop-scrollY)*20/scale)/20
      if(grip){
       if(f.kind==='line'){
        const ends=lineEnds(start),which=Number(grip)
@@ -183,8 +187,30 @@ function draw(p,interactive=false,isMaster=false){
       position(other,item)
      }
      position(node,f);controls()
+     if(members.length>1){selectionOutline(members.map(t=>t.item));$('type').textContent=members.length+' objects selected'}
     }
-    node.onlostpointercapture=()=>{node.onpointermove=null;if(grip)cancelSegment();if(moved)finishFrameMove(members.map(t=>t.item))}
+    node.onpointermove=m=>{
+     cancelAnimationFrame(scrollTick)
+     move(m)
+     if(!m.buttons||tool!=='pointer'||resize||grip)return
+     const r=viewport.getBoundingClientRect()
+     const speed=(v,lo,hi)=>Math.max(-18,Math.min(18,Math.min(0,v-lo-24)+Math.max(0,v-hi+24)))
+     const dx=speed(m.clientX,r.left,r.right),dy=speed(m.clientY,r.top,r.bottom)
+     function pan(){
+      if(!node.isConnected||!node.hasPointerCapture(e.pointerId))return
+      const x=viewport.scrollLeft,y=viewport.scrollTop
+      viewport.scrollBy(dx,dy)
+      if(x===viewport.scrollLeft&&y===viewport.scrollTop)return
+      move(m)
+      scrollTick=requestAnimationFrame(pan)
+     }
+     if(dx||dy)scrollTick=requestAnimationFrame(pan)
+    }
+    node.onlostpointercapture=()=>{
+     cancelAnimationFrame(scrollTick);node.onpointermove=null
+     if(grip)cancelSegment()
+     if(moved){finishFrameMove(members.map(t=>t.item));markGroup()}
+    }
    }
   }
  })

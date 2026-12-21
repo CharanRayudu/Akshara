@@ -279,3 +279,10 @@ section:has(#controlBar.floating),section:has(#controlBar[hidden]){grid-template
 .segmentPreview{position:absolute;height:1px;background:#164d9e;transform-origin:left center;pointer-events:none}
 .snapDot{border:2px solid #098559;background:#dcffed;border-radius:50%}
 #workspace:is([data-tool=line],[data-tool=straight]) #board{cursor:crosshair;touch-action:none}
+
+.marquee,.selectionOutline{position:absolute;pointer-events:none;outline:1px dashed #135cb2;z-index:10001}
+.marquee{background:#3c8be31a}
+.selectionOutline{outline-offset:2px}
+.moveSelection{position:absolute;left:50%;bottom:100%;transform:translateX(-50%);margin-bottom:4px;background:#163e76;color:white;pointer-events:auto;cursor:move;font:16px/20px Arial;width:22px;text-align:center;touch-action:none}
+.working:has(.selectionOutline) .frame.selected :is(.resize,.edgeGrip,.handle,.deleteFrame){display:none}
+.working .frame.coSelected:is(.segment,.hollow) .hitStroke,.working:has(.selectionOutline) .selected.segment .hitStroke{stroke:#2463c342}
