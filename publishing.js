@@ -269,7 +269,7 @@ async function checkedPMD(strict=!!sourcePMD&&doc.pages.some(p=>p.art)){
  const layout=structuredClone(doc)
  const plain=structuredClone(layout)
  for(const p of plain.pages)for(const f of p.frames){
-  delete f.chain;delete f.order;delete f.autoflow;delete f.group
+  delete f.chain;delete f.order;delete f.autoflow;delete f.group;delete f.innerGroups
  }
  const hidden=sourcePMD?.hidden
  const wrap=bytes=>PM.relationships(bytes,layout,false,hidden)
@@ -394,7 +394,7 @@ async function reviseSource({file,original,unmodified,snapshot},doc){
   p.margins=wanted.pages[i].margins
  }
  if(comparable(next,true)!==comparable(wanted,true))throw Error('The original page content failed verification after adding text.')
- return result
+ return PM.restoreUnderlays(result,drawings)
 }
 async function reviseExisting(file,original,wanted){
  const trial=structuredClone(original),changes=[]

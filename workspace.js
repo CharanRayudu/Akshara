@@ -283,7 +283,7 @@ function pasteMultiple(){
    const groups=new Map()
    for(const src of copied){
     const f=separateCopy(src);f.x+=i*dx;f.y+=i*dy
-    if(f.group){if(!groups.has(f.group))groups.set(f.group,crypto.randomUUID());f.group=groups.get(f.group)}
+    remapGroups(f,groups)
     items.push(f)
    }
   }

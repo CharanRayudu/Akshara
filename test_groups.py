@@ -77,7 +77,31 @@ with sync_playwright() as pw:
         assert ev("f=>page().frames.every(a=>{const b=f.find(t=>t[0]===a.kind);return Math.abs(a.x-b[1]-(a.group?45:0))<2})",after)
     kb.press('Control+Alt+Shift+g')
     assert not any(row[3] for row in cycle())
+    # Build three levels and peel them independently across native saves.
+    for count in [2, 3, 5]:
+        ev("""n=>{
+            const p=page()
+            pickFrame(0,false)
+            for(let i=1;i<n;i++)if(!selectedFrames().includes(p.frames[i]))pickFrame(i,true)
+            groupSelection()
+        }""",count)
+    for count in [5, 3, 2]:
+        cycle()
+        ev("pickFrame(0,false)")
+        assert ev("selectedFrames().length")==count
+        kb.press('Control+Alt+Shift+g')
+    assert not any(row[3] for row in cycle())
+    # A background rectangle should stay behind the text after an edit.
+    ev("""()=>{
+        const box=page().frames.find(f=>f.kind==='box')
+        box.behindText=true
+        box.x+=4
+    }""")
+    for _ in range(2):
+        cycle()
+        assert ev("page().frames.find(f=>f.kind==='box').behindText")
+        ev("page().frames.find(f=>f.kind==='box').x+=3")
     assert not errors,errors
-    print("Mixed selection, pasteboard movement, three saves, line drag and ungroup passed")
+    print("Mixed selection, pasteboard movement, line drag, nested groups, ungroup and background order passed")
     browser.close()
 http.shutdown()

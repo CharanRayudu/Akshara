@@ -86,10 +86,12 @@ function draw(p,interactive=false,isMaster=false){
   }
   img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(art);img.style.position='absolute';root.append(img)
  }
+ let foreground
  p.frames.forEach((f,i)=>{
   if((f.pasteboard||f.nonprinting||hiddenLayer(f))&&!interactive)return
   const node=el('div','frame'),body=el('div','body')
-  position(node,f);root.append(node);node.append(body)
+  position(node,f);root.insertBefore(node,f.behindText?foreground||null:null);node.append(body)
+  if(!f.behindText&&!foreground)foreground=node
   if(f.angle)node.style.transform='rotate('+f.angle+'deg)'
   if(f.shape==='circle')body.style.borderRadius='50%'
   if(f.shape==='polygon')body.style.clipPath='polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%)'

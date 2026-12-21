@@ -75,16 +75,33 @@ function groupSelection(undo=false){
  const items=selectedFrames()
  if(undo?!items.some(f=>f.group):items.length<2)return note('Use the pointer and Shift-click objects to select a group')
  const id=crypto.randomUUID()
- change(()=>{for(const f of items)if(undo)delete f.group;else f.group=id})
+ if(!undo&&new Set(items.map(f=>f.group||f)).size<2)return
+ change(()=>{
+  for(const f of items){
+   if(undo){
+    if(f.innerGroups?.length)f.group=f.innerGroups.shift()
+    else delete f.group
+    if(!f.innerGroups?.length)delete f.innerGroups
+   }else{
+    if(f.group)f.innerGroups=[f.group,...f.innerGroups||[]]
+    f.group=id
+   }
+  }
+ })
+}
+function remapGroups(c,groups){
+ const fresh=id=>{
+  if(!groups.has(id))groups.set(id,crypto.randomUUID())
+  return groups.get(id)
+ }
+ if(c.group)c.group=fresh(c.group)
+ if(c.innerGroups)c.innerGroups=c.innerGroups.map(fresh)
 }
 function copyFrames(source,offset){
  const groups=new Map()
  const copies=source.map(f=>{
   const c=separateCopy(f)
-  if(c.group){
-   if(!groups.has(c.group))groups.set(c.group,crypto.randomUUID())
-   c.group=groups.get(c.group)
-  }
+  remapGroups(c,groups)
   c.x+=offset;c.y+=offset;return c
  })
  change(()=>{
@@ -104,6 +121,10 @@ function arrange(action){
   }
   const rest=frames.filter(x=>!items.includes(x))
   const at=action==='front'?rest.length:action==='back'?0:action==='up'?Math.min(rest.length,frames.indexOf(items.at(-1))-items.length+2):Math.max(0,frames.indexOf(items[0])-1)
+  if(action==='front'||action==='back')for(const item of items){
+   if(action==='back'&&item.kind!=='text')item.behindText=true
+   else delete item.behindText
+  }
   if(action!=='remove')rest.splice(at,0,...items)
   page().frames=rest;sel=rest.indexOf(f)
   if(items.some(item=>item.wrap))reflowAll()

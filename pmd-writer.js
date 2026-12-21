@@ -389,7 +389,7 @@ const PM = (()=>{
   }
  }
  // Rehydrate only drawings whose complete shape record can be reproduced
- // from our native template. Foreign shapes, groups and split directories
+ // from our native template. Unrecognized shapes and opaque groups
  // remain untouched in the background publication.
  function splitDrawings(bytes,pages,requested){
   const data=stream(bytes),table=records(data),template=record('rect')
@@ -462,6 +462,25 @@ const PM = (()=>{
    const copy=template.slice()
    const mapColor=s=>s===stroke?sh[line?4:40]:sh[4]
    writeDrawing(f,p,copy,mapColor,()=>{},u(sh,46),[],()=>key)
+   // Adobe also writes ungrouped vectors with a null parent of -1,
+   // and zero padding for unused line fields. Normalize only these cases.
+   if(u(sh,2)===1024&&l(sh,220)===free){
+    w(copy,2,1024);d(copy,220,free)
+   }
+   if(line){
+    // Axis-aligned Adobe rules can carry either drag direction and
+    // the pen can sit on either side of the endpoint coordinate.
+    const vertical=u(sh,40)===u(sh,44),horizontal=u(sh,42)===u(sh,46)
+    if((vertical||horizontal)&&sh[38]<=1&&sh[39]<=1){
+     const x=number(sh,40),y=number(sh,42),x2=number(sh,44),y2=number(sh,46)
+     const axis=(k,a,b)=>Math.abs(number(sh,k)-Math.min(a,b))<.11&&Math.abs(number(sh,k+4)-Math.max(a,b))<.11
+     const pen=(k,a)=>Math.abs(number(sh,k+4)-number(sh,k)-f.strokeWidth)<.11&&
+      [k,k+4].some(j=>Math.abs(number(sh,j)-a)<.11)
+     if(vertical&&axis(8,y,y2)&&pen(6,x)||horizontal&&axis(6,x,x2)&&pen(8,y))copy.set(sh.slice(6,14),6)
+     copy.set(sh.slice(38,40),38)
+    }
+    for(let i=162;i<190;i++)if(sh[i]===0&&copy[i]===255)copy[i]=0
+   }
    // Bounds can differ by a twip after reversing a rotation.
    if(!copy.subarray(0,254).every((v,i)=>v===sh[i]||(i>=6&&i<14)))return
    for(let j=6;j<14;j+=2)check(Math.abs(number(sh,j)-number(copy,j))<.11)
@@ -473,19 +492,30 @@ const PM = (()=>{
   const drawings=[]
   for(const [i,p] of pages.entries()){
    const at=table[u(sheets[i],2)]
-   if(data[at+1]!==25)continue
+   // Keep the original grid for the table cell importer.
+   if(!requested&&p.frames.some(f=>f.cell))continue
+   // Compact the private copy across all leaves of a split shape list.
+   const leaves=data[at+1]===1?Array.from({length:u(data,at+2)},(_,j)=>l(data,at+4)+10*j):[at]
+   if(!leaves.every(k=>data[k+1]===25))continue
    const list=read(at,25,258)
    // Adobe can append a story after a drawing. Compact only the private
    // working stream, retaining every unrecognized record in its original order.
    const first=requested?list.length-requested.filter(a=>a.i===i).length:0
-   let n=0
+   let n=0,behind=list.some(r=>r[0]===1)
    for(const [j,row] of list.entries()){
+    if(row[0]===1)behind=false
     let frame
     if(j>=first)try{frame=decode(row,p)}catch{ /* Keep foreign records intact. */ }
-    if(frame)drawings.push({i,frame})
+    if(frame){
+     if(!requested&&behind)frame.behindText=true
+     drawings.push({i,frame})
+    }
     else list[n++].set(row)
    }
-   if(n!==list.length)w(data,at+2,n)
+   if(n!==list.length)for(const leaf of leaves){
+    const keep=Math.min(n,u(data,leaf+2))
+    w(data,leaf+2,keep);n-=keep
+   }
   }
   if(requested){
    check(drawings.length===requested.length,'Missing drawing after PMD save')
@@ -503,6 +533,36 @@ const PM = (()=>{
    }
   }
   return drawings.length?{bytes:compound(data),drawings}:null
+ }
+ // Appended vectors are checked at the end of each contiguous directory.
+ // Restore the underlay before wrapping the native group markers.
+ function restoreUnderlays(bytes,drawings){
+  if(!drawings.some(a=>a.frame.behindText))return bytes
+  const data=stream(bytes),table=records(data),sheet=table[1]
+  const slots=[]
+  function collect(at){
+   const off=l(data,at+4),n=u(data,at+2)
+   if(data[at+1]===1){
+    for(let i=0;i<n;i++)slots.push(...sheetSlots(off+i*10))
+   }else slots.push(...sheetSlots(at))
+  }
+  function sheetSlots(at){
+   check(data[at+1]===5)
+   return Array.from({length:u(data,at+2)},(_,j)=>u(data,l(data,at+4)+472*j+2))
+  }
+  collect(sheet)
+  for(const i of new Set(drawings.filter(a=>a.frame.behindText).map(a=>a.i))){
+   const at=table[slots[i]],n=u(data,at+2),off=l(data,at+4)
+   const added=drawings.filter(a=>a.i===i)
+   check(data[at+1]===25&&added.length<=n,'Missing underlay records')
+   const front=[],back=[]
+   for(let j=0;j<n;j++){
+    const dest=added[j-(n-added.length)]?.frame.behindText?back:front
+    dest.push(data.slice(off+258*j,off+258*(j+1)))
+   }
+   data.set(join([...back,...front]),off)
+  }
+  return compound(data)
  }
  function create(doc,seed){
   check(doc.pages.length&&!doc.masters?.length,'Detach master pages first')
@@ -663,7 +723,7 @@ const PM = (()=>{
   const slot=table.findIndex(r=>r[1]===40||r[1]===1&&r[11]===40)
   const transforms=slot<0?[]:rows(slot,40,26),previous=transforms.length
   const groups=new Map()
-  if(edit&&edit({rows,put,table,pages,blocks,allocate,lists:groups})===false)return bytes
+  if(edit&&edit({rows,put,table,pages,blocks,allocate,store,base,lists:groups})===false)return bytes
   for(const {i,frame:f} of additions){
    const page=publication.pages[i],sid=u(pages[i],2)
    check(!f.wrap&&!f.chain&&!f.mask&&!f.nonprinting&&!f.layer&&!f.href&&!f.pasteboard&&
@@ -705,14 +765,31 @@ const PM = (()=>{
  }
  // Use a private expanded copy for the editor. Adobe keeps a single set of
  // text/style streams per story and a pair of type-14 sentinels per group.
+ // Adobe Group flattens the selection. Store just the inner memberships
+ // outside the active directory, alongside the previous incremental records.
+ // Trust only paths whose complete native object IDs still match.
+ const nestingTag=new TextEncoder().encode('AksharaGroups1:')
+ function readNesting(base){
+  for(let at=Math.floor((base.length-20)/64)*64;at>=0;at-=64){
+   if(base[at]!==65||!nestingTag.every((v,j)=>v===base[at+j]))continue
+   const start=at+nestingTag.length,n=l(base,start)
+   if(n>1048576||start+4+n>base.length)continue
+   try{
+    const rows=JSON.parse(new TextDecoder().decode(base.subarray(start+4,start+4+n)))
+    return new Map(rows)
+   }catch{return new Map()}
+  }
+  return new Map()
+ }
  function relationships(bytes,publication,unpack=false,hidden=[]){
   const links=new Map(),groups=new Map(),bindings=[]
   const add=(map,id,item)=>{if(!map.has(id))map.set(id,[]);map.get(id).push(item)}
   if(!unpack&&!publication.pages.some(p=>p.frames.some(f=>f.group||f.chain)))return bytes
-  const result=appendFrames(bytes,publication,[],({rows,put,table,pages,blocks,allocate,lists})=>{
+  const result=appendFrames(bytes,publication,[],({rows,put,table,pages,blocks,allocate,store,base,lists})=>{
    const directory=pages.map((pg,i)=>({i,id:u(pg,2),list:rows(u(pg,2),25,258)}))
    check(new Set(directory.map(dir=>dir.id)).size===directory.length,'Shared spread directory')
-   const changed=new Set()
+   const changed=new Set(),nesting=unpack?readNesting(base):new Map()
+   const signature=(id,rows)=>id+'|'+rows.map(sh=>sh[0]+'.'+l(sh,254)).join(',')
    const types=[27,9,13,28,11,12],sizes=[24,16,1,30,80,4]
    function streams(block){
     return types.map((t,j)=>{
@@ -729,7 +806,10 @@ const PM = (()=>{
     const found=p.frames.filter(f=>{
      if(f.pasteboard||f.cell||(f.kind==='text'?1:shapeCodes[f.shape||f.kind])!==kind)return false
      const tmp=new Uint8Array(258)
-     if(kind===3)writeDrawing(f,p,tmp,()=>0,()=>{},0,[],()=>1)
+     if(kind===3){
+      writeDrawing(f,p,tmp,()=>0,()=>{},0,[],()=>1)
+      return [40,42,44,46].every(k=>Math.abs(view(tmp).getInt16(k,true)-view(sh).getInt16(k,true))<=3)
+     }
      else writeBounds(tmp,f,p,[],()=>1)
      return [6,8,10,12].every(k=>Math.abs(view(tmp).getInt16(k,true)-view(sh).getInt16(k,true))<=3)
     })
@@ -739,32 +819,59 @@ const PM = (()=>{
    if(unpack){
     const byStory=new Map()
     for(const dir of directory){
-     let active=null
+     const stack=[],remove=new Set()
      for(const sh of dir.list){
-      if(sh[0]===14){
-       if(sh[40]===2&&!active)active={start:sh,members:[]}
-       else if(active&&sh[40]===1){
-        const {start,members}=active,id=l(start,254)
-        if(l(start,32)===l(sh,254)&&members.length>1&&members.every(row=>
-         [1,3,4,5,12].includes(row[0])&&l(row,220)===id&&u(row,2)===1088)&&
-         [start,sh].every(row=>l(row,28)===free&&l(row,220)===id)){
-         dir.list=dir.list.filter(row=>row!==start&&row!==sh)
-         changed.add(dir)
-         for(const row of members){
-          w(row,2,0);d(row,220,0)
-          const block=row[0]===1&&blocks.find(b=>l(b,32)===l(row,32))
-          const group='group-'+id
-          if(block&&!u(table[u(block,4)],2))hidden.push({group,i:dir.i,id:l(row,254)})
-          else bindings.push({row,i:dir.i,group})
-         }
-        }
-        active=null
-       }else throw Error('Nested native group')
+      if(sh[0]===1)add(byStory,l(sh,32),{dir,sh})
+      if(sh[0]!==14){
+       if(stack.length)stack.at(-1).children.push(sh)
        continue
       }
-      if(active)active.members.push(sh)
-      if(sh[0]===1)add(byStory,l(sh,32),{dir,sh})
+      if(sh[40]===2){
+       check(stack.length<64,'Group depth limit')
+       stack.push({start:sh,children:[]})
+       continue
+      }
+      check(sh[40]===1&&stack.length,'Unpaired group marker')
+      const node=stack.pop()
+      node.end=sh
+      if(stack.length){stack.at(-1).children.push(node);continue}
+      // Only detach a complete, supported tree. Masks and placed objects
+      // must keep their native markers and payload together.
+      const members=[],markers=[],paths=[]
+      function collect({start,end,children},parents){
+       const id=l(start,254)
+       if(l(start,32)!==l(end,254)||children.length<2||![start,end].every(row=>
+        l(row,28)===free&&[id,parents.at(-1)].includes(l(row,220))))return false
+       markers.push(start,end)
+       for(const row of children){
+        if(row.children){
+         if(!collect(row,[...parents,id]))return false
+        }else{
+         if(![1,3,4,5,12].includes(row[0])||l(row,220)!==id||u(row,2)!==1088)return false
+         members.push(row);paths.push([...parents,id].slice(1))
+        }
+       }
+       return true
+      }
+      if(!collect(node,[]))continue
+      for(const marker of markers)remove.add(marker)
+      const id=l(node.start,254),group='group-'+id
+      const saved=nesting.get(signature(id,members))
+      const valid=markers.length===2&&Array.isArray(saved)&&saved.length===members.length&&saved.every(path=>
+       Array.isArray(path)&&path.length<=64&&path.every(v=>Number.isSafeInteger(v)&&v>=0))
+      for(const [index,row] of members.entries()){
+       w(row,2,0);d(row,220,0)
+       const block=row[0]===1&&blocks.find(b=>l(b,32)===l(row,32))
+       if(block&&!u(table[u(block,4)],2))hidden.push({group,i:dir.i,id:l(row,254)})
+       else{
+        const props={row,i:dir.i,group},path=valid?saved[index]:paths[index]
+        if(path.length)props.innerGroups=path.map(v=>group+'-'+v)
+        bindings.push(props)
+       }
+      }
      }
+     check(!stack.length,'Incomplete group')
+     if(remove.size){dir.list=dir.list.filter(row=>!remove.has(row));changed.add(dir)}
     }
     for(const [id,items] of byStory){
      if(items.length<2)continue
@@ -813,8 +920,8 @@ const PM = (()=>{
       })
       check(candidates.length===1,'Cannot identify a group member or linked frame on page '+(dir.i+1))
       const sh=candidates[0]
-      check(!l(sh,220)&&!u(sh,2),'Already grouped or locked frame')
-      if(f.group)add(groups,f.group,{dir,sh})
+      check(!l(sh,220)&&!u(sh,2)||l(sh,220)===free&&u(sh,2)===1024,'Already grouped or locked frame')
+      if(f.group)add(groups,f.group,{dir,sh,f})
       if(f.chain)add(links,f.chain,{dir,sh,f})
       changed.add(dir)
      }
@@ -864,11 +971,27 @@ const PM = (()=>{
       const vals=shapes.map(sh=>view(sh).getInt16(k,true))
       w(marker,k,(k<10?Math.min(...vals):Math.max(...vals))&65535)
      }
+     if(members.some(t=>t.f?.innerGroups?.length)){
+      const ids=new Map(),paths=new Map()
+      for(const {sh,f} of members){
+       check((f?.innerGroups?.length||0)<=64,'Too many group levels')
+       paths.set(sh,(f?.innerGroups||[]).map(id=>{
+        if(!ids.has(id))ids.set(id,ids.size)
+        return ids.get(id)
+       }))
+      }
+      nesting.set(signature(a,shapes),shapes.map(sh=>paths.get(sh)))
+     }
      const end=marker.slice()
      marker[40]=2;end[40]=1;d(marker,254,a);d(end,254,b)
      for(const sh of shapes){w(sh,2,1088);d(sh,220,a)}
      dir.list=dir.list.flatMap(sh=>sh===shapes.at(-1)?[marker,...shapes,end]:shapes.includes(sh)?[]:[sh])
     }
+   }
+   if(!unpack&&nesting.size){
+    const payload=new TextEncoder().encode(JSON.stringify([...nesting])),size=new Uint8Array(4)
+    check(payload.length<=1048576,'Group data too large')
+    d(size,0,payload.length);store(join([nestingTag,size,payload]))
    }
    for(const dir of changed)lists.set(dir.id,dir.list)
    if(unpack)bindings.forEach(t=>t.locate=locate)
@@ -1336,5 +1459,5 @@ const PM = (()=>{
   }
   return bytes
  }
- return {relationships,frameParts,splitDrawings,appendFrames,convertTelugu,anuTelugu,portableSeed,create,exportNew,revise,stream,decodeRaster}
+ return {relationships,restoreUnderlays,frameParts,splitDrawings,appendFrames,convertTelugu,anuTelugu,portableSeed,create,exportNew,revise,stream,decodeRaster}
 })()
