@@ -1,6 +1,10 @@
 'use strict'
 // Font resources stay in the user's AnuSM directory, outside saved publications.
-const anu = {fonts:new Map(),keys:{}}
+const anu = {fonts:new Map(),keys:{},lastFont:''}
+function syncAnuFont(font){
+ if(anu.fonts.has(font))anu.lastFont=font
+ $('anuFont').value=legacyMode()?anu.lastFont:''
+}
 const resources = fetch('/legacy').then(r=>r.json()).then(data=>{
  anu.keys=data.keys
  data.fonts.forEach((name,i)=>{
@@ -11,11 +15,18 @@ const resources = fetch('/legacy').then(r=>r.json()).then(data=>{
   $('anuFont').append(new Option(name,name))
  })
  if(!anu.fonts.size)return
- $('anuFont').value=anu.fonts.has('AnupamaThin')?'AnupamaThin':data.fonts[0]
+ const inactive=new Option('Choose an Anu font…','')
+ inactive.disabled=true
+ $('anuFont').prepend(inactive)
+ anu.lastFont=anu.fonts.has('AnupamaThin')?'AnupamaThin':data.fonts[0]
+ syncAnuFont()
  $('anu').hidden=false
  $('anuCount').textContent=data.fonts.length+' local Anu fonts'
  for(const [id,name] of Object.entries({apple:'Apple',doe:'DOE Phonetic',modular:'Modular (beta)',roma:'Roma (beta)'})){
-  if(anu.keys[id])$('keys').append(new Option('Anu 6 · '+name,'anu-'+id))
+  if(anu.keys[id]){
+   const opt=new Option('Anu 6 · '+name,'anu-'+id)
+   $('keys').insertBefore(opt,$('keys').querySelector('[value="apple"]'))
+  }
  }
  for(const id of Object.keys(anu.keys).filter(k=>k.includes('_')).sort()){
   $('keys').append(new Option('Anu 6 · '+id.replace('_',' ')+' (beta)','anu-'+id))

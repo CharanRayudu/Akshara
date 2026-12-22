@@ -263,7 +263,7 @@ function controls(){
  $('typography').hidden=f?.kind!=='text'
  $('scaleInfo').textContent=f?.fitRatio?'PMD text fitted to '+Math.round(f.fitRatio*100)+'%':''
  if(!f){$('x').value=$('y').value='';return}
- if(f.kind==='text'&&$('anuFont').querySelector('option')&&anu.fonts.has(f.font))$('anuFont').value=f.font
+ if(f.kind==='text'&&anu.fonts.has(f.font))syncAnuFont(f.font)
  for(const k of ['x','y','w','h','font','size','leading','align','direction','color']){
   $(k).value=f[k]??({leading:1.4,align:'left',direction:'auto',color:'#000000'}[k]||'')
  }
@@ -339,7 +339,10 @@ $('removePage').onclick=()=>change(()=>{
 })
 function add(f){
  if(f.chain)f=separateCopy(f)
- if(f.kind==='text'&&!f.text)f.font=fontForKeyboard()
+ if(f.kind==='text'&&!f.text){
+  f.font=fontForKeyboard()
+  f.keyboard=$('keys').value
+ }
  change(()=>sel=page().frames.push(f)-1)
  if(f.kind==='text'){setTool('text');selectRange($('sheet').querySelector('.selected .body'),0)}
 }

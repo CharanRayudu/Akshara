@@ -111,8 +111,13 @@ function selectRange(body,start,end=start){
  range.setStart(...at(start));range.setEnd(...at(end))
  const s=getSelection();s.removeAllRanges();s.addRange(range)
 }
+function keyboardForAnuChoice(font){
+ const mode=$('keys').value
+ if(['apple','doe'].includes(mode)&&anu.keys[mode])return 'anu-'+mode
+ return matchingKeyboard({font})
+}
 function fontForKeyboard(){
- if(legacyMode())return $('anuFont').value||'AnupamaThin'
+ if(legacyMode())return $('anuFont').value||anu.lastFont||'AnupamaThin'
  if($('keys').value==='system'&&sourcePMD){
   const prior=page().frames.find(f=>f.kind==='text'&&!f.pasteboard&&!anu.fonts.has(f.font))
   return prior?.font||'Arial'
@@ -125,8 +130,7 @@ function syncControls(state){
  for(const mode of ['super','sub'])$(mode).classList.toggle('on',style.script===mode)
  const aligned=paragraphAlignments(state.f)[paragraphIndex(state.f,start)]
  $('align').value=aligned==='force'?'justify':aligned
- const legacy=anu.fonts.has(style.font)
- if(legacy)$('anuFont').value=style.font
+ syncAnuFont(style.font)
  for(const k of ['font','size','color'])$(k).value=style[k]??''
  for(const k of ['bold','italic','underline'])$(k).classList.toggle('on',!!style[k])
  $('inputStatus').textContent=(end>start?(end-start)+' selected':'Typing')+' · '+style.font
@@ -222,8 +226,11 @@ function formatText(key,value){
  if(key==='font'){
   const legacy=anu.fonts.has(value)
   delete style.keyboard
-  if(legacy)$('keys').value=matchingKeyboard(style)
+  if(legacy){
+   $('keys').value=keyboardForAnuChoice(value)
+  }
   if(!legacy&&legacyMode())$('keys').value=preferredUnicode
+  style.keyboard=$('keys').value
  }
  body.combo=null
  if(end>start){
@@ -233,7 +240,7 @@ function formatText(key,value){
    return {...r,[key]:style[key]}
   })
   putRuns(f,[...sliceRuns(f,0,start),...middle,...sliceRuns(f,end,f.text.length)])
- }else if(!f.text){remember();f[key]=style[key]}
+ }else if(!f.text){remember();f[key]=style[key];if(key==='font')f.keyboard=style.keyboard}
  showEdit(s,start,end,style)
 }
 function scriptStyle(mode){
@@ -272,6 +279,7 @@ function chooseKeyboard(){
  else preferredUnicode=mode
  const s=activeState()
  $('keys').value=mode
+ syncAnuFont()
  if(!s)return
  const legacy=anu.fonts.has(s.style.font)
  const style={...s.style}
@@ -282,7 +290,7 @@ function chooseKeyboard(){
   bindings.set(style.font,mode)
   try{localStorage.setItem('anuBindings',JSON.stringify(Object.fromEntries(bindings)))}catch{}
  }
- if(!s.f.text)s.f.font=style.font
+ if(!s.f.text)Object.assign(s.f,{font:style.font,keyboard:mode})
  s.body.combo=null
  showEdit(s,s.start,s.end,style)
  $('keys').value=mode
@@ -291,7 +299,12 @@ function chooseKeyboard(){
 $('keys').onchange=chooseKeyboard
 $('anuFont').onchange=()=>{
  const font=$('anuFont').value
- if(!activeState())$('keys').value=matchingKeyboard({font})
+ if(!anu.fonts.has(font))return
+ anu.lastFont=font
+ if(!activeState()){
+  $('keys').value=keyboardForAnuChoice(font)
+  syncAnuFont(font)
+ }
  else formatText('font',font)
 }
 for(const k of ['bold','italic','underline'])$(k).onclick=()=>formatText(k)
@@ -840,7 +853,7 @@ const menus={
  Utilities:[['Find…',findText,'Ctrl+F'],['Find Next',()=>findText(true),'F3'],['Change All…',replaceAll,'Ctrl+H'],['Word Count',()=>{const t=doc.pages.flatMap(p=>p.frames.map(f=>f.text||'')).join(' ').trim();dialog('Publication statistics',doc.pages.length+' pages · '+(t.match(/\S+/g)||[]).length+' words · '+t.length+' characters')}],['Script Manager',()=>{$('scripts').hidden=false;$('keys').focus();fit()}],['Keyboard Guide','chart'],['Load Font…','loadFont']],
  View:[['Fit in Window',()=>zoomAt(0),'Ctrl+0'],['Actual Size',()=>zoomAt(100),'Ctrl+1'],['Zoom In',()=>zoomStep(1),'Ctrl++'],['Zoom Out',()=>zoomStep(-1),'Ctrl+-'],['Fit Width',()=>{zoomAt(($('desk').clientWidth-48)*75/page().w);$('desk').scrollLeft=boardMetrics.x-24}],['Show / Hide Guides','guides'],['Show / Hide Rulers',()=>$('workspace').classList.toggle('noRules')]],
  Window:[['Dock Control Palette',()=>dockBar()],['Show / Hide Colors',()=>togglePanel('colors')],['Show / Hide Styles',()=>togglePanel('styles')],['Show / Hide Toolbox',()=>togglePanel('tools')],['Show / Hide Control Palette',()=>togglePanel('controlBar')],['Show / Hide Script Manager',()=>togglePanel('scripts')],['Show / Hide Pages',()=>togglePanel('pagePanel')]],
- Help:[['Using Akshara',()=>dialog('Editing a publication','Choose T to edit characters or draw a text frame. Choose the arrow to move objects onto the pasteboard. Shift-click multiple objects to group, align or distribute them. Use Element → Text Wrap on a graphic and File → Color Separations for ink plates. Select characters to format them, or set the font at a caret for new typing. Only artwork inside the page prints.')],['Keyboard Guide','chart'],['Shortcuts',()=>dialog('Keyboard and mouse','Ctrl + plus or minus zooms. Ctrl + 0 fits the page. Ctrl + 1 shows 100%. Pinch or use Ctrl + wheel over the page. Alt-click with the magnifier zooms out. Page Up and Page Down switch pages. Ctrl + G jumps to a page. Ctrl + A selects text in the active frame. Ctrl + X, C and V cut, copy and paste. F3 repeats a search.')],['About Akshara',()=>dialog('About Akshara · '+(window.aksharaVersion||'0.7.15'),'Desktop publishing · Rust and WebView2. Save and Save As write PageMaker PMDs. Check imported artwork, fonts and text wrapping before printing.')]]
+ Help:[['Using Akshara',()=>dialog('Editing a publication','Choose T to edit characters or draw a text frame. Choose the arrow to move objects onto the pasteboard. Shift-click multiple objects to group, align or distribute them. Use Element → Text Wrap on a graphic and File → Color Separations for ink plates. Select characters to format them, or set the font at a caret for new typing. Only artwork inside the page prints.')],['Keyboard Guide','chart'],['Shortcuts',()=>dialog('Keyboard and mouse','Ctrl + plus or minus zooms. Ctrl + 0 fits the page. Ctrl + 1 shows 100%. Pinch or use Ctrl + wheel over the page. Alt-click with the magnifier zooms out. Page Up and Page Down switch pages. Ctrl + G jumps to a page. Ctrl + A selects text in the active frame. Ctrl + X, C and V cut, copy and paste. F3 repeats a search.')],['About Akshara',()=>dialog('About Akshara · '+(window.aksharaVersion||'0.7.16'),'Desktop publishing · Rust and WebView2. Save and Save As write PageMaker PMDs. Check imported artwork, fonts and text wrapping before printing.')]]
 }
 let copied=null,clipText=null
 function copySelection(e,body,cut){
