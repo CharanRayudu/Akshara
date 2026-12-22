@@ -123,7 +123,16 @@ function polygonPoints(f){
  })
 }
 function decorateFrame(node,body,f){
- if(f.mask)body.style.clipPath=maskPath(f.mask)
+ if(f.mask){
+  body.style.clipPath=maskPath(f.mask)
+  const {outline,x,y,w,h}=f.mask
+  if(outline.strokeWidth){
+   const border=el('div','')
+   Object.assign(border.style,{position:'absolute',pointerEvents:'none',left:100*x+'%',top:100*y+'%',width:100*w+'%',height:100*h+'%'})
+   framePaint(border,border,{...outline,fill:'transparent'})
+   node.append(border)
+  }
+ }
  if(doc.layers)node.style.zIndex=1+doc.layers.findIndex(l=>l.id===(f.layer??0))
  if(f.href&&/^https?:\/\//i.test(f.href))node.dataset.href=f.href
  if(f.locked)node.classList.add('fixedPosition')
@@ -424,7 +433,8 @@ window.addEventListener('DOMContentLoaded',()=>{setupToolbar();setupNavigation()
 // and duplication are reversible without resampling the image.
 function maskSelection(remove=false){
  const items=selectedFrames(),img=items.find(f=>f.kind==='image')
- if(!img)return note('Select an image first')
+ if(!img?.src)return note('Select a placed picture first')
+ if(img.locked||img.group)return note('Unlock and ungroup the picture before changing its mask')
  if(remove){
   if(!img.mask)return note('This image has no mask')
   change(()=>{

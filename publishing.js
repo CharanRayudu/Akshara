@@ -105,7 +105,7 @@ function characterDialog(){
 }
 function separateCopy(f){
  const copy=structuredClone(f)
- delete copy.tableSource;delete copy.sourceSlot;delete copy.imported;delete copy.cell;delete copy.fitRatio
+ delete copy.pictureId;delete copy.tableSource;delete copy.sourceSlot;delete copy.imported;delete copy.cell;delete copy.fitRatio
  delete copy.pasteboard;delete copy.chain;delete copy.order;delete copy.autoflow
  return copy
 }
@@ -282,7 +282,7 @@ async function checkedPMD(strict=!!sourcePMD&&doc.pages.some(p=>p.art)){
   return wrap(await PM.exportNew())
  }
 }
-async function reviseSource({file,original,unmodified,snapshot},doc){
+async function reviseSource({file,original,unmodified,snapshot,pictures},doc){
  if(unmodified&&JSON.stringify(doc)===JSON.stringify(snapshot))
   return new Uint8Array(await unmodified.arrayBuffer())
  const wanted=structuredClone(doc),additions=[]
@@ -353,6 +353,12 @@ async function reviseSource({file,original,unmodified,snapshot},doc){
    throw Error('A filled background would cover the appended text. Use a transparent text frame.')
   for(const frame of extra.flatMap(PM.frameParts)){
    if(frame.imported||frame.pasteboard)throw Error('Page '+(i+1)+': cannot append a linked original or pasteboard item.')
+   if(frame.kind==='image'&&frame.src){
+    const native=pictures?.get(frame.pictureId)
+    await PM.raster(frame)
+    additions.push({i,frame,originalPicture:native?.src===frame.src?native:null})
+    continue
+   }
    if(frame.kind!=='text'){additions.push({i,frame});continue}
    if(!frame.text&&!frame.fill&&!frame.strokeWidth)continue
    PM.convertTelugu(frame)
@@ -368,7 +374,7 @@ async function reviseSource({file,original,unmodified,snapshot},doc){
  if(split){
   const full=await readPublication(new File([result],file.name))
   if(full.next.pages.length!==next.pages.length)throw Error('Page count changed after adding drawings.')
-  const count=p=>new DOMParser().parseFromString(p.art||'<svg/>','image/svg+xml').querySelectorAll('polygon,polyline,ellipse,line,path').length
+  const count=p=>new DOMParser().parseFromString(p.art||'<svg/>','image/svg+xml').querySelectorAll('polygon,polyline,ellipse,line,path,image').length
   for(const i of new Set(drawings.map(a=>a.i))){
    if(count(full.next.pages[i])-count(next.pages[i])!==drawings.filter(a=>a.i===i).length)
     throw Error('Page '+(i+1)+': missing artwork on re-import.')

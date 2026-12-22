@@ -123,7 +123,9 @@ const PM = (()=>{
   })
   for(const pos of [144,146,148])w(header,pos,8)
   const ratio=Math.min(f.w/width,f.h/height)
-  f.x+=(f.w-width*ratio)/2;f.y+=(f.h-height*ratio)/2;f.w=width*ratio;f.h=height*ratio
+  if(!f.pictureId){
+   f.x+=(f.w-width*ratio)/2;f.y+=(f.h-height*ratio)/2;f.w=width*ratio;f.h=height*ratio
+  }
   f.bitmap={header,pixels}
  }
  // Render the path subset of embedded Enhanced Metafiles without executing
@@ -190,15 +192,106 @@ const PM = (()=>{
   if(!uri.startsWith('data:image/tiff;base64,'))return uri
   const bytes=Uint8Array.from(atob(uri.split(',')[1]),c=>c.charCodeAt(0))
   if(bytes.length>=88&&l(bytes,0)===1&&l(bytes,40)===0x464d4520)return emfPreview(bytes,uri)
-  if(bytes.length<160||u(bytes,0)!==0x4949||u(bytes,2)!==42||l(bytes,4)!==8||u(bytes,8)!==10||l(bytes,78)!==160)return uri
-  const width=l(bytes,18),height=l(bytes,30)
-  if(!width||!height||width*height>2100000||width*height*3+160!==bytes.length)return uri
+  try{return pngPreview(tiffPixels(bytes))}catch{return uri}
+ }
+ // PM7 stores a full TIFF in a type 14 slot. The legacy converter also
+ // consumes the following slot. Older Akshara files split the TIFF there.
+ function pictureBytes(data,table,id){
+  const at=table[id]
+  check(at!=null)
+  const parts=[]
+  let length=0
+  function part(a){
+   const start=l(data,a+4),n=u(data,a+2)
+   length+=n
+   check(data[a+1]===14&&start+n<=data.length&&length<=8*1024*1024)
+   parts.push(data.subarray(start,start+n))
+  }
+  function read(a){
+   if(data[a+1]!==1)return part(a)
+   const n=u(data,a+2),start=l(data,a+4)
+   check(n<1024&&start+n*10<=data.length)
+   for(let j=0;j<n;j++)part(start+10*j)
+  }
+  read(at)
+  if(length===160&&u(parts[0],0)===0x4949)read(table[id+1])
+  return join(parts)
+ }
+ function tiffPixels(b){
+  check(u(b,0)===0x4949&&u(b,2)===42)
+  const dir=l(b,4),count=u(b,dir),tags=new Map()
+  check(count<=256&&dir+2+count*12<=b.length)
+  for(let i=0;i<count;i++){
+   const a=dir+2+i*12
+   tags.set(u(b,a),a)
+  }
+  function values(tag,fallback){
+   const a=tags.get(tag)
+   if(a==null)return [fallback]
+   const type=u(b,a+2),size=type===3?2:4,n=l(b,a+4)
+   check((type===3||type===4)&&n&&n<=65535)
+   const start=n*size<=4?a+8:l(b,a+8)
+   check(start+n*size<=b.length)
+   return Array.from({length:n},(_,j)=>(size===2?u:l)(b,start+j*size))
+  }
+  const one=(tag,d)=>values(tag,d)[0]
+  const width=one(256),height=one(257),samples=one(277,1),mode=one(262)
+  check(width>0&&height>0&&width*height<2100000&&one(259,1)===1&&one(284,1)===1&&one(274,1)===1)
+  check((samples===3&&mode===2||samples===1&&[0,1].includes(mode))&&values(258).every(v=>v===8))
+  const offsets=values(273),sizes=values(279),pixels=new Uint8Array(width*height*3)
+  let j=0
+  check(offsets.length===sizes.length)
+  for(const [k,start] of offsets.entries()){
+   const stop=start+sizes[k]
+   check(stop<=b.length&&j+sizes[k]*3/samples<=pixels.length)
+   if(samples===3){pixels.set(b.subarray(start,stop),j);j+=sizes[k]}
+   else for(let i=start;i<stop;i++){
+    const v=mode?b[i]:255-b[i]
+    pixels[j++]=v;pixels[j++]=v;pixels[j++]=v
+   }
+  }
+  check(j===pixels.length)
+  return {width,height,pixels}
+ }
+ function pngPreview({width,height,pixels}){
   const c=document.createElement('canvas');c.width=width;c.height=height
   const ctx=c.getContext('2d'),image=ctx.createImageData(width,height)
-  for(let i=160,j=0;i<bytes.length;i+=3){
-   image.data[j++]=bytes[i];image.data[j++]=bytes[i+1];image.data[j++]=bytes[i+2];image.data[j++]=255
+  for(let i=0,j=0;i<pixels.length;i+=3){
+   image.data[j++]=pixels[i];image.data[j++]=pixels[i+1];image.data[j++]=pixels[i+2];image.data[j++]=255
   }
   ctx.putImageData(image,0,0);return c.toDataURL()
+ }
+ function writePicture(sh,f,table,put,offset,original){
+  const {header,pixels}=f.bitmap,width=l(header,18),height=l(header,30)
+  const slot=original?.slot??table.length
+  check(width<=65535&&height<=65535&&slot<65535)
+  sh[0]=6;sh.fill(0,32,190)
+  for(const [at,v] of [[36,width],[38,height],[44,width],[46,height],[48,slot],[50,6],[52,1],[60,0x4242],[62,16],[64,96],[66,96],[72,1],[224,0xeeee]])w(sh,at,v)
+  d(sh,76,free)
+  if(original){
+   sh.set(original.fields,32)
+   d(sh,254,original.id)
+   return
+  }
+  const bytes=join([header,pixels])
+  if(bytes.length<=65535)put(slot,14,bytes.length,bytes)
+  else{
+   const n=Math.ceil(bytes.length/32768),sub=new Uint8Array(n*10)
+   const first=pad(offset(),64)+sub.length
+   for(let j=0;j<n;j++){
+    sub[10*j+1]=14;w(sub,10*j+2,Math.min(32768,bytes.length-32768*j))
+    d(sub,10*j+4,first+j*32768);w(sub,10*j+8,65535)
+   }
+   put(slot,1,n,join([sub,bytes]))
+   table[slot][10]=3;table[slot][11]=14
+  }
+  put(slot+1,14,1,new Uint8Array(1))
+ }
+ function connectMask(list,f,sh){
+  if(!f.maskOutline)return
+  const picture=list.at(-1)
+  check(picture?.[0]===6&&[4,5,12].includes(sh[0]),'Missing mask picture')
+  d(picture,226,l(sh,254))
  }
  // Native cached lines count encoded characters, including hard returns.
  // Break at word boundaries first and only split a long word if it cannot fit.
@@ -334,6 +427,19 @@ const PM = (()=>{
  // PageMaker can represent empty picture frames as standalone outlines.
  // For decorated stories, put the background before the text record.
  function frameParts(f){
+  if(f.kind==='image'&&f.src&&f.shape&&!f.mask){
+   const outline={...f,kind:f.shape,fill:'transparent'}
+   for(const k of ['shape','src','fileName','emptyFrame'])delete outline[k]
+   f={...f,strokeWidth:0,mask:{outline,x:0,y:0,w:1,h:1}}
+   delete f.shape
+  }
+  if(f.kind==='image'&&f.src&&f.mask){
+   const {outline,x,y,w,h}=f.mask
+   check(!f.angle&&!outline.angle&&!outline.radius,'Rotated or rounded mask')
+   const pic={...f};delete pic.mask
+   return [pic,{...outline,maskOutline:true,behindText:f.behindText,
+    x:f.x+x*f.w,y:f.y+y*f.h,w:w*f.w,h:h*f.h}]
+  }
   const empty=f.kind==='image'&&!f.src,story=f.kind==='text'
   if(!empty&&!(story&&(f.strokeWidth||f.fill&&f.fill!=='transparent')))return [f]
   const box={...f,kind:empty?f.shape||'box':'box',text:'',stroke:f.stroke||'#000000',
@@ -425,7 +531,29 @@ const PM = (()=>{
    return ink(value)
   }
   const number=(b,i)=>view(b).getInt16(i,true)/20
+  const pictures=new Map()
   function decode(sh,p){
+   if(sh[0]===6){
+    const slot=u(sh,48),id=l(sh,254),key=l(sh,28)
+    check(!u(sh,2)||u(sh,2)===1024&&l(sh,220)===free)
+    const bytes=pictureBytes(data,table,slot),bitmap=tiffPixels(bytes)
+    const x=number(sh,6)+p.w/2,y=number(sh,8)+p.h/2
+    const f=frame('image',x,y,number(sh,10)-number(sh,6),number(sh,12)-number(sh,8))
+    if(key!==free){
+     const tr=transforms.get(key)
+     check(tr&&!l(tr,4))
+     f.angle=-view(tr).getInt32(0,true)/1000
+     const width=number(tr,14)-number(tr,10),height=number(tr,16)-number(tr,12)
+     f.x+=(f.w-width)/2;f.y+=(f.h-height)/2;f.w=width;f.h=height
+    }
+    check(f.w>0&&f.h>0)
+    f.src=pngPreview(bitmap);f.pictureId=id
+    if(u(sh,50)===6){
+     check(!u(sh,40)&&!u(sh,42)&&u(sh,44)===bitmap.width&&u(sh,46)===bitmap.height)
+     pictures.set(id,{id,slot,src:f.src,fields:sh.slice(32,190)})
+    }
+    return f
+   }
    const kind=Object.keys(shapeCodes).find(k=>shapeCodes[k]===sh[0])
    const strokeType=Object.keys(pens).find(k=>pens[k]===sh[32])
    if(!kind||!strokeType)return
@@ -502,10 +630,26 @@ const PM = (()=>{
    // working stream, retaining every unrecognized record in its original order.
    const first=requested?list.length-requested.filter(a=>a.i===i).length:0
    let n=0,behind=list.some(r=>r[0]===1)
+   const targets=new Set(list.filter(r=>r[0]===6&&l(r,226)).map(r=>l(r,226)))
+   const paired=new Set()
    for(const [j,row] of list.entries()){
+    if(paired.has(row))continue
     if(row[0]===1)behind=false
     let frame
     if(j>=first)try{frame=decode(row,p)}catch{ /* Keep foreign records intact. */ }
+    if(!requested&&targets.has(l(row,254)))frame=null
+    if(frame?.src&&l(row,226)){
+     const clip=list[j+1]
+     try{
+      check(clip&&[4,5,12].includes(clip[0])&&l(clip,254)===l(row,226))
+      const outline=decode(clip,p)
+      check(outline&&!outline.shape&&!outline.angle&&!frame.angle)
+      if(!requested){
+       frame.mask={outline,x:(outline.x-frame.x)/frame.w,y:(outline.y-frame.y)/frame.h,w:outline.w/frame.w,h:outline.h/frame.h}
+       paired.add(clip)
+      }
+     }catch{frame=null}
+    }
     if(frame){
      if(!requested&&behind)frame.behindText=true
      drawings.push({i,frame})
@@ -521,6 +665,11 @@ const PM = (()=>{
    check(drawings.length===requested.length,'Missing drawing after PMD save')
    for(const [j,{i,frame:f}] of drawings.entries()){
     const expected=requested[j].frame
+    if(expected.src){
+     check(i===requested[j].i&&f.src&&['x','y','w','h','angle'].every(k=>Math.abs((f[k]||0)-(expected[k]||0))<.16),'Picture geometry changed')
+     check(f.src===pngPreview({width:l(expected.bitmap.header,18),height:l(expected.bitmap.header,30),pixels:expected.bitmap.pixels}),'Picture pixels changed')
+     continue
+    }
     check(i===requested[j].i&&f.kind===expected.kind&&!!f.emptyFrame===!!expected.emptyFrame&&f.strokeType===(expected.strokeType||'solid')&&
      f.stroke===ink(expected.stroke||(f.kind==='line'?expected.color:'#000000'))&&
      Math.abs(f.strokeWidth-(expected.strokeWidth??(f.kind==='line'?expected.h:0)))<=.101,'Changed drawing stroke or type')
@@ -532,7 +681,7 @@ const PM = (()=>{
     }
    }
   }
-  return drawings.length?{bytes:compound(data),drawings}:null
+  return drawings.length?{bytes:compound(data),drawings,pictures}:null
  }
  // Appended vectors are checked at the end of each contiguous directory.
  // Restore the underlay before wrapping the native group markers.
@@ -636,21 +785,9 @@ const PM = (()=>{
     if(text){
      writeStory(f,sh,allocate(26),table.length,put,font,color,seed,blocks,l(pg,468),allocate(27))
     }else if(f.kind==='image'){
-     const {header,pixels}=f.bitmap
-     sh[0]=6;w(sh,48,table.length)
-     put(table.length,14,header.length,header)
-     if(pixels.length<=65535)put(table.length,14,pixels.length,pixels)
-     else{
-      const n=Math.ceil(pixels.length/60000),sub=new Uint8Array(n*10)
-      const first=pad(offCandidate(),64)
-      for(let j=0;j<n;j++){
-       sub[10*j+1]=14;w(sub,10*j+2,Math.min(60000,pixels.length-60000*j))
-       d(sub,10*j+4,first+sub.length+j*60000);w(sub,10*j+8,65535)
-      }
-      put(table.length,1,n,join([sub,pixels]))
-      table.at(-1)[10]=3;table.at(-1)[11]=14
-     }
+     writePicture(sh,f,table,put,offCandidate)
     }else writeDrawing(f,p,sh,color,put,table.length,transforms,allocate)
+    connectMask(f.pasteboard?boardShapes:shapes,f,sh)
     if(f.pasteboard)boardShapes.push(sh);else shapes.push(sh)
    }
    put(sid,25,shapes.length,join(shapes))
@@ -724,7 +861,7 @@ const PM = (()=>{
   const transforms=slot<0?[]:rows(slot,40,26),previous=transforms.length
   const groups=new Map()
   if(edit&&edit({rows,put,table,pages,blocks,allocate,store,base,lists:groups})===false)return bytes
-  for(const {i,frame:f} of additions){
+  for(const {i,frame:f,originalPicture} of additions){
    const page=publication.pages[i],sid=u(pages[i],2)
    check(!f.wrap&&!f.chain&&!f.mask&&!f.nonprinting&&!f.layer&&!f.href&&!f.pasteboard&&
     (!f.horizontalScale||f.horizontalScale===100)&&(!f.tabStop||f.tabStop===36),'Unsupported added frame properties')
@@ -734,7 +871,11 @@ const PM = (()=>{
    if(f.kind==='text'){
     writeBounds(shape,f,page,transforms,allocate)
     writeStory(f,shape,allocate(26),table.length,put,font,color,true,blocks,l(pages[i],468),allocate(27))
+   }else if(f.kind==='image'){
+    writeBounds(shape,f,page,transforms,allocate)
+    writePicture(shape,f,table,put,()=>pos,originalPicture)
    }else writeDrawing(f,page,shape,color,put,table.length,transforms,allocate)
+   connectMask(groups.get(sid),f,shape)
    groups.get(sid).push(shape)
   }
   if(transforms.length!==previous){
@@ -804,7 +945,7 @@ const PM = (()=>{
    function locate(sh,p){
     const kind=sh[0]
     const found=p.frames.filter(f=>{
-     if(f.pasteboard||f.cell||(f.kind==='text'?1:shapeCodes[f.shape||f.kind])!==kind)return false
+     if(f.pasteboard||f.cell||(f.kind==='text'?1:f.src?6:shapeCodes[f.shape||f.kind])!==kind)return false
      const tmp=new Uint8Array(258)
      if(kind===3){
       writeDrawing(f,p,tmp,()=>0,()=>{},0,[],()=>1)
@@ -847,7 +988,7 @@ const PM = (()=>{
         if(row.children){
          if(!collect(row,[...parents,id]))return false
         }else{
-         if(![1,3,4,5,12].includes(row[0])||l(row,220)!==id||u(row,2)!==1088)return false
+         if(![1,3,4,5,6,12].includes(row[0])||l(row,220)!==id||u(row,2)!==1088)return false
          members.push(row);paths.push([...parents,id].slice(1))
         }
        }
@@ -861,6 +1002,7 @@ const PM = (()=>{
        Array.isArray(path)&&path.length<=64&&path.every(v=>Number.isSafeInteger(v)&&v>=0))
       for(const [index,row] of members.entries()){
        w(row,2,0);d(row,220,0)
+       if(members.some(r=>r[0]===6&&l(r,226)===l(row,254)))continue
        const block=row[0]===1&&blocks.find(b=>l(b,32)===l(row,32))
        if(block&&!u(table[u(block,4)],2))hidden.push({group,i:dir.i,id:l(row,254)})
        else{
@@ -921,7 +1063,14 @@ const PM = (()=>{
       check(candidates.length===1,'Cannot identify a group member or linked frame on page '+(dir.i+1))
       const sh=candidates[0]
       check(!l(sh,220)&&!u(sh,2)||l(sh,220)===free&&u(sh,2)===1024,'Already grouped or locked frame')
-      if(f.group)add(groups,f.group,{dir,sh,f})
+      if(f.group){
+       add(groups,f.group,{dir,sh,f})
+       if(sh[0]===6&&l(sh,226)){
+        const clip=dir.list.find(row=>l(row,254)===l(sh,226))
+        check(clip&&[4,5,12].includes(clip[0]),'Missing mask outline')
+        add(groups,f.group,{dir,sh:clip,f})
+       }
+      }
       if(f.chain)add(links,f.chain,{dir,sh,f})
       changed.add(dir)
      }
@@ -1459,5 +1608,5 @@ const PM = (()=>{
   }
   return bytes
  }
- return {relationships,restoreUnderlays,frameParts,splitDrawings,appendFrames,convertTelugu,anuTelugu,portableSeed,create,exportNew,revise,stream,decodeRaster}
+ return {raster,relationships,restoreUnderlays,frameParts,splitDrawings,appendFrames,convertTelugu,anuTelugu,portableSeed,create,exportNew,revise,stream,decodeRaster}
 })()

@@ -105,6 +105,7 @@ function draw(p,interactive=false,isMaster=false){
   }else if(f.kind==='image'){
    if(f.src){
     const img=el('img','');img.src=f.src;img.draggable=false;body.append(img)
+    if(f.pictureId)img.style.objectFit='fill'
     if(f.crop)cropImage(img,f)
    }else if(interactive)body.classList.add('placeholder')
   }else{
@@ -491,6 +492,7 @@ async function openPublication(file,token=null,expand=true){
  const origin=/\.pmd$/i.test(file.name)?{file,original:structuredClone(next)}:null
  if(split){
   for(const {i,frame} of split.drawings)next.pages[i].frames.push(frame)
+  origin.pictures=split.pictures
   origin.unmodified=working
   origin.snapshot=structuredClone(next)
  }
