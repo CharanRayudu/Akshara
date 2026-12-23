@@ -63,6 +63,8 @@ function resizeEllipse(f,start,side,dx,dy,uniform){
 function position(node,f){
  Object.assign(node.style,{left:f.x+'px',top:(f.kind==='line'?f.y-f.h/2:f.y)+'px',width:f.w+'px',height:f.h+'px'})
 }
+// Keep user-selected originals in memory, separate from the PMD preview.
+const linkedOriginals=new WeakMap()
 function draw(p,interactive=false,isMaster=false){
  const root=el('div','page')
  if(interactive)root.classList.add('working')
@@ -96,6 +98,7 @@ function draw(p,interactive=false,isMaster=false){
   if(f.shape==='circle')body.style.borderRadius='50%'
   if(f.shape==='polygon')body.style.clipPath='polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%)'
   if(f.kind==='text'){
+   if(f.imported)body.classList.add('importedStory')
    paintStory(body,f,p);body.dir=f.direction||'auto'
    body.style.textAlign=f.align||'start'
    body.style.lineHeight=f.leading||1.4
@@ -104,7 +107,7 @@ function draw(p,interactive=false,isMaster=false){
    }
   }else if(f.kind==='image'){
    if(f.src){
-    const img=el('img','');img.src=f.src;img.draggable=false;body.append(img)
+    const img=el('img','');img.src=linkedOriginals.get(f)||f.src;img.draggable=false;body.append(img)
     if(f.pictureId)img.style.objectFit='fill'
     if(f.crop)cropImage(img,f)
    }else if(interactive)body.classList.add('placeholder')
@@ -405,9 +408,13 @@ function url(file){
   const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(file)
  })
 }
-$('photo').onclick=()=>pick('image/png,image/jpeg,image/webp',async f=>{
- const src=await url(f)
- if(!/^data:image\/(png|jpeg|webp);/.test(src))throw Error('Select PNG, JPEG or WebP.')
+$('photo').onclick=()=>pick('image/png,image/jpeg,image/webp,image/tiff,.tif,.tiff',async f=>{
+ let src
+ if(/\.tiff?$/i.test(f.name)||f.type==='image/tiff'){
+  if(f.size>8*1024*1024)throw Error('Select a TIFF of 8 MB or less.')
+  src=PM.tiffPreview(new Uint8Array(await f.arrayBuffer()))
+ }else src=await url(f)
+ if(!/^data:image\/(png|jpeg|webp);/.test(src))throw Error('Select PNG, JPEG, WebP or TIFF.')
  if(current()?.kind==='image'&&current().shape)change(()=>{current().src=src;current().fileName=f.name;delete current().crop})
  else add({...frame('image',40,70,300,250),fileName:f.name,src})
 })
@@ -511,6 +518,47 @@ async function openPublication(file,token=null,expand=true){
  note(summary+(empty.length?' · No content recovered on page '+empty.join(', '):' · Check layout'))
 }
 $('save').onclick=()=>savePmdCopy(false)
+// Measure the actual print tree. Print styles and page transforms can change
+// wrapping relative to the offscreen import probe. Never mutate the publication.
+function fitPrintStories(root){
+ const previous=root.style.cssText
+ root.style.cssText='display:block;position:absolute;visibility:hidden;left:-100000px;top:0'
+ try{
+  const stories=[...root.querySelectorAll('.importedStory')]
+  const over=b=>b.scrollHeight>b.clientHeight+1||b.scrollWidth>b.clientWidth+1
+  for(const body of stories){
+   if(!body.clientHeight||!body.clientWidth||!over(body))continue
+   // Keep the original type size where slightly closer leading is enough.
+   const leading=parseFloat(body.style.lineHeight)||1.4
+   const min=Math.min(leading,1)
+   body.style.lineHeight=min
+   if(!over(body)){
+    let lo=min,hi=leading
+    for(let i=0;i<8;i++){
+     const mid=(lo+hi)/2
+     body.style.lineHeight=mid
+     if(over(body))hi=mid
+     else lo=mid
+    }
+    body.style.lineHeight=lo
+    continue
+   }
+   body.style.lineHeight=leading
+   const sizes=[body,...body.querySelectorAll('span')].filter(n=>n.style.fontSize.endsWith('px')).map(n=>[n,parseFloat(n.style.fontSize)])
+   const resize=ratio=>{for(const [node,size] of sizes)node.style.fontSize=size*ratio+'px'}
+   let lo=.25,hi=1
+   resize(lo)
+   if(over(body)){resize(1);continue}
+   for(let i=0;i<10;i++){
+    const mid=(lo+hi)/2
+    resize(mid)
+    if(over(body))hi=mid
+    else lo=mid
+   }
+   resize(lo)
+  }
+ }finally{root.style.cssText=previous}
+}
 function prepare(){
  let css=''
  $('output').replaceChildren(...doc.pages.map((p,i)=>{
@@ -523,6 +571,7 @@ function prepare(){
   return wrapper
  }))
  $('printSize').textContent=css
+ fitPrintStories($('output'))
 }
 $('printDoc').onclick=async()=>{
  prepare();await Promise.all(languageJobs.values());await document.fonts.ready

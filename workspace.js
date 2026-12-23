@@ -235,11 +235,29 @@ function imagePanel(){
  values('Image Control',[['brightness','Brightness (%)',f.brightness??100,0,300],['contrast','Contrast (%)',f.contrast??100,0,300],['gray','Grayscale (%)',f.gray??0,0,100]],obj=>{modify(obj)})
 }
 function pictures(){
- dialog('Picture Palette','Click a picture to locate its frame.')
+ const external=doc.pages.some(p=>p.frames.some(f=>f.linkName))
+ dialog('Picture Palette','Click a picture to locate its frame.'+(external?' Select the original TIFF for full-resolution viewing and printing until you reopen the publication. The PMD keeps its existing link.':''))
  doc.pages.forEach((p,i)=>p.frames.forEach((f,j)=>{
   if(f.kind!=='image'||!f.src)return
-  const b=button('Page '+(i+1)+' · '+(f.fileName||'Embedded image'),()=>{$('popup').close();go(i);setTool('pointer');pickFrame(j,false);$('sheet').querySelector('.selected')?.scrollIntoView({block:'center',inline:'center'})})
-  const img=el('img','');img.src=f.src;img.width=68;img.height=48;img.style.objectFit='contain';b.prepend(img);$('contents').append(b)
+  const b=button('Page '+(i+1)+' · '+(f.linkName||f.fileName||'Embedded image'),()=>{$('popup').close();go(i);setTool('pointer');pickFrame(j,false);$('sheet').querySelector('.selected')?.scrollIntoView({block:'center',inline:'center'})})
+  const img=el('img','');img.src=linkedOriginals.get(f)||f.src;img.width=68;img.height=48;img.style.objectFit='contain';b.prepend(img);$('contents').append(b)
+  if(f.linkName){
+   const load=button(linkedOriginals.has(f)?'Original loaded':'Locate original TIFF…',()=>{
+    pick('image/tiff,.tif,.tiff',async file=>{
+     if(file.name.toLowerCase()!==f.linkName.toLowerCase()||file.size!==f.linkSize)
+      throw Error('Choose the original '+f.linkName+' with the same file size.')
+     if(file.size>8*1024*1024)throw Error('Linked TIFF exceeds the 8 MB limit.')
+     const src=PM.tiffPreview(new Uint8Array(await file.arrayBuffer()))
+     const image=new Image();image.src=src;await image.decode()
+     if(image.naturalWidth!==f.linkWidth||image.naturalHeight!==f.linkHeight)
+      throw Error('The picture dimensions differ from the linked original.')
+     linkedOriginals.set(f,src)
+     img.src=src;load.textContent='Original loaded';load.disabled=true;render()
+    })
+   })
+   load.disabled=linkedOriginals.has(f)
+   $('contents').append(load)
+  }
  }))
  $('contents').append(button('Place image…',()=>{$('popup').close();$('photo').click()}))
 }
@@ -341,7 +359,7 @@ function configureMenus(m){
  ['Close',()=>closeTab(activeTab)],
  ['Save','save','Ctrl+S'],['Save As…',chooseSaveFormat,'Ctrl+Shift+S'],
  ['Revert',()=>{if(!lastSaved||doc!==savedOwner)return note('Open or save this publication first');if(confirm('Restore the saved publication?'))change(()=>{doc=structuredClone(lastSaved);savedOwner=doc;index=0;sel=-1})}],
- old.File[4],branch('Export',[html,pdf,old.File[7]]),['Links Manager · embedded images…',pictures],old.File[5],old.File[7],old.File[8],old.File[6]]
+ old.File[4],branch('Export',[html,pdf,old.File[7]]),['Links Manager…',pictures],old.File[5],old.File[7],old.File[8],old.File[6]]
  m.Edit=[...old.Edit.slice(0,7),['Deselect All',()=>{document.activeElement.blur();window.getSelection().removeAllRanges();picked.clear();select(-1)},'Ctrl+Shift+A'],
  ['Paste Multiple…',pasteMultiple],['Paste Special · Plain Text…',async()=>{const s=activeState();if(!s)return note('Select a text frame');try{const t=await navigator.clipboard.readText();if(t&&current()===s.f)insert(s,t)}catch{note('Clipboard read unavailable')}}],
  ['Edit Story…',()=>storyEditor()],old.Edit[7]]
@@ -363,7 +381,7 @@ function configureMenus(m){
  branch('Image',[['Image Control…',imagePanel],old.Element[9]]),
  ['Polygon Settings…',()=>{const f=current();if(f?.kind!=='polygon'&&f?.shape!=='polygon')return note('Select a polygon');values('Polygon Settings',[['sides','Sides',f.sides||6,3,100],['star','Star inset (%)',f.star||0,0,95]],o=>{modify({...o,vertices:undefined})})}],
  ['Rounded Corners…',()=>{if(!current())return note('Select a rectangle');values('Rounded Corners',[['radius','Radius (pt)',current().radius||0,0,1000]],o=>{modify(o)})}],
- ['Link Info…',()=>dialog('Link Info',current()?.fileName||'No source filename for this object')],
+ ['Link Info…',()=>dialog('Link Info',current()?.linkName||current()?.fileName||'No source filename for this object')],
  ['Non-Printing',()=>modify({nonprinting:!current()?.nonprinting})],['Remove Transformation',()=>modify({angle:0,crop:null,horizontalScale:100})],
  old.Element[8],old.Element[9],...old.Element.slice(14)]
  m.Utilities=[branch('Plug-ins',[['Bullets and Numbering…',listDialog],['Picture Palette…',pictures],html]),...old.Utilities.slice(0,3),
@@ -438,8 +456,8 @@ function maskSelection(remove=false){
  if(remove){
   if(!img.mask)return note('This image has no mask')
   change(()=>{
-   const {outline,x,y,w,h}=img.mask
-   Object.assign(outline,{x:img.x+x*img.w,y:img.y+y*img.h,w:w*img.w,h:h*img.h})
+   const {outline}=img.mask
+   Object.assign(outline,PM.maskBounds(img))
    delete img.mask
    page().frames.splice(page().frames.indexOf(img)+1,0,outline);sel=page().frames.indexOf(img);picked.clear();reflowAll()
   })
@@ -447,10 +465,12 @@ function maskSelection(remove=false){
  }
  const shape=items.find(f=>['box','polygon','circle'].includes(f.kind))
  if(!shape||items.length!==2||img.mask)return note('Shift-select an unmasked picture and one rectangle, polygon or ellipse')
- if(items.some(f=>f.angle||f.group||f.locked))return note('Use unrotated, ungrouped, unlocked objects')
- if(shape.x>=img.x+img.w||img.x>=shape.x+shape.w||shape.y>=img.y+img.h||img.y>=shape.y+shape.h)return note('Overlap the picture with the mask shape')
+ if(items.some(f=>f.group||f.locked))return note('Use ungrouped, unlocked objects')
+ if(((shape.angle||0)-(img.angle||0))%360)return note('Use the same angle for both objects, or rotate after masking')
+ const mask=PM.relativeMask(img,shape)
+ if(mask.x>=1||mask.y>=1||mask.x+mask.w<=0||mask.y+mask.h<=0)return note('Overlap the picture with the mask shape')
  change(()=>{
-  img.mask={outline:shape,x:(shape.x-img.x)/img.w,y:(shape.y-img.y)/img.h,w:shape.w/img.w,h:shape.h/img.h}
+  img.mask=mask
   page().frames.splice(page().frames.indexOf(shape),1)
   picked.clear();sel=page().frames.indexOf(img);reflowAll()
  })

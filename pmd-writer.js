@@ -101,6 +101,7 @@ const PM = (()=>{
  const record=k=>Uint8Array.from(atob(defaults[k]),c=>c.charCodeAt(0))
  // Uncompressed, one-strip RGB TIFF for placed images; no dependency on a system codec.
  async function raster(f){
+  check(!f.metafile,'Preserve the original PMD when saving a metafile')
   check(f.src&&!f.crop&&!f.shape&&!f.strokeWidth,'Cropped, shaped or empty image frame')
   const img=new Image()
   img.src=f.src;await img.decode()
@@ -188,6 +189,10 @@ const PM = (()=>{
   }
   return painted?c.toDataURL():uri
  }
+ function tiffPreview(bytes){
+  try{return pngPreview(tiffPixels(bytes))}
+  catch{throw Error('Cannot read this TIFF. Use little-endian 8-bit RGB or grayscale with LZW, PackBits or no compression, under 2.1 megapixels.')}
+ }
  function decodeRaster(uri){
   if(!uri.startsWith('data:image/tiff;base64,'))return uri
   const bytes=Uint8Array.from(atob(uri.split(',')[1]),c=>c.charCodeAt(0))
@@ -217,6 +222,53 @@ const PM = (()=>{
   if(length===160&&u(parts[0],0)===0x4949)read(table[id+1])
   return join(parts)
  }
+ // Decode one strip into its declared size. TIFF LZW is MSB first
+ // and increases its code width one entry before the next power of two.
+ function unpackStrip(src,compression,length){
+  if(compression===1){check(src.length===length);return src.slice()}
+  const out=new Uint8Array(length)
+  let pos=0
+  if(compression===32773){
+   for(let i=0;i<src.length;){
+    const control=src[i++]
+    if(control===128)continue
+    const n=control<128?control+1:257-control
+    check(pos+n<=length)
+    if(control<128){
+     check(i+n<=src.length)
+     out.set(src.subarray(i,i+n),pos);i+=n
+    }else{
+     check(i<src.length)
+     out.fill(src[i++],pos,pos+n)
+    }
+    pos+=n
+   }
+  }else{
+   check(compression===5)
+   const prefix=new Uint16Array(4096),suffix=new Uint8Array(4096),stack=new Uint8Array(4096)
+   let bit=0,width=9,next=258,previous=-1,first=0
+   while(bit+width<=src.length*8){
+    let code=0
+    for(let i=0;i<width;i++,bit++)code=code*2+((src[bit>>3]>>(7-bit%8))&1)
+    if(code===257)break
+    if(code===256){width=9;next=258;previous=-1;continue}
+    check(code<next||code===next&&previous>=0)
+    let k=code,n=0
+    if(k===next){stack[n++]=first;k=previous}
+    while(k>=258){stack[n++]=suffix[k];k=prefix[k]}
+    check(k<256&&pos+n+1<=length)
+    out[pos++]=first=k
+    while(n)out[pos++]=stack[--n]
+    if(previous>=0&&next<4096){
+     prefix[next]=previous;suffix[next++]=first
+     if(width<12&&next===(1<<width)-1)width++
+    }
+    previous=code
+   }
+  }
+  check(pos===length)
+  return out
+ }
  function tiffPixels(b){
   check(u(b,0)===0x4949&&u(b,2)===42)
   const dir=l(b,4),count=u(b,dir),tags=new Map()
@@ -236,17 +288,23 @@ const PM = (()=>{
   }
   const one=(tag,d)=>values(tag,d)[0]
   const width=one(256),height=one(257),samples=one(277,1),mode=one(262)
-  check(width>0&&height>0&&width*height<2100000&&one(259,1)===1&&one(284,1)===1&&one(274,1)===1)
+  check(width>0&&height>0&&width*height<2100000&&one(284,1)===1&&one(274,1)===1)
   check((samples===3&&mode===2||samples===1&&[0,1].includes(mode))&&values(258).every(v=>v===8))
   const offsets=values(273),sizes=values(279),pixels=new Uint8Array(width*height*3)
   let j=0
-  check(offsets.length===sizes.length)
+  const rows=one(278,height),compression=one(259,1),predictor=one(317,1),stride=width*samples
+  check(rows>0&&offsets.length===sizes.length&&offsets.length===Math.ceil(height/rows))
+  check(predictor===1||predictor===2)
+  let encoded=0
   for(const [k,start] of offsets.entries()){
    const stop=start+sizes[k]
-   check(stop<=b.length&&j+sizes[k]*3/samples<=pixels.length)
-   if(samples===3){pixels.set(b.subarray(start,stop),j);j+=sizes[k]}
-   else for(let i=start;i<stop;i++){
-    const v=mode?b[i]:255-b[i]
+   encoded+=sizes[k]
+   check(stop<=b.length&&encoded<=b.length)
+   const raw=unpackStrip(b.subarray(start,stop),compression,stride*Math.min(rows,height-k*rows))
+   if(predictor===2)for(let i=0;i<raw.length;i++)if(i%stride>=samples)raw[i]+=raw[i-samples]
+   if(samples===3){pixels.set(raw,j);j+=raw.length}
+   else for(const sample of raw){
+    const v=mode?sample:255-sample
     pixels[j++]=v;pixels[j++]=v;pixels[j++]=v
    }
   }
@@ -426,6 +484,22 @@ const PM = (()=>{
  function coord(b,i,n){check(Math.abs(n*20)<=32767,'Page coordinates too large');w(b,i,n*20)}
  // PageMaker can represent empty picture frames as standalone outlines.
  // For decorated stories, put the background before the text record.
+ // Mask offsets are local to the picture, but PMD stores two independent
+ // objects whose centers are expressed in page coordinates.
+ function maskBounds(f){
+  const {x,y,w,h}=f.mask,a=(f.angle||0)*Math.PI/180
+  const dx=(x+w/2-.5)*f.w,dy=(y+h/2-.5)*f.h
+  return {x:f.x+f.w*(1-w)/2+dx*Math.cos(a)-dy*Math.sin(a),
+   y:f.y+f.h*(1-h)/2+dx*Math.sin(a)+dy*Math.cos(a),w:w*f.w,h:h*f.h,angle:f.angle||0}
+ }
+ function relativeMask(f,outline){
+  const a=(f.angle||0)*Math.PI/180
+  const dx=outline.x-f.x+(outline.w-f.w)/2,dy=outline.y-f.y+(outline.h-f.h)/2
+  const w=outline.w/f.w,h=outline.h/f.h
+  return {outline:{...outline,angle:0},w,h,
+   x:(1-w)/2+(dx*Math.cos(a)+dy*Math.sin(a))/f.w,
+   y:(1-h)/2+(dy*Math.cos(a)-dx*Math.sin(a))/f.h}
+ }
  function frameParts(f){
   if(f.kind==='image'&&f.src&&f.shape&&!f.mask){
    const outline={...f,kind:f.shape,fill:'transparent'}
@@ -434,11 +508,11 @@ const PM = (()=>{
    delete f.shape
   }
   if(f.kind==='image'&&f.src&&f.mask){
-   const {outline,x,y,w,h}=f.mask
-   check(!f.angle&&!outline.angle&&!outline.radius,'Rotated or rounded mask')
+   const {outline}=f.mask
+   check(!outline.radius,'Rounded mask')
    const pic={...f};delete pic.mask
    return [pic,{...outline,maskOutline:true,behindText:f.behindText,
-    x:f.x+x*f.w,y:f.y+y*f.h,w:w*f.w,h:h*f.h}]
+    ...maskBounds(f)}]
   }
   const empty=f.kind==='image'&&!f.src,story=f.kind==='text'
   if(!empty&&!(story&&(f.strokeWidth||f.fill&&f.fill!=='transparent')))return [f]
@@ -531,8 +605,30 @@ const PM = (()=>{
    return ink(value)
   }
   const number=(b,i)=>view(b).getInt16(i,true)/20
-  const pictures=new Map()
+  const pictures=new Map(),links=new Map()
+  if(table[4]!=null&&data[table[4]+1]===16){
+   for(const link of read(table[4],16,332)){
+    if(u(link,318)!==6||link[304]&128)continue
+    const path=link.subarray(16,276),end=path.indexOf(0)
+    if(end<1)continue
+    const name=new TextDecoder('windows-1252').decode(path.subarray(0,end)).split(/[\\/]/).pop()
+    if(name)links.set(l(link,328),{name,size:l(link,12)})
+   }
+  }
   function decode(sh,p){
+   if(sh[0]===15){
+    const id=l(sh,254),slot=u(sh,48),at=table[slot]
+    check(!u(sh,2)&&!l(sh,220)&&l(sh,28)===free&&u(sh,50)===15&&data[at+1]===15)
+    const start=l(data,at+4),bytes=data.subarray(start,start+u(data,at+2))
+    check(bytes.length>=88&&l(bytes,0)===1&&l(bytes,40)===0x464d4520&&l(bytes,48)===bytes.length)
+    const src=emfPreview(bytes,null)
+    check(src)
+    const x=number(sh,6),y=number(sh,8)
+    const f=frame('image',x+p.w/2,y+p.h/2,number(sh,10)-x,number(sh,12)-y)
+    check(f.w>0&&f.h>0)
+    pictures.set(id,{id,slot,src,emf:sh.slice()})
+    return {...f,src,pictureId:id,metafile:true}
+   }
    if(sh[0]===6){
     const slot=u(sh,48),id=l(sh,254),key=l(sh,28)
     check(!u(sh,2)||u(sh,2)===1024&&l(sh,220)===free)
@@ -549,8 +645,13 @@ const PM = (()=>{
     check(f.w>0&&f.h>0)
     f.src=pngPreview(bitmap);f.pictureId=id
     if(u(sh,50)===6){
-     check(!u(sh,40)&&!u(sh,42)&&u(sh,44)===bitmap.width&&u(sh,46)===bitmap.height)
-     pictures.set(id,{id,slot,src:f.src,fields:sh.slice(32,190)})
+     check(!u(sh,40)&&!u(sh,42))
+     const link=links.get(l(sh,52))
+     if(link&&u(sh,68)===1){
+      f.linkName=link.name;f.linkSize=link.size
+      f.linkWidth=u(sh,44);f.linkHeight=u(sh,46)
+     }else check(u(sh,44)===bitmap.width&&u(sh,46)===bitmap.height)
+     pictures.set(id,{id,slot,src:f.src,linked:!!f.linkName,fields:sh.slice(32,190)})
     }
     return f
    }
@@ -643,9 +744,9 @@ const PM = (()=>{
      try{
       check(clip&&[4,5,12].includes(clip[0])&&l(clip,254)===l(row,226))
       const outline=decode(clip,p)
-      check(outline&&!outline.shape&&!outline.angle&&!frame.angle)
+      check(outline&&!outline.shape&&((outline.angle||0)-(frame.angle||0))%360===0)
       if(!requested){
-       frame.mask={outline,x:(outline.x-frame.x)/frame.w,y:(outline.y-frame.y)/frame.h,w:outline.w/frame.w,h:outline.h/frame.h}
+       frame.mask=relativeMask(frame,outline)
        paired.add(clip)
       }
      }catch{frame=null}
@@ -667,6 +768,10 @@ const PM = (()=>{
     const expected=requested[j].frame
     if(expected.src){
      check(i===requested[j].i&&f.src&&['x','y','w','h','angle'].every(k=>Math.abs((f[k]||0)-(expected[k]||0))<.16),'Picture geometry changed')
+     if(expected.metafile){
+      check(f.metafile&&f.pictureId===expected.pictureId&&f.src===expected.src,'Changed native metafile')
+      continue
+     }
      check(f.src===pngPreview({width:l(expected.bitmap.header,18),height:l(expected.bitmap.header,30),pixels:expected.bitmap.pixels}),'Picture pixels changed')
      continue
     }
@@ -873,7 +978,12 @@ const PM = (()=>{
     writeStory(f,shape,allocate(26),table.length,put,font,color,true,blocks,l(pages[i],468),allocate(27))
    }else if(f.kind==='image'){
     writeBounds(shape,f,page,transforms,allocate)
-    writePicture(shape,f,table,put,()=>pos,originalPicture)
+    if(f.metafile){
+     check(originalPicture?.emf&&!f.angle&&!f.crop&&!f.shape&&!f.strokeWidth,'Unsupported metafile transformation')
+     const saved=originalPicture.emf.slice()
+     saved.set(shape.subarray(6,14),6)
+     shape.set(saved)
+    }else writePicture(shape,f,table,put,()=>pos,originalPicture)
    }else writeDrawing(f,page,shape,color,put,table.length,transforms,allocate)
    connectMask(groups.get(sid),f,shape)
    groups.get(sid).push(shape)
@@ -945,7 +1055,7 @@ const PM = (()=>{
    function locate(sh,p){
     const kind=sh[0]
     const found=p.frames.filter(f=>{
-     if(f.pasteboard||f.cell||(f.kind==='text'?1:f.src?6:shapeCodes[f.shape||f.kind])!==kind)return false
+     if(f.pasteboard||f.cell||(f.kind==='text'?1:f.metafile?15:f.src?6:shapeCodes[f.shape||f.kind])!==kind)return false
      const tmp=new Uint8Array(258)
      if(kind===3){
       writeDrawing(f,p,tmp,()=>0,()=>{},0,[],()=>1)
@@ -988,7 +1098,7 @@ const PM = (()=>{
         if(row.children){
          if(!collect(row,[...parents,id]))return false
         }else{
-         if(![1,3,4,5,6,12].includes(row[0])||l(row,220)!==id||u(row,2)!==1088)return false
+         if(![1,3,4,5,6,12,15].includes(row[0])||l(row,220)!==id||u(row,2)!==1088)return false
          members.push(row);paths.push([...parents,id].slice(1))
         }
        }
@@ -1545,9 +1655,27 @@ const PM = (()=>{
   }
   putRuns(f,out)
  }
- async function exportNew(){
+ // Convert the editor's cover crop into a complete bitmap plus a native
+ // clipping shape. The uncropped source stays available after Unmask.
+ async function expandCrop(f){
+  if(f.kind!=='image'||!f.crop||!f.src)return
+  check(!f.metafile&&!f.mask&&!f.radius,'Cannot combine this crop with another mask')
+  const img=new Image()
+  img.src=f.src;await img.decode()
+  const ratio=1.28*Math.max(f.w/img.naturalWidth,f.h/img.naturalHeight)
+  const width=ratio*img.naturalWidth,height=ratio*img.naturalHeight
+  const {x:dx,y:dy}=f.crop,a=(f.angle||0)*Math.PI/180
+  const outline={...f,kind:f.shape||'box',angle:0,fill:'transparent',strokeWidth:f.strokeWidth||0}
+  for(const k of ['src','shape','fileName','crop','pictureId'])delete outline[k]
+  f.mask={outline,w:f.w/width,h:f.h/height,x:.5-(f.w/2+dx)/width,y:.5-(f.h/2+dy)/height}
+  f.x+=(f.w-width)/2+dx*Math.cos(a)-dy*Math.sin(a)
+  f.y+=(f.h-height)/2+dx*Math.sin(a)+dy*Math.cos(a)
+  f.w=width;f.h=height;f.strokeWidth=0
+  delete f.crop;delete f.shape
+ }
+ async function exportNew(layout=doc){
   await resources
-  const publication=structuredClone(doc)
+  const publication=structuredClone(layout)
   for(const [i,p] of publication.pages.entries()){
    check(!p.boardArt,'Cannot rebuild shared pasteboard artwork')
    if(i)p.frames=p.frames.filter(f=>!f.pasteboard)
@@ -1608,5 +1736,5 @@ const PM = (()=>{
   }
   return bytes
  }
- return {raster,relationships,restoreUnderlays,frameParts,splitDrawings,appendFrames,convertTelugu,anuTelugu,portableSeed,create,exportNew,revise,stream,decodeRaster}
+ return {expandCrop,tiffPreview,maskBounds,relativeMask,raster,relationships,restoreUnderlays,frameParts,splitDrawings,appendFrames,convertTelugu,anuTelugu,portableSeed,create,exportNew,revise,stream,decodeRaster}
 })()

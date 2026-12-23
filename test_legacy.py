@@ -49,6 +49,7 @@ with sync_playwright() as pw:
         assert tab.evaluate("doc.pages.every(p=>p.frames.some(f=>f.pasteboard))")
         assert tab.evaluate("doc.pages.every(p=>p.frames.every(f=>!f.runs||f.runs.map(r=>r.text).join('')===f.text))")
         tab.evaluate('prepare()')
+        assert tab.evaluate('JSON.stringify(doc)===JSON.stringify(lastSaved)')
         tab.emulate_media(media='print')
         assert tab.evaluate("""()=>[...document.querySelectorAll('#output .body')].every(n=>n.scrollHeight<=n.clientHeight+1)""")
         pdf=fitz.open(stream=tab.pdf(prefer_css_page_size=True,print_background=True),filetype='pdf')
@@ -77,7 +78,7 @@ with sync_playwright() as pw:
         assert tab.evaluate("current().runs.map(r=>r.text).join('')===current().text && current().text.startsWith(String.fromCharCode(0xf060,0xf0b3))")
         tab.keyboard.press('Control+z')
         # Verify the unedited source survives Save and re-import even with table graphics.
-        tab.evaluate("doc=structuredClone(sourcePMD.original);render()")
+        assert tab.evaluate("JSON.stringify(doc)===JSON.stringify(lastSaved)")
         with tab.expect_download() as download:
             tab.click('#save')
         saved=download.value.path().read_bytes()
@@ -88,6 +89,21 @@ with sync_playwright() as pw:
         fc.value.set_files({'name':'roundtrip.pmd','mimeType':'application/octet-stream','buffer':saved})
         tab.locator('#pages button').nth(8).wait_for()
         assert tab.evaluate("doc.pages.length")==count
+        if count==41:
+            for _ in range(2):
+                assert tab.evaluate("""async()=>{
+                    const frames=doc.pages[16].frames,g=frames.find(f=>f.metafile)
+                    if(!g?.group)return false
+                    const members=frames.filter(f=>f.group===g.group)
+                    members.forEach(f=>f.x+=2)
+                    const b=await checkedPMD(true)
+                    await openPublication(new File([b],'Compass.pmd'))
+                    const p=doc.pages[16],m=p.frames.find(f=>f.metafile)
+                    return m?.group && m.src===g.src && members.length===5 &&
+                        members.every(t=>p.frames.some(f=>f.group===m.group && f.kind===t.kind &&
+                            f.text===t.text && Math.abs(f.x-t.x)<.1 && Math.abs(f.y-t.y)<.1))
+                }""")
+            print('Two native compass group moves passed')
     assert not errors,errors
     browser.close()
 http.shutdown()

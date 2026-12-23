@@ -105,6 +105,7 @@ function characterDialog(){
 }
 function separateCopy(f){
  const copy=structuredClone(f)
+ delete copy.linkName;delete copy.linkSize;delete copy.linkWidth;delete copy.linkHeight
  delete copy.pictureId;delete copy.tableSource;delete copy.sourceSlot;delete copy.imported;delete copy.cell;delete copy.fitRatio
  delete copy.pasteboard;delete copy.chain;delete copy.order;delete copy.autoflow
  return copy
@@ -267,19 +268,20 @@ async function checkedPMD(strict=!!sourcePMD&&doc.pages.some(p=>p.art)){
  if(sourcePMD?.native&&JSON.stringify(doc)===JSON.stringify(sourcePMD.expanded))
   return new Uint8Array(await sourcePMD.native.arrayBuffer())
  const layout=structuredClone(doc)
+ for(const p of layout.pages)for(const f of p.frames)if(f.crop)await PM.expandCrop(f)
  const plain=structuredClone(layout)
  for(const p of plain.pages)for(const f of p.frames){
   delete f.chain;delete f.order;delete f.autoflow;delete f.group;delete f.innerGroups
  }
  const hidden=sourcePMD?.hidden
  const wrap=bytes=>PM.relationships(bytes,layout,false,hidden)
- if(!sourcePMD)return wrap(await PM.exportNew())
- if(!strict&&!doc.pages.some(p=>p.art))return wrap(await PM.exportNew())
+ if(!sourcePMD)return wrap(await PM.exportNew(layout))
+ if(!strict&&!doc.pages.some(p=>p.art||p.frames.some(f=>f.metafile||f.linkName)))return wrap(await PM.exportNew(layout))
  try{return wrap(await reviseSource(sourcePMD,plain))}
  catch(error){
-  if(strict)throw Error('Save stopped to protect existing content. '+error.message+' The original PMD was left unchanged.')
+  if(strict||sourcePMD.pictures&&[...sourcePMD.pictures.values()].some(v=>v.emf||v.linked))throw Error('Save stopped to protect existing content. '+error.message+' The original PMD was left unchanged.')
   if(!window.aksharaDesktop&&!doc.pages.some(p=>p.frames.some(f=>/[ఀ-౿]/.test(f.text))))throw error
-  return wrap(await PM.exportNew())
+  return wrap(await PM.exportNew(layout))
  }
 }
 async function reviseSource({file,original,unmodified,snapshot,pictures},doc){
@@ -355,7 +357,10 @@ async function reviseSource({file,original,unmodified,snapshot,pictures},doc){
    if(frame.imported||frame.pasteboard)throw Error('Page '+(i+1)+': cannot append a linked original or pasteboard item.')
    if(frame.kind==='image'&&frame.src){
     const native=pictures?.get(frame.pictureId)
-    await PM.raster(frame)
+    if(frame.metafile){
+     if(!native?.emf||native.src!==frame.src||frame.gray||(frame.contrast??100)!==100||(frame.brightness??100)!==100)
+      throw Error('Cannot replace the original vector graphic with its preview.')
+    }else await PM.raster(frame)
     additions.push({i,frame,originalPicture:native?.src===frame.src?native:null})
     continue
    }

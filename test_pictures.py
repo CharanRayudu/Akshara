@@ -1,5 +1,6 @@
 """Round-trip single-block and segmented masked pictures through native PMDs."""
-import threading
+import threading, io, random, base64, os
+from PIL import Image
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 from studio import Handler,server
@@ -18,6 +19,24 @@ with sync_playwright() as pw:
     ev=tab.evaluate
     kb=tab.keyboard
     tab.route("https://**",lambda route:route.abort())
+    for mode in ['RGB','L']:
+        original=Image.frombytes(mode,(353,210),random.Random(86).randbytes(353*210*len(mode)))
+        for codec in ['raw','packbits','tiff_lzw']:
+            buf=io.BytesIO()
+            original.save(buf,format='TIFF',compression=codec,tiffinfo={317:2} if codec=='tiff_lzw' else {})
+            ev("newTab({name:'TIFF',pages:[blank()]})")
+            with tab.expect_file_chooser() as fc:
+                tab.click('#photo')
+            fc.value.set_files(dict(name='placed.tif',mimeType='image/tiff',buffer=buf.getvalue()))
+            tab.wait_for_selector('#sheet .selected img[src^="data:image/png"]')
+            data=ev('''async()=>{
+                const b=await checkedPMD(true)
+                await openPublication(new File([b],'TIFF.pmd'))
+                return page().frames.find(f=>f.src).src.split(',')[1]
+            }''')
+            decoded=Image.open(io.BytesIO(base64.b64decode(data))).convert('RGB')
+            assert decoded.tobytes()==original.convert('RGB').tobytes(),(mode,codec)
+            print(mode,codec,'pixel comparison passed')
     for kind in ('circle','box','polygon'):
         ev("""kind=>{
             newTab({name:'Test',pages:[blank()]})
@@ -54,6 +73,19 @@ with sync_playwright() as pw:
             }""")
             assert result==[2,kind,x,[18,85,119],[255,170,0],240 if kind=='polygon' else 120],result
             kb.press('Shift+ArrowRight')
+        for angle in (17,-29):
+            result=ev('''async angle=>{
+                const f=current()
+                f.angle=angle
+                f.mask.x=.1
+                f.mask.y=.05
+                const b=await checkedPMD(true)
+                await openPublication(new File([b],'Rotated.pmd'))
+                pickFrame(page().frames.findIndex(f=>f.src),false)
+                return [current().angle,current().mask.x,current().mask.y,selectedFrames().length]
+            }''',angle)
+            assert result[0]==angle and abs(result[1]-.1)<.001 and abs(result[2]-.05)<.001 and result[3]==2,result
+        ev('()=>{current().angle=0;current().mask.x=1/6}')
         kb.press('Control+Alt+Shift+g')
         ev('()=>{pickFrame(page().frames.findIndex(f=>f.src),false);maskSelection(true)}')
         result=ev("""async()=>{
@@ -71,7 +103,43 @@ with sync_playwright() as pw:
             const f=page().frames[0]
             return !!f.src && f.mask?.outline.kind===kind && f.mask.w===1 && f.mask.h===1
         }''',kind),kind
+        assert ev('''async kind=>{
+            const src=page().frames.find(f=>f.src).src
+            newTab({name:'Crop',pages:[blank()]})
+            page().frames=[{...outlineShape('image',110,130,160,140),shape:kind,src,angle:14,crop:{x:9,y:-4}}]
+            const b=await checkedPMD(true)
+            await openPublication(new File([b],'Cropped.pmd'))
+            const f=page().frames[0],bounds=PM.maskBounds(f)
+            return !!f.src && f.mask.outline.kind===kind && f.angle===14 &&
+                Math.abs(bounds.x-110)<.1 && Math.abs(bounds.y-130)<.1 &&
+                Math.abs(bounds.w-160)<.1 && Math.abs(bounds.h-140)<.1 && f.w>160 && f.h>140
+        }''',kind),kind
         print(kind,'picture cycles and unmask passed')
+    # Optional Adobe fixture containing one externally linked RGB TIFF.
+    if os.getenv('AKSHARA_LINK_FIXTURE'):
+        file=Path(os.environ['AKSHARA_LINK_FIXTURE'])
+        ev('''async data=>openPublication(new File([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],'Linked.pmd'))''',
+           base64.b64encode(file.read_bytes()).decode())
+        name=ev('page().frames.find(f=>f.linkName).linkName')
+        assert Path(name).name==name and name.lower().endswith(('.tif','.tiff'))
+        ev('pictures()')
+        with tab.expect_file_chooser() as fc:
+            tab.get_by_text('Locate original TIFF…').click()
+        fc.value.set_files(file.with_name(name))
+        tab.get_by_text('Original loaded').wait_for()
+        ev("$('popup').close();prepare()")
+        assert ev('''Array.from($('output').querySelectorAll('img')).some(i=>
+            i.src===linkedOriginals.get(page().frames.find(f=>f.linkName)))''')
+        for _ in range(2):
+            assert ev('''async()=>{
+                const f=page().frames.find(f=>f.linkName)
+                f.x+=4
+                const b=await checkedPMD(true)
+                await openPublication(new File([b],'Moved.pmd'))
+                const m=page().frames.find(f=>f.linkName)
+                return m?.linkName===f.linkName && m.src===f.src && Math.abs(m.x-f.x)<.1
+            }''')
+        print('Original TIFF for print and two linked moves passed')
     assert not errors,errors
     browser.close()
 http.shutdown()
