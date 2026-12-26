@@ -3,6 +3,7 @@ mod anu;
 mod desktop;
 mod pmd;
 mod press;
+mod voice;
 #[cfg(test)]
 mod tests;
 use anyhow::Result;

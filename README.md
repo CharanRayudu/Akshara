@@ -6,6 +6,22 @@ Run the installer and launch Akshara from Start. The build is self-signed. Windo
 
 For a developer build, double-click Akshara.exe or drop a PMD file onto it. Keep WebView2Loader.dll and the ucrt64 directory alongside the executable. Windows x64 and Microsoft Edge WebView2 Runtime are required. The Rust desktop application uses WebView2 to display the bundled HTML/JavaScript editor and a C++ libpagemaker helper for imports. It runs locally without Python, a browser tab or a web server. Use trusted files only.
 
+## Live Telugu dictation (Windows desktop)
+
+Choose a Telugu Anu 6 keyboard and typeface, click inside a text frame and press **F8**. Allow microphone access when prompted. Speak when the button reads **Stop**. Blue words are a live estimate and may change. Pause briefly or press **F8** again to insert editable text. **Esc** discards unfinished speech. Finish before typing or moving the caret, since changing the insertion point cancels pending speech. Ctrl+S finalizes dictation before saving.
+
+Koyal Telugu FP32 runs locally in memory. Akshara does not upload or save microphone audio. Recognition, punctuation and numbers can be inaccurate. Check the result before printing. For native PMD text, use a Telugu Anu face such as AnupamaThin. PageMaker needs the matching Windows font. Akshara's private fonts are available only inside Akshara.
+
+### Voice build resources
+
+Place these files in the ignored voice/ directory at the project root. The installer copies them beside the executable under voice/. Run voice-assets.ps1 to verify the pinned SHA-256 hashes.
+
+* [Adalat AI Koyal Telugu FP32](https://huggingface.co/adalat-ai/koyal-te-120m-1.0-onnx) — encoder-model.onnx, decoder_joint-model.onnx and vocab.txt.
+* onnx-asr 0.13.0 — onnx_asr/preprocessors/data/nemo80.onnx and its MIT license as asr-license.txt.
+* Windows x64 onnxruntime 1.32.0 — onnxruntime/capi/onnxruntime.dll, ThirdPartyNotices.txt and its license as runtime-license.txt.
+
+See Voice-Notices.txt. The installer also bundles the Microsoft Visual C++ x64 redistributable. To replay a test, run `python test_voice.py target/release/akshara.exe sample.wav` with a local 16 kHz mono PCM16 recording of about six seconds containing Telugu speech and a final consonant, for example ఏం చేస్తున్నావు? రేపు మనం హైదరాబాద్ వెళ్దాం. No user recordings are distributed.
+
 ## Pictures and masks
 
 Shift-select a placed picture and an overlapping rectangle, ellipse or polygon. Choose **Element → Mask**. Select the unlocked, ungrouped picture and choose **Element → Rotate Mask** to set the outline's angle on the page without rotating the picture. Unmask restores the outline as a separate object.

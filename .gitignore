@@ -74,3 +74,8 @@ __pycache__/
 !/test_*.py
 !/sample.pmd
 !/.gitattributes
+
+!/voice.js
+!/mic.js
+!/voice-assets.ps1
+!/Voice-Notices.txt

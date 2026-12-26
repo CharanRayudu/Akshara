@@ -191,6 +191,12 @@ impl Desktop {
     pub fn route(&self, req: Request<Vec<u8>>) -> Result<Reply> {
         let json = "application/json";
         let (mime, bytes) = match (req.method().as_str(), req.uri().path()) {
+            ("POST", "/voice") => {
+                ensure!(req.headers().get("X-Akshara-Voice").is_some_and(|v|v=="1"), "Missing voice header");
+                return Ok(response(200,"text/plain; charset=utf-8",crate::voice::recognize(&self.root,req.body())?.into_bytes()));
+            }
+            ("GET", "/voice.js") => ("text/javascript", include_bytes!("../voice.js").to_vec()),
+            ("GET", "/mic.js") => ("text/javascript", include_bytes!("../mic.js").to_vec()),
             ("GET", "/") => (
                 "text/html; charset=utf-8",
                 include_bytes!("../index.html").to_vec(),

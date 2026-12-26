@@ -57,7 +57,7 @@ class Handler(BaseHTTPRequestHandler):
             index = int(self.path[6:])
             if index < len(FONTS):
                 return self.reply(list(FONTS.values())[index].read_bytes(), 'font/ttf')
-        mime = {'/':'text/html; charset=utf-8','/app.js':'text/javascript; charset=utf-8','/workspace.js':'text/javascript; charset=utf-8','/editor.js':'text/javascript; charset=utf-8',
+        mime = {'/voice.js':'text/javascript','/mic.js':'text/javascript','/':'text/html; charset=utf-8','/app.js':'text/javascript; charset=utf-8','/workspace.js':'text/javascript; charset=utf-8','/editor.js':'text/javascript; charset=utf-8',
                 '/press.js':'text/javascript','/pmd-writer.js':'text/javascript','/publishing.js':'text/javascript','/legacy.js':'text/javascript','/layouts.js':'text/javascript','/NotoSerifTelugu.ttf':'font/ttf','/style.css':'text/css'}.get(self.path)
         if self.path in {'/languages/'+f.name for f in (ROOT/'languages').glob('*.ttf')}:
             mime = 'font/ttf'

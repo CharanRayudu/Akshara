@@ -4,8 +4,8 @@ AppName=Akshara
 AppPublisher=Charan Rayudu
 SetupIconFile=akshara.ico
 VersionInfoCompany=Charan Rayudu
-AppVersion=0.7.18
-VersionInfoVersion=0.7.18.0
+AppVersion=0.8.0
+VersionInfoVersion=0.8.0.0
 DefaultDirName={localappdata}\Programs\Akshara
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64os
@@ -26,6 +26,16 @@ RestartApplications=no
 ChangesAssociations=yes
 SetupLogging=yes
 [Files]
+Source: "..\voice\asr-license.txt"; DestDir: "{app}\voice"; Flags: ignoreversion
+Source: "..\voice\decoder_joint-model.onnx"; DestDir: "{app}\voice"; Flags: ignoreversion
+Source: "..\voice\encoder-model.onnx"; DestDir: "{app}\voice"; Flags: ignoreversion
+Source: "..\voice\nemo80.onnx"; DestDir: "{app}\voice"; Flags: ignoreversion
+Source: "..\voice\onnxruntime.dll"; DestDir: "{app}\voice"; Flags: ignoreversion
+Source: "..\voice\runtime-license.txt"; DestDir: "{app}\voice"; Flags: ignoreversion
+Source: "..\voice\ThirdPartyNotices.txt"; DestDir: "{app}\voice"; Flags: ignoreversion
+Source: "..\voice\vocab.txt"; DestDir: "{app}\voice"; Flags: ignoreversion
+Source: "VC_redist.x64.exe"; Flags: dontcopy nocompression
+Source: "..\Voice-Notices.txt"; DestDir: "{app}\voice"; Flags: ignoreversion
 Source: "WebView2-x64.exe"; Flags: dontcopy nocompression
 Source: "..\target\release\akshara.exe"; DestDir: "{app}"; DestName: "Akshara.exe"; Flags: ignoreversion
 Source: "..\WebView2Loader.dll"; DestDir: "{app}"; Flags: ignoreversion
@@ -81,6 +91,19 @@ var
   Status: Integer;
 begin
   Result := '';
+  if not (FileExists(ExpandConstant('{sys}\msvcp140.dll')) and
+          FileExists(ExpandConstant('{sys}\msvcp140_1.dll')) and
+          FileExists(ExpandConstant('{sys}\vcruntime140.dll')) and
+          FileExists(ExpandConstant('{sys}\vcruntime140_1.dll'))) then begin
+    WizardForm.PreparingLabel.Caption := 'Installing Microsoft Visual C++ for offline voice...';
+    ExtractTemporaryFile('VC_redist.x64.exe');
+    if not Exec(ExpandConstant('{tmp}\VC_redist.x64.exe'), '/install /passive /norestart', '', SW_SHOW, ewWaitUntilTerminated, Status)
+       or ((Status <> 0) and (Status <> 3010) and (Status <> 1638)) then begin
+      Result := 'Microsoft Visual C++ setup failed. Windows returned ' + IntToStr(Status);
+      exit;
+    end;
+    if Status = 3010 then NeedsRestart := True;
+  end;
   if RuntimeReady then begin
     Log('Existing WebView2 runtime verified');
     exit;

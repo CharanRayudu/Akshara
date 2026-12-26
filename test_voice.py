@@ -1,0 +1,98 @@
+"""Test only the workspace release executable with an isolated WebView2 profile."""
+import os, sys, socket, subprocess, tempfile, time
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore_cleanup_errors=True) as profile:
+    with socket.socket() as s:
+        s.bind(('127.0.0.1',0))
+        port=s.getsockname()[1]
+    env=dict(os.environ,LOCALAPPDATA=profile,WEBVIEW2_USER_DATA_FOLDER=profile,
+             WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f'--remote-debugging-port={port} --remote-debugging-address=127.0.0.1')
+    executable=Path(sys.argv[1] if len(sys.argv)>1 else 'target/release/akshara.exe').resolve()
+    env['PATH']=os.environ['SystemRoot']+r'\System32;'+os.environ['SystemRoot']
+    startup=Path(profile)/'Save Check.pmd'
+    sample=Path('sample.pmd').read_bytes()
+    startup.write_bytes(sample)
+    proc=subprocess.Popen([str(executable),str(startup)],env=env,cwd=profile)
+    try:
+        for i in range(50):
+            try:
+                browser=pw.chromium.connect_over_cdp(f'http://127.0.0.1:{port}',timeout=1000)
+                break
+            except Exception:
+                time.sleep(.2)
+        else:
+            raise RuntimeError('No test window')
+        for i in range(60):
+            tab=next((p for c in browser.contexts for p in c.pages if 'akshara.localhost' in p.url),None)
+            if tab:
+                break
+            browser.new_browser_cdp_session().send("Target.getTargets")
+            time.sleep(.1)
+        tab.set_default_timeout(5000)
+        tab.wait_for_selector('#addText')
+        tab.context.set_offline(True)
+        ev=tab.evaluate
+        for _ in range(200):
+            if ev("typeof destination!=='undefined'&&destination!=null"):break
+            tab.wait_for_timeout(60)
+        assert ev("destination!=null && page().frames[0].text==='Hello'")
+        tab.set_default_timeout(120000)
+        import base64, wave
+        with wave.open(sys.argv[2]) as wav:
+            assert wav.getframerate()==16000 and wav.getnchannels()==1 and wav.getsampwidth()==2
+            audio=base64.b64encode(wav.readframes(wav.getnframes())).decode()
+        ev("""b=>{
+          const ctx=new AudioContext({sampleRate:16000})
+          const pcm=new Int16Array(Uint8Array.from(atob(b),c=>c.charCodeAt(0)).buffer)
+          const buf=ctx.createBuffer(1,pcm.length,16000)
+          buf.copyToChannel(Float32Array.from(pcm,x=>x/32768),0)
+          window.liveTimings=[]
+          new MutationObserver(()=>{if(document.querySelector('.voicePreview'))liveTimings.push(performance.now()-window.started)}).observe($('sheet'),{childList:true,subtree:true})
+          navigator.mediaDevices.getUserMedia=async()=>{
+           await ctx.resume()
+           const dst=ctx.createMediaStreamDestination(),src=ctx.createBufferSource()
+           src.buffer=buf;src.connect(dst);src.start(ctx.currentTime+.15)
+           window.started=performance.now()
+           return dst.stream
+          }
+        }""",audio)
+        tab.on('pageerror',lambda e:print('page error',e))
+        tab.on('console',lambda e:print(e.text[:200]) if e.type=='error' else None)
+        for layout,font in [('anu-apple','AnupamaThin'),('anu-doe','AnupamaBold')]:
+            ev("newTab({name:'Dictation',pages:[blank()]})")
+            tab.select_option('#keys',layout)
+            tab.select_option('#anuFont',font)
+            tab.click('#addText')
+            print(ev("[current().font,$('keys').value,document.activeElement.className]"))
+            tab.keyboard.press('F8')
+            tab.wait_for_timeout(3800)
+            print(ev("[aksharaVoice.active,$('status').innerText,$('contents').innerText,liveTimings.slice(0,4),current().text.length]"))
+            if not ev("aksharaVoice.active"):raise RuntimeError('Audio input stopped early')
+            tab.wait_for_timeout(2800)
+            tab.keyboard.press('F8')
+            for i in range(400):
+                if not ev('aksharaVoice.active'):break
+                tab.wait_for_timeout(100)
+            print(ev("[current().text.length,current().font,liveTimings.length,$('contents').innerText]"))
+            assert ev("liveTimings.length>=2 && liveTimings[0]<6600 && !document.querySelector('.voicePreview') && current().text.length>8 && !aksharaVoice.active")
+            assert ev("current().font")==font
+            assert ev("!current().text.includes(String.fromCharCode(0xf0ca))")
+            before=ev("current().text")
+            tab.keyboard.type('s')
+            assert ev('current().text')!=before
+            tab.keyboard.press('Control+z')
+            assert ev("page().frames.some(f=>f.text==="+__import__('json').dumps(before)+")")
+            encoded=ev("""async()=>{const b=await checkedPMD(true);await openPublication(new File([b],'Voice.pmd'));return btoa(String.fromCharCode(...new Uint8Array(b)))}""")
+            assert ev("page().frames.find(f=>f.text).text")==before
+            assert ev("page().frames.find(f=>f.text).font")==font
+            print('PMD reopened',layout)
+            if len(sys.argv)>3:
+                Path(sys.argv[3],layout+'-voice.pmd').write_bytes(base64.b64decode(encoded))
+            ev('liveTimings.length=0')
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            proc.wait(timeout=10)
+        time.sleep(.6)

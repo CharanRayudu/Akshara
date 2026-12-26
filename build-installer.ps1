@@ -10,6 +10,15 @@ function Set-AksharaSignature([string]$File){
 }
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath $PSScriptRoot
+.\voice-assets.ps1
+$vc=Join-Path $PWD 'packaging\VC_redist.x64.exe'
+if (!(Test-Path $vc)) {
+    Invoke-WebRequest -UseBasicParsing -Uri 'https://aka.ms/vs/17/release/vc_redist.x64.exe' -OutFile $vc
+}
+$vcSig=Get-AuthenticodeSignature -LiteralPath $vc
+if ($vcSig.Status -ne 'Valid' -or $vcSig.SignerCertificate.Subject -notlike 'CN=Microsoft Corporation,*') {
+    throw 'Invalid Microsoft Visual C++ installer'
+}
 $compiler = Join-Path $PWD 'packaging\compiler\ISCC.exe'
 if (!(Test-Path $compiler)) { $compiler=(Get-Command ISCC.exe).Source }
 $runtime=Join-Path $PWD 'packaging\WebView2-x64.exe'

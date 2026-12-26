@@ -1,0 +1,13 @@
+Akshara Voice 0.8.0
+
+Koyal Telugu 120M v1.0 FP32 ONNX by Adalat AI.
+Unmodified encoder, decoder/joint and vocabulary.
+https://huggingface.co/adalat-ai/koyal-te-120m-1.0-onnx
+https://huggingface.co/adalat-ai/koyal-te-120m-1.0
+Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+Acknowledgement to AI4Bharat for MahaDhwani.
+
+The NeMo 80-band preprocessing graph comes from onnx-asr 0.13.0.
+See asr-license.txt. ONNX Runtime 1.32.0 is provided by Microsoft.
+See runtime-license.txt and ThirdPartyNotices.txt.

@@ -1739,7 +1739,10 @@ const PM = (()=>{
    if(syllable.length===1)continue
    const suffix=syllable.at(-1)
    if(/[ా-ౌ]/.test(suffix))emit(rules[first+keys.get(suffix)],start)
-   for(let i=1;i<syllable.length&&syllable[i]==='్';i+=2){
+   // Uppercase H closes the base. Lowercase h is a pending conjunct
+   // whose temporary ampersand must be replaced by the next consonant.
+   if(suffix==='్')emit(rules[first+'H'],start)
+   for(let i=1;i+1<syllable.length&&syllable[i]==='్';i+=2){
     const at=bytes.length
     emit(rules.h,at)
     if(i+1<syllable.length)emit(rules['h'+keys.get(syllable[i+1])],at)

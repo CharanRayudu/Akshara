@@ -286,3 +286,7 @@ section:has(#controlBar.floating),section:has(#controlBar[hidden]){grid-template
 .moveSelection{position:absolute;left:50%;bottom:100%;transform:translateX(-50%);margin-bottom:4px;background:#163e76;color:white;pointer-events:auto;cursor:move;font:16px/20px Arial;width:22px;text-align:center;touch-action:none}
 .working:has(.selectionOutline) .frame.selected :is(.resize,.edgeGrip,.handle,.deleteFrame){display:none}
 .working .frame.coSelected:is(.segment,.hollow) .hitStroke,.working:has(.selectionOutline) .selected.segment .hitStroke{stroke:#2463c342}
+
+#dictate.listening{background:#902239;color:white;border-color:#601127}
+.voiceSource{opacity:0}
+.frame .voicePreview{position:absolute;inset:0;pointer-events:none;overflow:visible;box-shadow:none}
