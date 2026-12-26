@@ -39,6 +39,39 @@ fn open_publication(app: &Desktop, path: &std::path::Path) -> Result<Reply> {
     Ok(reply)
 }
 
+// Only resolve local TIFF basenames under the user-opened publication.
+// Do not follow embedded absolute paths, directory junctions or file symlinks.
+fn sibling_tiff(publication: &std::path::Path, name: &str, size: u64) -> Option<Vec<u8>> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use std::io::Read;
+    const REPARSE: u32 = 0x400;
+    let root = publication.parent()?.canonicalize().ok()?;
+    let path = std::path::Path::new(name);
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    if !matches!(ext.as_str(), "tif" | "tiff") || path.file_name()?.to_str()? != name
+        || name.contains([':', '/', '\\', '\0']) || !(8..=8*1024*1024).contains(&size)
+        || !matches!(root.components().next()?,std::path::Component::Prefix(p)
+            if matches!(p.kind(),std::path::Prefix::Disk(_)|std::path::Prefix::VerbatimDisk(_))) {
+        return None;
+    }
+    let mut found = None;
+    for dir in [root.clone(), root.join("Links"), root.join("Images")] {
+        let Ok(meta) = dir.symlink_metadata() else { continue };
+        if !meta.is_dir() || meta.file_attributes() & REPARSE != 0 { continue; }
+        let candidate = dir.join(name);
+        let Ok(info) = candidate.symlink_metadata() else { continue };
+        if !info.is_file() || info.len()!=size || info.file_attributes() & REPARSE != 0 { continue; }
+        let file = fs::OpenOptions::new().read(true).custom_flags(0x00200000).open(candidate).ok()?;
+        if file.metadata().ok()?.file_attributes() & REPARSE != 0 { continue; }
+        let mut bytes = Vec::new();
+        file.take(size+1).read_to_end(&mut bytes).ok()?;
+        if bytes.len() as u64 != size || !(bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*")) { continue; }
+        if found.as_ref().is_some_and(|old|old!=&bytes) { return None; }
+        found=Some(bytes);
+    }
+    found
+}
+
 fn choose_publication(app: &Desktop) -> Result<Reply> {
     let mut buf=vec![0u16;32768];
     let filter:Vec<u16>="PageMaker publications\0*.pmd;*.pm6;*.p65\0\0".encode_utf16().collect();
@@ -256,6 +289,16 @@ impl Desktop {
                 None=>Ok(response(204,"text/plain",vec![]))
             },
             ("POST", "/open-pmd") => return choose_publication(self),
+            ("POST", "/linked-tiff") => {
+                let i=req.headers().get("X-Destination").context("Missing publication")?.to_str()?.parse::<usize>()?;
+                let path=self.destinations.lock().map_err(|_|anyhow::anyhow!("Open unavailable"))?
+                    .get(i).context("Unknown publication")?.0.clone();
+                let (name,size):(String,u64)=serde_json::from_slice(req.body())?;
+                return Ok(match sibling_tiff(&path,&name,size) {
+                    Some(data)=>response(200,"image/tiff",data),
+                    None=>response(204,"text/plain",vec![]),
+                });
+            }
             ("GET", "/recent-pmd") => {
                 let i=req.headers().get("X-Destination").context("Missing publication")?.to_str()?.parse::<usize>()?;
                 let path=self.destinations.lock().map_err(|_|anyhow::anyhow!("Open unavailable"))?

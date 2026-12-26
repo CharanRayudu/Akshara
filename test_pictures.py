@@ -19,9 +19,27 @@ with sync_playwright() as pw:
     ev=tab.evaluate
     kb=tab.keyboard
     tab.route("https://**",lambda route:route.abort())
-    for mode in ['RGB','L']:
+    # Two subpaths exercise EMF compound polygons and the even-odd fill rule.
+    import struct
+    def words(*values):
+        return struct.pack('<'+'I'*len(values),*values)
+    header=bytearray(88)
+    header[:24]=words(1,88,0,0,99,99)
+    header[40:44]=words(0x464d4520)
+    for record,fmt in [(8,'i'),(91,'h')]:
+        points=struct.pack('<16'+fmt,0,0,90,0,90,90,0,90,30,30,60,30,60,60,30,60)
+        emf=header+words(39,24,1,0,0x123456,0,37,12,1,record,40+len(points),0,0,99,99,2,8,4,4)+points+words(14,20,0,0,20)
+        uri=ev('src=>PM.decodeRaster(src)','data:image/tiff;base64,'+base64.b64encode(emf).decode())
+        preview=Image.open(io.BytesIO(base64.b64decode(uri.split(',')[1])))
+        assert preview.getpixel((15,15))==(86,52,18,255) and preview.getpixel((45,45))[3]==0
+    print('EMF 16-bit and 32-bit compound polygon previews passed')
+    for mode in ['RGB','L','CMYK','P','1','I;16B']:
         original=Image.frombytes(mode,(353,210),random.Random(86).randbytes(353*210*len(mode)))
-        for codec in ['raw','packbits','tiff_lzw']:
+        if mode=='P':
+            original.putpalette([channel for i in range(256) for channel in (i,255-i,i//2)])
+        if mode=='I;16B':
+            original=Image.frombytes('I;16B',(353,210),bytes(i//2%256 for i in range(353*210*2)))
+        for codec in (['raw','packbits','tiff_lzw','tiff_adobe_deflate'] if mode in ['RGB','L'] else ['raw']):
             buf=io.BytesIO()
             original.save(buf,format='TIFF',compression=codec,tiffinfo={317:2} if codec=='tiff_lzw' else {})
             ev("newTab({name:'TIFF',pages:[blank()]})")
@@ -35,7 +53,12 @@ with sync_playwright() as pw:
                 return page().frames.find(f=>f.src).src.split(',')[1]
             }''')
             decoded=Image.open(io.BytesIO(base64.b64decode(data))).convert('RGB')
-            assert decoded.tobytes()==original.convert('RGB').tobytes(),(mode,codec)
+            expected=original.convert('RGB')
+            if mode=='I;16B':
+                expected=Image.frombytes('L',original.size,original.tobytes()[::2]).convert('RGB')
+            if mode=='P':
+                expected=Image.open(io.BytesIO(buf.getvalue())).convert('RGB')
+            assert decoded.tobytes()==expected.tobytes(),(mode,codec)
             print(mode,codec,'pixel comparison passed')
     for kind in ('circle','box','polygon'):
         ev("""kind=>{
@@ -50,6 +73,7 @@ with sync_playwright() as pw:
             ctx.fillStyle='#ffaa00'
             ctx.fillRect(c.width/6,c.height/4,c.width*2/3,c.height/2)
             page().frames=[{...frame('image',100,100,240,160),src:c.toDataURL()},outlineShape(kind,140,120,160,120)]
+            page().frames[1].angle=-31
             render()
             selectObjects()
             maskSelection()
@@ -82,6 +106,8 @@ with sync_playwright() as pw:
                 const b=await checkedPMD(true)
                 await openPublication(new File([b],'Rotated.pmd'))
                 pickFrame(page().frames.findIndex(f=>f.src),false)
+                if(PM.maskBounds(current()).angle!==angle-31)throw Error('Lost independent mask angle')
+                if(!$('sheet').querySelector('.selected .body').style.clipPath)throw Error('Missing clip')
                 return [current().angle,current().mask.x,current().mask.y,selectedFrames().length]
             }''',angle)
             assert result[0]==angle and abs(result[1]-.1)<.001 and abs(result[2]-.05)<.001 and result[3]==2,result

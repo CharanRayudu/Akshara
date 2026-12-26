@@ -124,11 +124,12 @@ function polygonPoints(f){
 }
 function decorateFrame(node,body,f){
  if(f.mask){
-  body.style.clipPath=maskPath(f.mask)
+  body.style.clipPath=maskPath(f.mask,f)
   const {outline,x,y,w,h}=f.mask
   if(outline.strokeWidth){
    const border=el('div','')
    Object.assign(border.style,{position:'absolute',pointerEvents:'none',left:100*x+'%',top:100*y+'%',width:100*w+'%',height:100*h+'%'})
+   border.style.transform='rotate('+(f.mask.rotation||0)+'deg)'
    framePaint(border,border,{...outline,fill:'transparent'})
    node.append(border)
   }
@@ -236,26 +237,25 @@ function imagePanel(){
 }
 function pictures(){
  const external=doc.pages.some(p=>p.frames.some(f=>f.linkName))
- dialog('Picture Palette','Click a picture to locate its frame.'+(external?' Select the original TIFF for full-resolution viewing and printing until you reopen the publication. The PMD keeps its existing link.':''))
+ dialog('Picture Palette','Click a picture to locate its frame.'+(external?' Akshara checks the PMD folder, Links and Images for a matching TIFF. Locate missing originals manually for this session. The PMD keeps its existing link.':''))
  doc.pages.forEach((p,i)=>p.frames.forEach((f,j)=>{
   if(f.kind!=='image'||!f.src)return
   const b=button('Page '+(i+1)+' · '+(f.linkName||f.fileName||'Embedded image'),()=>{$('popup').close();go(i);setTool('pointer');pickFrame(j,false);$('sheet').querySelector('.selected')?.scrollIntoView({block:'center',inline:'center'})})
-  const img=el('img','');img.src=linkedOriginals.get(f)||f.src;img.width=68;img.height=48;img.style.objectFit='contain';b.prepend(img);$('contents').append(b)
+  const img=el('img','');img.src=linkedSource(f)||f.src;img.width=68;img.height=48;img.style.objectFit='contain';b.prepend(img);$('contents').append(b)
   if(f.linkName){
-   const load=button(linkedOriginals.has(f)?'Original loaded':'Locate original TIFF…',()=>{
+   const load=button(!!linkedSource(f)?'Original loaded':'Locate original TIFF…',()=>{
     pick('image/tiff,.tif,.tiff',async file=>{
      if(file.name.toLowerCase()!==f.linkName.toLowerCase()||file.size!==f.linkSize)
       throw Error('Choose the original '+f.linkName+' with the same file size.')
      if(file.size>8*1024*1024)throw Error('Linked TIFF exceeds the 8 MB limit.')
-     const src=PM.tiffPreview(new Uint8Array(await file.arrayBuffer()))
-     const image=new Image();image.src=src;await image.decode()
-     if(image.naturalWidth!==f.linkWidth||image.naturalHeight!==f.linkHeight)
-      throw Error('The picture dimensions differ from the linked original.')
+     const src=await matchLinkedImage(f,new Uint8Array(await file.arrayBuffer()))
+     const native=sourcePMD?.pictures?.get(f.pictureId)
+     if(native?.src===f.src)native.original=src
      linkedOriginals.set(f,src)
      img.src=src;load.textContent='Original loaded';load.disabled=true;render()
     })
    })
-   load.disabled=linkedOriginals.has(f)
+   load.disabled=!!linkedSource(f)
    $('contents').append(load)
   }
  }))
@@ -377,7 +377,7 @@ function configureMenus(m){
  branch('Stroke',[...[0,.25,.5,1,2,4,6,8,12].map(w=>[w?w+' pt':'None',()=>modify({strokeWidth:w})]),old.Element[3]]),
  ['Fill and Stroke…',()=>paintDialog('fill')],branch('Frame',[old.Element[5],old.Element[6],['Frame Options…',frameOptions]]),
  branch('Arrange',arrangeMenu),old.Element[7],old.Element[2],...old.Element.slice(0,2),
- ['Lock Position',()=>modify({locked:true})],['Unlock',()=>modify({locked:false})],['Mask',()=>maskSelection()],['Unmask',()=>maskSelection(true)],
+ ['Lock Position',()=>modify({locked:true})],['Unlock',()=>modify({locked:false})],['Mask',()=>maskSelection()],['Rotate Mask…',rotateMask],['Unmask',()=>maskSelection(true)],
  branch('Image',[['Image Control…',imagePanel],old.Element[9]]),
  ['Polygon Settings…',()=>{const f=current();if(f?.kind!=='polygon'&&f?.shape!=='polygon')return note('Select a polygon');values('Polygon Settings',[['sides','Sides',f.sides||6,3,100],['star','Star inset (%)',f.star||0,0,95]],o=>{modify({...o,vertices:undefined})})}],
  ['Rounded Corners…',()=>{if(!current())return note('Select a rectangle');values('Rounded Corners',[['radius','Radius (pt)',current().radius||0,0,1000]],o=>{modify(o)})}],
@@ -466,16 +466,35 @@ function maskSelection(remove=false){
  const shape=items.find(f=>['box','polygon','circle'].includes(f.kind))
  if(!shape||items.length!==2||img.mask)return note('Shift-select an unmasked picture and one rectangle, polygon or ellipse')
  if(items.some(f=>f.group||f.locked))return note('Use ungrouped, unlocked objects')
- if(((shape.angle||0)-(img.angle||0))%360)return note('Use the same angle for both objects, or rotate after masking')
  const mask=PM.relativeMask(img,shape)
- if(mask.x>=1||mask.y>=1||mask.x+mask.w<=0||mask.y+mask.h<=0)return note('Overlap the picture with the mask shape')
+ const r=mask.rotation*Math.PI/180,c=Math.abs(Math.cos(r)),s=Math.abs(Math.sin(r))
+ if(Math.abs((mask.x+mask.w/2-.5)*img.w)*2>=img.w+c*shape.w+s*shape.h||
+    Math.abs((mask.y+mask.h/2-.5)*img.h)*2>=img.h+c*shape.h+s*shape.w)return note('Overlap the picture with the mask shape')
  change(()=>{
   img.mask=mask
   page().frames.splice(page().frames.indexOf(shape),1)
   picked.clear();sel=page().frames.indexOf(img);reflowAll()
  })
 }
-function maskPath({outline,x,y,w,h}){
+function rotateMask(){
+ const f=current()
+ if(!f?.mask||f.locked||f.group)return note('Select one unlocked, ungrouped masked picture')
+ values('Rotate Mask',[['angle','Mask angle on page (°)',PM.maskBounds(f).angle,-720,720]],({angle})=>{
+  change(()=>{f.mask.rotation=angle-(f.angle||0)})
+ })
+}
+function maskPath({outline,x,y,w,h,rotation=0},f){
+ if(rotation%360){
+  const a=rotation*Math.PI/180,c=Math.cos(a),s=Math.sin(a)
+  const cx=(x+w/2)*f.w,cy=(y+h/2)*f.h,rx=w*f.w/2,ry=h*f.h/2
+  const pt=(x,y)=>[cx+c*x-s*y,cy+s*x+c*y].join(' ')
+  if(outline.kind==='circle'){
+   const arc=' A '+[rx,ry,rotation,0,1].join(' ')+' '
+   return 'path("M '+pt(rx,0)+arc+pt(-rx,0)+arc+pt(rx,0)+' Z")'
+  }
+  const points=outline.kind==='polygon'?polygonPoints(outline):[[0,0],[100,0],[100,100],[0,100]]
+  return 'polygon('+points.map(([x,y])=>pt((x/50-1)*rx,(y/50-1)*ry).split(' ').map(n=>n+'px').join(' ')).join(',')+')'
+ }
  const pct=n=>100*n+'%'
  if(outline.kind==='circle')return 'ellipse('+pct(w/2)+' '+pct(h/2)+' at '+pct(x+w/2)+' '+pct(y+h/2)+')'
  if(outline.kind==='polygon')return 'polygon('+polygonPoints(outline).map(([a,b])=>pct(x+w*a/100)+' '+pct(y+h*b/100)).join(',')+')'

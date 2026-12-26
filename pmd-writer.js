@@ -137,7 +137,13 @@ const PM = (()=>{
   if(width>2048||height>2048||bytes.length>4000000)return uri
   c.width=width;c.height=height
   const g=c.getContext('2d'),objects=new Map()
-  let depth=0,painted=false
+  let depth=0,painted=false,path=false,rule='evenodd',last=[0,0]
+  const stack=[]
+  function pen(style,width,strokeStyle){
+   const unit=Math.max(1,width)
+   const dash=({1:[4,2],2:[1,2],3:[4,2,1,2],4:[4,2,1,2,1,2]})[style&15]||[]
+   return {strokeStyle:(style&15)===5?'transparent':strokeStyle,lineWidth:unit,dash:dash.map(v=>v*unit)}
+  }
   g.lineJoin='round'
   for(let a=0;a+8<=bytes.length;){
    const type=l(bytes,a),n=l(bytes,a+4)
@@ -145,59 +151,101 @@ const PM = (()=>{
    const uint=i=>l(bytes,a+i),int=i=>uint(i)|0
    const color=i=>'rgb('+Array.from(bytes.slice(a+i,a+i+3)).join(',')+')'
    if(type===14)break
-   if(type===33){if(++depth>64)return uri;g.save()}
-   if(type===34&&depth){g.restore();depth--}
+   if(type===33){if(++depth>64)return uri;g.save();stack.push({rule,last})}
+   if(type===34&&depth&&n>=12){
+    const levels=int(8)<0?-int(8):depth-int(8)+1
+    if(levels<=0||levels>depth)return uri
+    for(let j=0;j<levels;j++){g.restore();depth--;({rule,last}=stack.pop())}
+   }
+   if(type===19&&n>=12)rule=uint(8)===2?'nonzero':'evenodd'
+   if(type===35&&n>=32){
+    const m=Array.from({length:6},(_,j)=>dv.getFloat32(a+8+j*4,true))
+    if(!m.every(Number.isFinite))return uri
+    g.setTransform(...m)
+   }
    if(type===36&&n>=36){
     const m=Array.from({length:6},(_,j)=>dv.getFloat32(a+8+j*4,true))
     if(m.some(x=>!Number.isFinite(x)))return uri
     if(uint(32)===1)g.resetTransform()
-    else g.transform(...m)
+    else if(uint(32)===2)g.setTransform(new DOMMatrix(m).multiply(g.getTransform()))
+    else if(uint(32)===3)g.transform(...m)
+    else if(uint(32)===4)g.setTransform(...m)
    }
+   if(type===38&&n>=28)objects.set(uint(8),pen(uint(12),Math.abs(int(16)),color(24)))
    if(type===39&&n>=24)objects.set(uint(8),{fillStyle:uint(12)===1?'transparent':color(16)})
-   if(type===95&&n>=48)objects.set(uint(8),{strokeStyle:color(40),lineWidth:uint(32)||1})
+   if(type===95&&n>=48)objects.set(uint(8),pen(uint(28),uint(32),color(40)))
    if(type===40&&n>=12)objects.delete(uint(8))
    if(type===37&&n>=12){
     const id=uint(8)
-    if(objects.has(id))Object.assign(g,objects.get(id))
-    else if(id===0x80000005)g.fillStyle='transparent'
-    else if(id===0x80000008)g.strokeStyle='transparent'
-    else if(id===0x80000000)g.fillStyle='white'
-   }
-   if(type===59)g.beginPath()
-   if(type===61)g.closePath()
-   if(type===27&&n>=16)g.moveTo(int(8),int(12))
-   if(type===54&&n>=16)g.lineTo(int(8),int(12))
-   if(type===62||type===63){g.fill('evenodd');painted=true}
-   if(type===64||type===63){g.stroke();painted=true}
-   if([86,87,88,89].includes(type)&&n>=28){
-    const count=uint(24)
-    if(count*4+28>n||count>65535)return uri
-    const xy=j=>dv.getInt16(a+28+j*2,true)
-    if(type<88)g.beginPath()
-    for(let j=0;j<count;j++){
-     const k=2*j
-     if(type===88){
-      if(j+2>=count)return uri
-      g.bezierCurveTo(...Array.from({length:6},(_,z)=>xy(k+z)));j+=2
-     }else if(!j&&type<88)g.moveTo(xy(k),xy(k+1))
-     else g.lineTo(xy(k),xy(k+1))
+    const obj=objects.get(id)
+    if(obj?.dash){g.strokeStyle=obj.strokeStyle;g.lineWidth=obj.lineWidth;g.setLineDash(obj.dash)}
+    else if(obj)g.fillStyle=obj.fillStyle
+    else if(id>=0x80000000&&id<=0x80000005)g.fillStyle=['white','#c0c0c0','#808080','#404040','black','transparent'][id-0x80000000]
+    else if(id>=0x80000006&&id<=0x80000008){
+     g.strokeStyle=['white','black','transparent'][id-0x80000006];g.lineWidth=1;g.setLineDash([])
     }
-    if(type===86){g.closePath();g.fill('evenodd')}
-    if(type<88){g.stroke();painted=true}
+   }
+   if(type===59){g.beginPath();path=true}
+   if(type===60)path=false
+   if(type===61)g.closePath()
+   if(type===27&&n>=16){last=[int(8),int(12)];g.moveTo(...last)}
+   if(type===54&&n>=16){
+    if(!path){g.beginPath();g.moveTo(...last)}
+    last=[int(8),int(12)];g.lineTo(...last)
+    if(!path){g.stroke();painted=true}
+   }
+   if(type===62||type===63){g.fill(rule);painted=true}
+   if(type===64||type===63){g.stroke();painted=true}
+   if(type===67&&n>=12&&uint(8)===1)g.clip(rule)
+   if([42,43,44].includes(type)&&n>=24){
+    if(!path)g.beginPath()
+    const x=int(8),y=int(12),w=int(16)-x,h=int(20)-y
+    if(type===42){g.moveTo(x+w,y+h/2);g.ellipse(x+w/2,y+h/2,Math.abs(w/2),Math.abs(h/2),0,0,Math.PI*2)}
+    else if(type===44&&n>=32)g.roundRect(x,y,w,h,{x:Math.abs(int(24)/2),y:Math.abs(int(28)/2)})
+    else g.rect(x,y,w,h)
+    if(!path){g.fill(rule);g.stroke();painted=true}
+   }
+   // EMF has paired 16- and 32-bit point encodings, including poly-polygons.
+   const small=type>=85&&type<=91,op=small?type-83:type
+   if(op>=2&&op<=8&&n>=28){
+    const compound=op>=7,groups=compound?uint(24):1,step=small?4:8
+    const start=compound?32+4*groups:28
+    if(!groups||groups>65535||start>n)return uri
+    const count=uint(compound?28:24)
+    if(count*step+start>n||count>500000)return uri
+    const coord=i=>small?dv.getInt16(a+start+2*i,true):int(start+4*i)
+    const polygon=op===3||op===8,extend=op===5||op===6,curve=op===2||op===5
+    if(!path){g.beginPath();if(extend)g.moveTo(...last)}
+    let j=0
+    for(let k=0;k<groups;k++){
+     const end=j+(compound?uint(32+4*k):count)
+     if(end>count||end===j)return uri
+     if(!extend){g.moveTo(coord(2*j),coord(2*j+1));j++}
+     while(j<end){
+      if(curve){
+       if(j+3>end)return uri
+       g.bezierCurveTo(...Array.from({length:6},(_,z)=>coord(2*j+z)));j+=3
+      }else{g.lineTo(coord(2*j),coord(2*j+1));j++}
+     }
+     if(polygon)g.closePath()
+    }
+    if(j!==count)return uri
+    if(extend)last=[coord(2*j-2),coord(2*j-1)]
+    if(!path){if(polygon)g.fill(rule);g.stroke();painted=true}
    }
    a+=n
   }
   return painted?c.toDataURL():uri
  }
- function tiffPreview(bytes){
-  try{return pngPreview(tiffPixels(bytes))}
-  catch{throw Error('Cannot read this TIFF. Use little-endian 8-bit RGB or grayscale with LZW, PackBits or no compression, under 2.1 megapixels.')}
+ async function tiffPreview(bytes){
+  try{return pngPreview(await tiffPixels(bytes))}
+  catch{throw Error('Cannot read this TIFF. Use a strip-based TIFF under 2.1 megapixels with raw, LZW, PackBits or Deflate compression.')}
  }
- function decodeRaster(uri){
+ async function decodeRaster(uri){
   if(!uri.startsWith('data:image/tiff;base64,'))return uri
   const bytes=Uint8Array.from(atob(uri.split(',')[1]),c=>c.charCodeAt(0))
   if(bytes.length>=88&&l(bytes,0)===1&&l(bytes,40)===0x464d4520)return emfPreview(bytes,uri)
-  try{return pngPreview(tiffPixels(bytes))}catch{return uri}
+  try{return pngPreview(await tiffPixels(bytes))}catch{return uri}
  }
  // PM7 stores a full TIFF in a type 14 slot. The legacy converter also
  // consumes the following slot. Older Akshara files split the TIFF there.
@@ -269,8 +317,10 @@ const PM = (()=>{
   check(pos===length)
   return out
  }
- function tiffPixels(b){
-  check(u(b,0)===0x4949&&u(b,2)===42)
+ async function tiffPixels(b){
+  const little=b[0]===73,dv=view(b)
+  const u=(_,i)=>dv.getUint16(i,little),l=(_,i)=>dv.getUint32(i,little)
+  check((little||b[0]===77)&&b[0]===b[1]&&u(b,2)===42)
   const dir=l(b,4),count=u(b,dir),tags=new Map()
   check(count<=256&&dir+2+count*12<=b.length)
   for(let i=0;i<count;i++){
@@ -288,28 +338,65 @@ const PM = (()=>{
   }
   const one=(tag,d)=>values(tag,d)[0]
   const width=one(256),height=one(257),samples=one(277,1),mode=one(262)
-  check(width>0&&height>0&&width*height<2100000&&one(284,1)===1&&one(274,1)===1)
-  check((samples===3&&mode===2||samples===1&&[0,1].includes(mode))&&values(258).every(v=>v===8))
+  const planar=one(284,1),orientation=one(274,1),bits=one(258,1)
+  check(width>0&&height>0&&width*height<2100000&&[1,2].includes(planar)&&orientation>=1&&orientation<=8)
+  check([1,2,4,8,16].includes(bits)&&values(258,1).every(v=>v===bits)&&values(339,1).every(v=>v===1))
+  check(samples===1&&[0,1,3].includes(mode)||samples===3&&mode===2||samples===4&&mode===5&&one(332,1)===1)
+  check(one(266,1)===1)
+  const palette=mode===3?values(320):null,levels=2**bits
+  if(palette)check(palette.length===3*levels)
   const offsets=values(273),sizes=values(279),pixels=new Uint8Array(width*height*3)
-  let j=0
-  const rows=one(278,height),compression=one(259,1),predictor=one(317,1),stride=width*samples
-  check(rows>0&&offsets.length===sizes.length&&offsets.length===Math.ceil(height/rows))
-  check(predictor===1||predictor===2)
+  const rows=one(278,height),compression=one(259,1),predictor=one(317,1)
+  const channels=planar===1?samples:1,planes=planar===1?1:samples
+  const stride=Math.ceil(width*channels*bits/8),strips=Math.ceil(height/rows)
+  check(rows>0&&offsets.length===sizes.length&&offsets.length===strips*planes)
+  check(predictor===1||predictor===2&&bits>=8)
+  const data=new Uint16Array(width*height*samples)
   let encoded=0
   for(const [k,start] of offsets.entries()){
-   const stop=start+sizes[k]
+   const stop=start+sizes[k],y0=k%strips*rows,plane=Math.floor(k/strips)
    encoded+=sizes[k]
    check(stop<=b.length&&encoded<=b.length)
-   const raw=unpackStrip(b.subarray(start,stop),compression,stride*Math.min(rows,height-k*rows))
-   if(predictor===2)for(let i=0;i<raw.length;i++)if(i%stride>=samples)raw[i]+=raw[i-samples]
-   if(samples===3){pixels.set(raw,j);j+=raw.length}
-   else for(const sample of raw){
-    const v=mode?sample:255-sample
-    pixels[j++]=v;pixels[j++]=v;pixels[j++]=v
+   const lines=Math.min(rows,height-y0),size=stride*lines,src=b.subarray(start,stop)
+   let raw
+   if(compression===8||compression===32946){
+    const reader=new Blob([src]).stream().pipeThrough(new DecompressionStream('deflate')).getReader()
+    raw=new Uint8Array(size)
+    let pos=0
+    try{
+     while(true){
+      const {value,done}=await reader.read()
+      if(done)break
+      check(pos+value.length<=size)
+      raw.set(value,pos);pos+=value.length
+     }
+     check(pos===size)
+    }finally{await reader.cancel()}
+   }else raw=unpackStrip(src,compression,size)
+   const v=view(raw)
+   for(let y=0;y<lines;y++)for(let x=0;x<width*channels;x++){
+    const at=y*stride+Math.floor(x*bits/8)
+    const i=((y0+y)*width+Math.floor(x/channels))*samples+plane+x%channels
+    let sample=bits===16?v.getUint16(at,little):raw[at]>>(8-bits-x*bits%8)&(levels-1)
+    if(predictor===2&&x>=channels)sample=(sample+data[i-samples])%levels
+    data[i]=sample
    }
   }
-  check(j===pixels.length)
-  return {width,height,pixels}
+  const swap=orientation>=5,outWidth=swap?height:width
+  const byte=v=>Math.round(v*255/(levels-1))
+  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+   const i=(y*width+x)*samples
+   const tx=[2,3,7,8].includes(orientation)?width-x-1:x
+   const ty=[3,4,6,7].includes(orientation)?height-y-1:y
+   const j=3*(swap?tx*outWidth+ty:ty*outWidth+tx)
+   for(let ch=0;ch<3;ch++){
+    if(palette)pixels[j+ch]=palette[ch*levels+data[i]]>>>8
+    else if(mode===5)pixels[j+ch]=Math.round((255-byte(data[i+ch]))*(255-byte(data[i+3]))/255)
+    else if(mode===2)pixels[j+ch]=byte(data[i+ch])
+    else pixels[j+ch]=mode?byte(data[i]):255-byte(data[i])
+   }
+  }
+  return {width:outWidth,height:swap?width:height,pixels}
  }
  function pngPreview({width,height,pixels}){
   const c=document.createElement('canvas');c.width=width;c.height=height
@@ -490,13 +577,13 @@ const PM = (()=>{
   const {x,y,w,h}=f.mask,a=(f.angle||0)*Math.PI/180
   const dx=(x+w/2-.5)*f.w,dy=(y+h/2-.5)*f.h
   return {x:f.x+f.w*(1-w)/2+dx*Math.cos(a)-dy*Math.sin(a),
-   y:f.y+f.h*(1-h)/2+dx*Math.sin(a)+dy*Math.cos(a),w:w*f.w,h:h*f.h,angle:f.angle||0}
+   y:f.y+f.h*(1-h)/2+dx*Math.sin(a)+dy*Math.cos(a),w:w*f.w,h:h*f.h,angle:(f.angle||0)+(f.mask.rotation||0)}
  }
  function relativeMask(f,outline){
   const a=(f.angle||0)*Math.PI/180
   const dx=outline.x-f.x+(outline.w-f.w)/2,dy=outline.y-f.y+(outline.h-f.h)/2
   const w=outline.w/f.w,h=outline.h/f.h
-  return {outline:{...outline,angle:0},w,h,
+  return {outline:{...outline,angle:0},rotation:(outline.angle||0)-(f.angle||0),w,h,
    x:(1-w)/2+(dx*Math.cos(a)+dy*Math.sin(a))/f.w,
    y:(1-h)/2+(dy*Math.cos(a)-dx*Math.sin(a))/f.h}
  }
@@ -571,7 +658,7 @@ const PM = (()=>{
  // Rehydrate only drawings whose complete shape record can be reproduced
  // from our native template. Unrecognized shapes and opaque groups
  // remain untouched in the background publication.
- function splitDrawings(bytes,pages,requested){
+ async function splitDrawings(bytes,pages,requested){
   const data=stream(bytes),table=records(data),template=record('rect')
   const read=(at,type,size,leaf=false)=>{
    if(!leaf&&data[at+1]===1){
@@ -615,24 +702,8 @@ const PM = (()=>{
     if(name)links.set(l(link,328),{name,size:l(link,12)})
    }
   }
-  function decode(sh,p){
-   if(sh[0]===15){
-    const id=l(sh,254),slot=u(sh,48),at=table[slot]
-    check(!u(sh,2)&&!l(sh,220)&&l(sh,28)===free&&u(sh,50)===15&&data[at+1]===15)
-    const start=l(data,at+4),bytes=data.subarray(start,start+u(data,at+2))
-    check(bytes.length>=88&&l(bytes,0)===1&&l(bytes,40)===0x464d4520&&l(bytes,48)===bytes.length)
-    const src=emfPreview(bytes,null)
-    check(src)
-    const x=number(sh,6),y=number(sh,8)
-    const f=frame('image',x+p.w/2,y+p.h/2,number(sh,10)-x,number(sh,12)-y)
-    check(f.w>0&&f.h>0)
-    pictures.set(id,{id,slot,src,emf:sh.slice()})
-    return {...f,src,pictureId:id,metafile:true}
-   }
-   if(sh[0]===6){
-    const slot=u(sh,48),id=l(sh,254),key=l(sh,28)
-    check(!u(sh,2)||u(sh,2)===1024&&l(sh,220)===free)
-    const bytes=pictureBytes(data,table,slot),bitmap=tiffPixels(bytes)
+  function imageBounds(sh,p){
+    const key=l(sh,28)
     const x=number(sh,6)+p.w/2,y=number(sh,8)+p.h/2
     const f=frame('image',x,y,number(sh,10)-number(sh,6),number(sh,12)-number(sh,8))
     if(key!==free){
@@ -643,6 +714,39 @@ const PM = (()=>{
      f.x+=(f.w-width)/2;f.y+=(f.h-height)/2;f.w=width;f.h=height
     }
     check(f.w>0&&f.h>0)
+    return f
+  }
+  async function decode(sh,p){
+   if(sh[0]===15){
+    const id=l(sh,254),slot=u(sh,48),at=table[slot]
+    check((!u(sh,2)&&!l(sh,220)||u(sh,2)===1024&&l(sh,220)===free)&&u(sh,50)===15)
+    // Segmented EMFs use a type-1 directory of byte ranges.
+    const chunks=[]
+    let total=0
+    function chunk(pos){
+     const start=l(data,pos+4),size=u(data,pos+2)
+     total+=size
+     check(data[pos+1]===15&&start+size<=data.length&&total<=4000000)
+     chunks.push(data.subarray(start,start+size))
+    }
+    if(data[at+1]===1){
+     const n=u(data,at+2),start=l(data,at+4)
+     check(n<=1024&&start+10*n<=data.length)
+     for(let i=0;i<n;i++)chunk(start+10*i)
+    }else chunk(at)
+    const bytes=join(chunks)
+    check(bytes.length>=88&&l(bytes,0)===1&&l(bytes,40)===0x464d4520&&l(bytes,48)<=bytes.length)
+    const src=emfPreview(bytes.subarray(0,l(bytes,48)),null)
+    check(src)
+    const f=imageBounds(sh,p)
+    pictures.set(id,{id,slot,src,emf:sh.slice()})
+    return {...f,src,pictureId:id,metafile:true}
+   }
+   if(sh[0]===6){
+    const slot=u(sh,48),id=l(sh,254)
+    check(!u(sh,2)||u(sh,2)===1024&&l(sh,220)===free)
+    const bytes=pictureBytes(data,table,slot),bitmap=await tiffPixels(bytes)
+    const f=imageBounds(sh,p)
     f.src=pngPreview(bitmap);f.pictureId=id
     if(u(sh,50)===6){
      check(!u(sh,40)&&!u(sh,42))
@@ -737,14 +841,14 @@ const PM = (()=>{
     if(paired.has(row))continue
     if(row[0]===1)behind=false
     let frame
-    if(j>=first)try{frame=decode(row,p)}catch{ /* Keep foreign records intact. */ }
+    if(j>=first)try{frame=await decode(row,p)}catch{ /* Keep foreign records intact. */ }
     if(!requested&&targets.has(l(row,254)))frame=null
     if(frame?.src&&l(row,226)){
      const clip=list[j+1]
      try{
       check(clip&&[4,5,12].includes(clip[0])&&l(clip,254)===l(row,226))
-      const outline=decode(clip,p)
-      check(outline&&!outline.shape&&((outline.angle||0)-(frame.angle||0))%360===0)
+      const outline=await decode(clip,p)
+      check(outline&&!outline.shape)
       if(!requested){
        frame.mask=relativeMask(frame,outline)
        paired.add(clip)
@@ -979,9 +1083,10 @@ const PM = (()=>{
    }else if(f.kind==='image'){
     writeBounds(shape,f,page,transforms,allocate)
     if(f.metafile){
-     check(originalPicture?.emf&&!f.angle&&!f.crop&&!f.shape&&!f.strokeWidth,'Unsupported metafile transformation')
+     check(originalPicture?.emf&&!f.crop&&!f.shape&&!f.strokeWidth,'Unsupported metafile transformation')
      const saved=originalPicture.emf.slice()
      saved.set(shape.subarray(6,14),6)
+     d(saved,28,l(shape,28))
      shape.set(saved)
     }else writePicture(shape,f,table,put,()=>pos,originalPicture)
    }else writeDrawing(f,page,shape,color,put,table.length,transforms,allocate)

@@ -96,10 +96,11 @@ with sync_playwright() as pw:
                     if(!g?.group)return false
                     const members=frames.filter(f=>f.group===g.group)
                     members.forEach(f=>f.x+=2)
+                    g.angle=(g.angle||0)+13
                     const b=await checkedPMD(true)
                     await openPublication(new File([b],'Compass.pmd'))
                     const p=doc.pages[16],m=p.frames.find(f=>f.metafile)
-                    return m?.group && m.src===g.src && members.length===5 &&
+                    return m?.group && m.angle===g.angle && m.src===g.src && members.length===5 &&
                         members.every(t=>p.frames.some(f=>f.group===m.group && f.kind===t.kind &&
                             f.text===t.text && Math.abs(f.x-t.x)<.1 && Math.abs(f.y-t.y)<.1))
                 }""")

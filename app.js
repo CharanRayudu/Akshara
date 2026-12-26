@@ -65,6 +65,44 @@ function position(node,f){
 }
 // Keep user-selected originals in memory, separate from the PMD preview.
 const linkedOriginals=new WeakMap()
+function linkedSource(f){
+ if(!f.linkName)return
+ const native=sourcePMD?.pictures?.get(f.pictureId)
+ return linkedOriginals.get(f)||(native?.src===f.src?native.original:null)
+}
+async function matchLinkedImage(f,bytes,automatic=false){
+ if(bytes.length!==f.linkSize)throw Error('Original file size differs')
+ const src=await PM.tiffPreview(bytes)
+ const image=new Image();image.src=src;await image.decode()
+ if(image.naturalWidth!==f.linkWidth||image.naturalHeight!==f.linkHeight)
+  throw Error('The picture dimensions differ from the linked original.')
+ if(automatic){
+  // Reject same-name, same-size replacements that disagree with the PMD preview.
+  const preview=new Image();preview.src=f.src;await preview.decode()
+  const canvas=document.createElement('canvas');canvas.width=canvas.height=24
+  const ctx=canvas.getContext('2d',{willReadFrequently:true})
+  const sample=img=>{ctx.drawImage(img,0,0,24,24);return ctx.getImageData(0,0,24,24).data}
+  const a=sample(image),b=sample(preview)
+  if(a.reduce((sum,v,i)=>sum+Math.abs(v-b[i]),0)>24*24*3*12)throw Error('Picture does not match the linked preview')
+ }
+ return src
+}
+async function resolveLinkedPictures(origin,publication,token){
+ if(!window.aksharaDesktop||token==null||!origin?.pictures)return
+ let budget=64*1024*1024,attempts=0
+ for(const p of publication.pages)for(const f of p.frames){
+  if(!f.linkName)continue
+  const native=origin.pictures.get(f.pictureId)
+  if(!native||native.original||f.linkSize>budget||attempts>=128)continue
+  budget-=f.linkSize;attempts++
+  try{
+   const response=await fetch('/linked-tiff',{method:'POST',headers:{'X-Destination':String(token)},body:JSON.stringify([f.linkName,f.linkSize])})
+   if(response.status!==200)continue
+   native.original=await matchLinkedImage(f,new Uint8Array(await response.arrayBuffer()),true)
+   linkedOriginals.set(f,native.original)
+  }catch{ /* Keep the embedded preview and manual Locate action. */ }
+ }
+}
 function draw(p,interactive=false,isMaster=false){
  const root=el('div','page')
  if(interactive)root.classList.add('working')
@@ -107,7 +145,7 @@ function draw(p,interactive=false,isMaster=false){
    }
   }else if(f.kind==='image'){
    if(f.src){
-    const img=el('img','');img.src=linkedOriginals.get(f)||f.src;img.draggable=false;body.append(img)
+    const img=el('img','');img.src=linkedSource(f)||f.src;img.draggable=false;body.append(img)
     if(f.pictureId)img.style.objectFit='fill'
     if(f.crop)cropImage(img,f)
    }else if(interactive)body.classList.add('placeholder')
@@ -412,7 +450,7 @@ $('photo').onclick=()=>pick('image/png,image/jpeg,image/webp,image/tiff,.tif,.ti
  let src
  if(/\.tiff?$/i.test(f.name)||f.type==='image/tiff'){
   if(f.size>8*1024*1024)throw Error('Select a TIFF of 8 MB or less.')
-  src=PM.tiffPreview(new Uint8Array(await f.arrayBuffer()))
+  src=await PM.tiffPreview(new Uint8Array(await f.arrayBuffer()))
  }else src=await url(f)
  if(!/^data:image\/(png|jpeg|webp);/.test(src))throw Error('Select PNG, JPEG, WebP or TIFF.')
  if(current()?.kind==='image'&&current().shape)change(()=>{current().src=src;current().fileName=f.name;delete current().crop})
@@ -444,7 +482,15 @@ async function readPublication(file){
   const r=await fetch('/import',{method:'POST',body:file})
   if(!r.ok)throw Error(await r.text())
   next={name,pages:await r.json()}
-  for(const p of next.pages)if(p.art)p.art=p.art.replace(/data:image\/tiff;base64,[A-Za-z0-9+\/=]+/g,PM.decodeRaster)
+  for(const p of next.pages)if(p.art){
+   const re=/data:image\/tiff;base64,[A-Za-z0-9+\/=]+/g,parts=[]
+   let end=0
+   for(const m of p.art.matchAll(re)){
+    parts.push(p.art.slice(end,m.index),await PM.decodeRaster(m[0]))
+    end=m.index+m[0].length
+   }
+   if(end)p.art=parts.join('')+p.art.slice(end)
+  }
  }
  if(!Array.isArray(next?.pages)||!next.pages.length||!next.pages.every(p=>p&&p.w>0&&p.h>0&&p.w<20000&&p.h<20000&&Array.isArray(p.frames)&&p.frames.every(f=>f&&(!f.src||/^data:image\/(png|jpeg|webp);base64,/.test(f.src)))))throw Error('Invalid publication')
  if(next.masters!==undefined&&(!Array.isArray(next.masters)||!next.masters.every(m=>
@@ -486,7 +532,7 @@ async function openPublication(file,token=null,expand=true){
  // Keep the rest of the page as its original PageMaker records.
  let split
  if(/\.pmd$/i.test(file.name)){
-  try{split=PM.splitDrawings(new Uint8Array(await file.arrayBuffer()),next.pages)}
+  try{split=await PM.splitDrawings(new Uint8Array(await file.arrayBuffer()),next.pages)}
   catch{ /* Unsupported layouts retain the complete native artwork. */ }
   if(split){
    const base=new File([split.bytes],file.name)
@@ -510,6 +556,7 @@ async function openPublication(file,token=null,expand=true){
   try{structure.apply(next)}catch{return openPublication(openedFile,token,false)}
   origin.hidden=structure.hidden;origin.native=openedFile;origin.expanded=structuredClone(next)
  }
+ await resolveLinkedPictures(origin,next,token)
  newTab(next,true);sourcePMD=origin;destination=token;openedFile.nativeToken=token
  rememberFile(openedFile);lastSaved=structuredClone(next);savedOwner=doc
  dirty=false;paintTabs()

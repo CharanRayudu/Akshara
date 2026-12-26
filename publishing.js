@@ -374,7 +374,7 @@ async function reviseSource({file,original,unmodified,snapshot,pictures},doc){
  if(!additions.length)return bytes
  const drawings=additions.filter(a=>a.frame.kind!=='text')
  const result=PM.appendFrames(bytes,wanted,[...additions.filter(a=>a.frame.kind==='text'),...drawings])
- const split=drawings.length?PM.splitDrawings(result,wanted.pages,drawings):null
+ const split=drawings.length?await PM.splitDrawings(result,wanted.pages,drawings):null
  const {next}=await readPublication(new File([split?.bytes||result],file.name))
  if(split){
   const full=await readPublication(new File([result],file.name))

@@ -6,6 +6,14 @@ Run the installer and launch Akshara from Start. The build is self-signed. Windo
 
 For a developer build, double-click Akshara.exe or drop a PMD file onto it. Keep WebView2Loader.dll and the ucrt64 directory alongside the executable. Windows x64 and Microsoft Edge WebView2 Runtime are required. The Rust desktop application uses WebView2 to display the bundled HTML/JavaScript editor and a C++ libpagemaker helper for imports. It runs locally without Python, a browser tab or a web server. Use trusted files only.
 
+## Pictures and masks
+
+Shift-select a placed picture and an overlapping rectangle, ellipse or polygon. Choose **Element → Mask**. Select the unlocked, ungrouped picture and choose **Element → Rotate Mask** to set the outline's angle on the page without rotating the picture. Unmask restores the outline as a separate object.
+
+For a linked TIFF, put the original beside the PMD or in a **Links** or **Images** subfolder and reopen the PMD. Akshara checks the filename, size, dimensions and visual similarity to the preview. If the match is missing or ambiguous, it keeps the preview. Use **Links Manager → Locate original TIFF** to choose a file manually. Akshara preserves the link stored by PageMaker. It does not search the whole drive or rewrite the original path.
+
+TIFF support covers strip-based unsigned grayscale, indexed, RGB and CMYK images under 2.1 megapixels with raw, PackBits, LZW or Deflate compression. Automatic lookup checks up to 128 candidates and 64 MiB per publication, with an 8 MiB per-file limit. Tiled TIFFs, alpha channels and ICC color matching remain unsupported. Imported EMF drawings can be moved, sized and rotated as a unit. Some EMF commands, including text and embedded bitmaps, may be missing from the preview. Check the print output before production.
+
 ## Single-file Windows installer
 
 Share only Release/Akshara-Setup-x64.exe. Setup targets x64 Windows 10 version 2004 and later or Windows 11. It installs under the current user's LocalAppData, creates Desktop and Start menu shortcuts, registers Open With for .pmd, and checks WebView2. Setup includes the Microsoft offline runtime installer, converter libraries, 105 licensed Anu fonts and 14 key tables. The old ZIP is a separate build without Anu resources. See packaging/QuickStart.txt for offline and optional language support.
