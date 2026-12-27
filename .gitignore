@@ -76,6 +76,7 @@ __pycache__/
 !/.gitattributes
 
 !/voice.js
+!/test_voice_format.js
 !/mic.js
 !/voice-assets.ps1
 !/Voice-Notices.txt

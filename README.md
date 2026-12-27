@@ -12,7 +12,7 @@ Choose a Telugu Anu 6 keyboard and typeface, click inside a text frame and press
 
 Koyal Telugu FP32 runs locally in memory. Akshara does not upload or save microphone audio. Recognition, punctuation and numbers can be inaccurate. Check the result before printing. For native PMD text, use a Telugu Anu face such as AnupamaThin. PageMaker needs the matching Windows font. Akshara's private fonts are available only inside Akshara.
 
-### Spoken commands in 0.8.4
+### Spoken commands in 0.8.5
 
 Anu 6 Apple and AnupamaThin are selected on a fresh launch with the bundled fonts. In the desktop Script manager, **Spoken commands** starts enabled. Clear it before F8 for literal dictation. Your preference stays on this device.
 
@@ -23,7 +23,17 @@ Anu 6 Apple and AnupamaThin are selected on a fresh launch with the bundled font
 | బ్రాకెట్ ఓపెన్, బ్రాకెట్ క్లోజ్ | Opening and closing parentheses |
 | స్లాష్, డాష్, ట్యాబ్ | Slash, hyphen, tab |
 
-Say multiword commands together. Dictation interprets each finalized phrase separately. With commands enabled, 5,789 బై 2026 becomes 5789/2026 and 12/2 బి becomes 12/2B. Latin letters in Anu text use separate Arial runs. Check names, numbers and suffixes against your source before saving. An omitted suffix cannot be inferred. Spoken commands can also match ordinary words.
+With commands on, an unlinked text frame remembers the current F8 session across pauses. In linked frames, say each command and number together. Latin letters in Anu text use separate Arial runs.
+
+| Dictate | Formatted text |
+| --- | --- |
+| దస్తావేజు నంబర్ 5,789 బై 1998 | దస్తావేజు నంబర్ 5789/1998 |
+| సర్వే నంబరు 247 బై 3 ఏ | సర్వే నంబరు 247/3A |
+| డోర్ నంబరు అంకెలుగా ఒకటి సున్నా డాష్ ఒకటి నాలుగు డాష్ రెండు సున్నా మూడు | డోర్ నంబరు 10-14-203 |
+| అంకెలలో నలభై తొమ్మిది లక్షల అరవై నాలుగు వేల రూపాయలు | అంకెలలో 49,64,000 రూపాయలు |
+| అక్షరాలా 49,64,000 రూపాయలు | అక్షరాలా నలభై తొమ్మిది లక్షల అరవై నాలుగు వేల రూపాయలు |
+
+Use whole rupees below 100 crore. Say the amount twice for digits and words, using the two cues above. Check both versions against your source. Commands can match ordinary words. The formatter also joins some split legal terms and interprets a period before a four-digit year in a labelled document number as a slash. It cannot recover missing speech. Review names, number groups and suffixes before saving, especially when the status bar flags a possible ambiguity.
 
 Use **Type → Fix Telugu ర ఒత్తు** or **Type → Fix Telugu క్ష** on selected text to update older Anu forms. With a collapsed caret the command applies to the whole frame. Use Ctrl+Z to undo.
 

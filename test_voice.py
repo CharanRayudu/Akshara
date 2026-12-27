@@ -150,6 +150,48 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
             assert ev("page().frames.find(f=>f.text).font")==font
             print('PMD reopened',layout)
             ev('liveTimings.length=0')
+        # Four short utterances separated by real silence. Each is too short
+        # for a preview before the gap, so assign the same text to previews
+        # and the final chunk using its distinctive signal level.
+        ev("""()=>{
+          const original=window.fetch
+          const phrases=['దస్తావేజు నంబర్ 5,789.', '1998 ఫుల్ స్టాప్ కొత్త',
+                         'పేరా మొత్తం 12345678 స్లాష్ డాష్ బ్రాకెట్ ఓపెన్ అక్షరాలా',
+                         '1,23,45,678 రూపాయలు బ్రాకెట్ క్లోజ్ ఫుల్ స్టాప్']
+          window.fetch=(path,options)=>{
+            if(path!=='/voice')return original(path,options)
+            let peak=0
+            for(const sample of options.body)peak=Math.max(peak,sample)
+            return Promise.resolve(new Response(phrases[Math.round(peak*10)-1]||''))
+          }
+          navigator.mediaDevices.getUserMedia=async()=>{
+            const ctx=new AudioContext({sampleRate:16000})
+            await ctx.resume()
+            const dst=ctx.createMediaStreamDestination(),src=ctx.createBufferSource()
+            src.buffer=ctx.createBuffer(1,16000*6,16000)
+            const data=src.buffer.getChannelData(0)
+            for(let n=0;n<4;n++)data.fill((n+1)/10,n*22400,n*22400+5600)
+            src.connect(dst);src.start(ctx.currentTime+.3)
+            return dst.stream
+          }
+          newTab({name:'Split commands',pages:[blank()]})
+        }""")
+        tab.select_option('#keys','anu-apple')
+        tab.set_checked('#voiceCommands',True)
+        tab.click('#addText')
+        tab.keyboard.press('F8')
+        tab.wait_for_timeout(6100)
+        assert ev('aksharaVoice.active')
+        tab.keyboard.press('F8')
+        for _ in range(100):
+            if not ev('aksharaVoice.active'):break
+            tab.wait_for_timeout(100)
+        expected='దస్తావేజు నంబర్ 5789/1998.\n\nమొత్తం 1,23,45,678/- (అక్షరాలా కోటి ఇరవై మూడు లక్షల నలభై ఐదు వేల ఆరు వందల డెబ్బై ఎనిమిది రూపాయలు).'
+        before=ev("current().text")
+        assert before==ev(r"""s=>s.split(/([\u0c00-\u0c7f]+)/).map((part,i)=>i%2?PM.anuTelugu(part):part.replace(/[!-~]/g,c=>String.fromCharCode(0xf000+c.charCodeAt(0)))).join('')""",expected),ev("$('status').innerText")
+        ev("""async()=>{const b=await checkedPMD(true);await openPublication(new File([b],'Split.pmd'))}""")
+        assert ev("page().frames.find(f=>f.text).text")==before
+        print('Split commands, identifiers and rupees reopened')
     finally:
         if proc.poll() is None:
             proc.terminate()

@@ -8,29 +8,118 @@ const spokenMarks=new Map([
  ['రెండు చుక్కలు',':'],['2 చుక్కలు',':'],['colon',':'],
  ['ప్రశ్నార్థకం','?'],['ప్రశ్నార్ధకం','?'],['question mark','?'],
  ['బ్రాకెట్ ఓపెన్','('],['బ్రాకెట్ క్లోజ్',')'],['bracket open','('],['bracket close',')'],
- ['స్లాష్','/'],['స్లాష్ డాష్','/-'],['డాష్','-'],['slash','/'],['dash','-'],['ట్యాబ్','\t']
+ ['స్లాష్','/'],['స్లాష్ డాష్','/-'],['డాష్','-'],['slash','/'],['dash','-'],['ట్యాబ్','\t'],
+ ['కొత్తలైన్','\n'],['కొత్తలైను','\n'],['కొత్త లైన','\n'],['కొత్తలైన','\n'],
+ ['కొత్తపేరా','\n\n'],['కొత్తపేర','\n\n'],['కొత్త పారా','\n\n'],['కొత్తపారా','\n\n'],
+ ['ప్రశ్నా ర్థకం','?'],['క్వశ్చన్ మార్క్','?'],['టాబ్','\t'],['tab','\t'],
+ ['బ్రాకెట్ ఓపెన్ చేయి','('],['బ్రాకెట్ క్లోస్',')'],['బ్రాకెట్ క్లోజ్ చేయి',')']
 ])
+const units='సున్నా ఒకటి రెండు మూడు నాలుగు ఐదు ఆరు ఏడు ఎనిమిది తొమ్మిది'.split(' ')
+const teens='పది పదకొండు పన్నెండు పదమూడు పద్నాలుగు పదిహేను పదహారు పదిహేడు పద్దెనిమిది పందొమ్మిది'.split(' ')
+const tens='సున్నా పది ఇరవై ముప్పై నలభై యాభై అరవై డెబ్బై ఎనభై తొంభై'.split(' ')
+function smallNumber(n){
+ if(n<10)return units[n]
+ if(n<20)return teens[n-10]
+ return tens[Math.floor(n/10)]+(n%10?' '+units[n%10]:'')
+}
+// Keep Indian place values exact. Limit conversion to whole rupees below 100 crore.
+const scales=[
+ [10000000,'కోటి','కోట్ల','కోట్లు'],[100000,'లక్ష','లక్షల','లక్షలు'],
+ [1000,'వెయ్యి','వేల','వేలు'],[100,'వంద','వందల','వందలు']
+]
+function rupeeWords(n){
+ const words=[]
+ for(const [scale,one,many] of scales){
+  const count=Math.floor(n/scale)
+  n%=scale
+  if(count===1)words.push(one)
+  else if(count)words.push(smallNumber(count),many)
+ }
+ if(n||!words.length)words.push(smallNumber(n))
+ return words.join(' ')
+}
+const numberWords=new Map(Array.from({length:100},(_,n)=>[smallNumber(n),n]))
+numberWords.set('ఒక',1)
+function amountDigits(phrase){
+ const words=phrase.split(' ')
+ let total=0,last=1e9
+ for(let i=0;i<words.length;){
+  let n=numberWords.get(words[i]+' '+words[i+1])
+  if(n!=null)i+=2
+  else if(numberWords.has(words[i]))n=numberWords.get(words[i++])
+  else if(/^[1-9]\d?$/.test(words[i]))n=Number(words[i++])
+  const scale=scales.find(s=>s.includes(words[i]))
+  if(!scale){
+   if(n==null||i!==words.length)return null
+   total+=n
+   break
+  }
+  if(scale[0]>=last||n===0||n==null&&words[i]!==scale[1])return null
+  last=scale[0]
+  total+=(n??1)*last
+  i++
+ }
+ return total
+}
+const amountToken=['[0-9][0-9,]*',...units,...teens,...tens.slice(2),'ఒక',...scales.flatMap(s=>s.slice(1))].join('|')
+const amountPattern=new RegExp('(^|[\\s(:])(అక్షరాలా?|అక్షరాలలో|అక్షరాల్లో|అక్షరములలో|అంకెలలో|అంకెల్లో|రూపాయలు|మొత్తం|ప్రతిఫలము|ప్రతిఫలం|అడ్వాన్స్|మిగిలిన|అందులో)(:? +|:)((?:'+amountToken+')(?: (?:'+amountToken+')){0,17})(?= రూపాయలు(?:[\\s.,)]|$)|/-|[)]|[.,](?!\\d)|\\n|$)','g')
+function money(text){
+ // Consume the entire quantity, never a partial suffix of a larger amount.
+ return text.replace(amountPattern,
+  (all,before,label,space,value)=>{
+   if(value.endsWith(',')||/^0\d/.test(value))return all
+   const digits=/^(?:\d{1,9}|\d{1,2}(?:,\d\d){0,3},\d{3}|\d{1,3}(?:,\d{3}){1,2})$/.test(value)
+   const n=digits?Number(value.replaceAll(',','')):amountDigits(value)
+   if(n==null||n>=1e9)return all
+   return before+label+space+(label.startsWith('అక్షర')?rupeeWords(n):n.toLocaleString('en-IN'))
+  })
+}
+function legalSpeech(text){
+ return text
+  .replace(/(^|\s)(?:వ్రాయించుకున్న|రాయించుకున్న) వారు(?=[:\n])/g,'$1వ్రాయించుకున్నవారు')
+  .replace(/(^|\s)వ్రాసి ఇచ్చిన వారు(?=[:\n])/g,'$1వ్రాసి ఇచ్చినవారు')
+  .replace(/(^|\s)సబ్ (రిజిస్ట్రార్|రిజిస్ట్రారు|డివిజన్)(?=$|[\s.,:])/g,'$1సబ్-$2')
+  .replace(/(^|\s)దస్తా వేజు(?=$|[\s.,:])/g,'$1దస్తావేజు')
+  .replace(/(^|\s)క్రయ విక్రయ ములు(?=$|[\s.,:])/g,'$1క్రయ విక్రయములు')
+  .replace(/(^|\s)హక్కు దారులు(?=$|[\s.,:])/g,'$1హక్కుదారులు')
+  .replace(/(^|\s)స్థిరా స్తి(?=$|[\s.,:])/g,'$1స్థిరాస్తి')
+  .replace(/(^|\s)సరిహద్దు లు(?=$|[\s.,:])/g,'$1సరిహద్దులు')
+  .replace(/(^|\s)వారసు లు(?=$|[\s.,:])/g,'$1వారసులు')
+  .replace(/(^|\s)స్వాధీన పరచడమైనది(?=$|[\s.,:])/g,'$1స్వాధీనపరచడమైనది')
+}
+function identifiers(text){
+ // Explicit digit mode preserves leading zeroes and avoids guessing ambiguous groups.
+ return text.replace(/(^|\s)అంకెలుగా ((?:\d+|సున్నా|ఒకటి|రెండు|మూడు|నాలుగు|ఐదు|ఆరు|ఏడు|ఎనిమిది|తొమ్మిది)(?:[ /-]+(?:\d+|సున్నా|ఒకటి|రెండు|మూడు|నాలుగు|ఐదు|ఆరు|ఏడు|ఎనిమిది|తొమ్మిది))*)(?=$|[\s.,?!:)])/g,
+   (_,space,value)=>space+value.replace(/[\u0c00-\u0c7f]+/g,w=>units.indexOf(w)).replaceAll(' ',''))
+  .replace(/(\d[\d,]*) *(?:బై|బయ్|by|\/) *(?=\d)/gi,(_,n)=>n.replaceAll(',','')+'/')
+  .replace(/(\d) *- *(?=\d)/g,'$1-')
+  .replace(/((?:దస్తావేజు|డాక్యుమెంట్|డాక్యుమెంటు|రిజిస్ట్రేషన్) *(?:నంబరు?|నెంబరు|నెంబర్|నంబర్|నెం)\.?:? *)(\d[\d,]*)\. +((?:19|20)\d\d)(?=$|[\s.,])/g,
+   (_,label,id,year)=>label+id.replaceAll(',','')+'/'+year)
+  .replace(/((?:సర్వే|సర్వె) *(?:నంబరు?|నెంబరు|నెంబర్|నంబర్|నెం)?\.?:? *)([1-9]00) ([1-9]\d?)\//g,(_,label,h,r)=>label+(Number(h)+Number(r))+'/')
+  .replace(/(\d+\/\d+) *(ఏ|ఎ|బి|బీ|సి|సీ|[abc])(?=$|[\s.,?!:)])/gi,(_,n,c)=>n+({ఏ:'A',ఎ:'A',బి:'B',బీ:'B',సి:'C',సీ:'C'}[c]||c.toUpperCase()))
+}
 function formatSpeech(raw){
- const tokens=raw.normalize('NFC').replace(/[\u200c\u200d]/g,'').trim().split(/\s+/)
+ const tokens=raw.normalize('NFC').replace(/[\u200c\u200d]/g,'').replace(/[౦-౯]/g,c=>String(c.charCodeAt(0)-0xc66))
+  .replace(/([.,?!:])\1+/g,'$1').replace(/([.,?!:])(?=[\u0c00-\u0c7f])/g,'$1 ').trim().split(/\s+/)
  const clean=i=>(tokens[i]||'').replace(/[.,?!:]+$/,'').toLowerCase()
  let out=''
  for(let i=0;i<tokens.length;i++){
   const pair=clean(i)+' '+clean(i+1)
-  let mark=spokenMarks.get(pair)
-  if(mark)i++
-  else mark=spokenMarks.get(clean(i))
+  let mark=spokenMarks.get(pair+' '+clean(i+2))
+  if(mark)i+=2
+  else if(spokenMarks.has(pair)){mark=spokenMarks.get(pair);i++}
+  else mark=spokenMarks.get(clean(i))||(/^[.,?!:]$/.test(tokens[i])?tokens[i]:null)
   if(mark){
    if(mark!=='('&&!/\s/.test(mark))out=out.replace(/[.,?!:]+$/,'')
    if(mark==='('&&out&&!/[\s(]$/.test(out))out+=' '
+   if(mark==='\n\n')out=out.replace(/\n+$/,'')
    out+=mark
   }else{
    if(out&&!/[\s(/-]$/.test(out))out+=' '
    out+=tokens[i]
   }
  }
- // Only an explicit separator joins numbers. Never invent a missing survey suffix.
- return out.replace(/(\d[\d,]*) +బై +(?=\d)/g,(_,n)=>n.replaceAll(',','')+'/')
-  .replace(/(\d+\/\d+) *(ఏ|బి|బీ)(?=$|[\s.,?!:])/g,(_,n,c)=>n+(c==='ఏ'?'A':'B'))
+ return money(identifiers(legalSpeech(out.replace(/(\d)\.\/-/g,'$1/-'))))
 }
 
 // Keep tentative speech off the document, undo stack, clipboard and print output.
@@ -79,9 +168,7 @@ const aksharaVoice=(()=>{
   return v.owner===doc&&current()===s.f&&s.body.isConnected&&!s.f.locked&&s.f.text===v.prior&&
    r?.start===s.start&&r.end===s.end&&v.keyboard===$('keys').value&&!savingPMD
  }
- function encode(v,text){
-  const s=v.s
-  if(v.commands)text=formatSpeech(text)
+ function encode(v,s,text){
   const prefix=s.start&&!/[\s(/\-\uf028\uf02f\uf02d]/.test(s.f.text[s.start-1])&&!/^[\s.,?!:)/-]/.test(text)?' ':''
   const suffix=s.end<s.f.text.length&&!/[\s.,?!:)\uf02c\uf02e\uf03f\uf021\uf03a\uf029]/.test(s.f.text[s.end])&&!/[\s(/-]$/.test(text)?' ':''
   const phrase=prefix+text+suffix
@@ -104,12 +191,18 @@ const aksharaVoice=(()=>{
   if(!stable(v))return end(v,'Dictation stopped because the insertion point changed')
   clearPreview(v)
   if(!text)return
+  // Pauses split ASR chunks even inside commands. Reparse the current session,
+  // limiting replacement to our own insertion in this unlinked frame.
+  const combine=v.commands&&!v.s.f.chain
+  const raw=combine&&v.raw?v.raw+' '+text:text
+  const s=combine?{...v.s,start:v.anchor}:v.s
+  if(v.commands)text=formatSpeech(raw)
   let parts
-  try{parts=encode(v,text)}catch{
+  try{parts=encode(v,s,text)}catch{
    if(final)fail(v,Error('This phrase could not be encoded in '+v.s.style.font+'. Copy the transcript to correct it:\n\n'+text))
    return
   }
-  const s=v.s,value=parts.map(r=>r.text).join('')
+  const value=parts.map(r=>r.text).join('')
   if(!final){
    const f={...s.f}
    putRuns(f,[...sliceRuns(s.f,0,s.start),...parts.map(r=>({...r,color:'#156495'})),...sliceRuns(s.f,s.end,s.f.text.length)])
@@ -126,6 +219,8 @@ const aksharaVoice=(()=>{
   s.body.combo=null;s.body.pending=''
   lastEdit=0
   insert(s,value,0,parts)
+  if(combine)v.raw=raw
+  if(v.commands)v.warning=/\d+-\d+-\d+ +\d+|సర్వే[^.\n]{0,30}\d+\/\d+(?=[\s.,]|$)/.test(text)
   lastEdit=0
   v.s=selectionState
   v.prior=v.s.f.text
@@ -151,7 +246,7 @@ const aksharaVoice=(()=>{
     if(live===v&&(job.final||job.id===v.id&&!v.stopping))display(v,text,job.final)
    }
    if(v.flushed&&live===v){
-    end(v,v.committed?'Dictation finished':'No speech detected')
+    end(v,v.warning?'Check dictated door number or survey suffix':v.committed?'Dictation finished':'No speech detected')
     if(v.save&&doc===v.owner)savePmdCopy(v.save.asNew)
    }
   }catch(e){fail(v,e)}
@@ -212,6 +307,7 @@ const aksharaVoice=(()=>{
    return note('Choose a Telugu Anu keyboard and font first')
   commands.disabled=true
   const v=live={s,commands:commands.checked,owner:doc,keyboard,legacy,prior:s.f.text,queue:[],audio:new Float32Array(16000*19),n:0,id:0,voiced:0,last:0,silence:0,busy:true}
+  v.anchor=s.start
   status('Starting…','Allow microphone access for offline dictation')
   try{
    v.ctx=new AudioContext({sampleRate:16000})
