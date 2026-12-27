@@ -122,7 +122,10 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
             tab.click('#addText')
             print(ev("[current().font,$('keys').value,document.activeElement.className]"))
             tab.keyboard.press('F8')
-            tab.wait_for_function('liveTimings.length>=2')
+            # Poll through CDP without requiring unsafe-eval in the application.
+            for _ in range(100):
+                if ev('liveTimings.length>=2'):break
+                tab.wait_for_timeout(50)
             print(ev("[aksharaVoice.active,$('status').innerText,$('contents').innerText,liveTimings.slice(0,4),current().text.length]"))
             if not ev("aksharaVoice.active"):raise RuntimeError('Audio input stopped early')
 
