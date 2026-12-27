@@ -56,7 +56,7 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
         print('Native Ctrl+S, backup, recent-file reload and blocked unsafe overwrite passed')
         assert tab.locator('header .commandIcon').count()==29
         ev("menus.Help.find(entry=>entry[0]==='About Akshara')[1]()")
-        assert '0.8.0' in tab.inner_text('#contents h2')
+        assert '0.8.4' in tab.inner_text('#contents h2')
         ev("$('popup').close()")
         x,y=ev("()=>{let r=$('sheet').getBoundingClientRect();return [r.left+75,r.top+75]}")
         tab.mouse.move(x,y)
@@ -64,6 +64,7 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
         tab.mouse.move(x+45,y+30)
         assert all(xy[i]!=ev("[$('x').value,$('y').value]")[i] for i in range(2))
         print('About version and live X/Y passed')
+        tab.select_option('#keys','system')
         tab.click('#addText')
         kb=tab.keyboard
         kb.type('Testing space')

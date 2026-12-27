@@ -136,9 +136,67 @@ function syncControls(state){
  $('inputStatus').textContent=(end>start?(end-start)+' selected':'Typing')+' · '+style.font
  for(const [id,k] of [['barFont','font'],['barSize','size']])if($(id))$(id).value=style[k]
 }
+// Anu stores an akshara as several private-use characters. WebView's
+// Unicode grapheme iterator treats each of those pieces as a letter.
+let anuLetterPattern
+function anuLetters(){
+ if(anuLetterPattern)return anuLetterPattern
+ const rules=anu.keys.apple,bases=new Set(),subjoined=new Set()
+ const glyphs=codes=>{
+  const out=[]
+  for(const c of codes)c===8?out.pop():out.push(0xf000+c)
+  return String.fromCharCode(...out)
+ }
+ for(const [k,ch] of Object.entries(apple)){
+  if(!rules[k]||!(k==='Y'||/^[క-హ]$/.test(ch)||signs[ch]!==undefined))continue
+  bases.add(glyphs(rules[k]))
+  for(const [v,vowel] of Object.entries(apple)){
+   if((signs[vowel]||v==='H')&&rules[k+v])bases.add(glyphs([...rules[k],...rules[k+v]]))
+  }
+  if(rules['h'+k])subjoined.add(glyphs([...rules.h,...rules['h'+k]]))
+ }
+ for(const k of ['U','O','P','Y','Q','N','{'])if(rules[k])bases.add(glyphs(rules[k]))
+ const alternatives=set=>[...set].filter(Boolean).sort((a,b)=>b.length-a.length).join('|')
+ anuLetterPattern=new RegExp('\uf0a2?(?:'+alternatives(bases)+')(?:'+alternatives(subjoined)+')*[\uf04f\uf096\uf097]?','g')
+ return anuLetterPattern
+}
+// Return the bounds only if the offset would split a letter. Restrict
+// scanning to the current word and never join across a typeface change.
+function insideAnu(f,pos){
+ const glyph=i=>i>=0&&i<f.text.length&&f.text.charCodeAt(i)>=0xf021&&f.text.charCodeAt(i)<=0xf0ff
+ if(!anu.keys.apple||!glyph(pos-1)||!glyph(pos))return null
+ let offset=0
+ for(const run of runsOf(f)){
+  const limit=offset+run.text.length
+  if(pos<limit){
+   if(pos===offset||!anu.fonts.has(run.font)||run.keyboard?.includes('_'))return null
+   let a=pos,b=pos
+   while(a>offset&&glyph(a-1))a--
+   while(b<limit&&glyph(b))b++
+   const pattern=anuLetters(),word=f.text.slice(a,b)
+   pattern.lastIndex=0
+   for(let m;(m=pattern.exec(word))&&a+m.index<pos;){
+    if(a+pattern.lastIndex>pos)return {start:a+m.index,end:a+pattern.lastIndex}
+   }
+   break
+  }
+  offset=limit
+ }
+ return null
+}
+function wholeAnuRange(f,r){
+ const left=insideAnu(f,r.start)
+ if(r.start===r.end){
+  if(!left)return r
+  const n=r.start-left.start<left.end-r.start?left.start:left.end
+  return {start:n,end:n}
+ }
+ return {start:left?.start??r.start,end:insideAnu(f,r.end)?.end??r.end}
+}
 function capture(body,force=false){
- const f=current(),range=readRange(body)
- if(!range||!f||f.kind!=='text')return selectionState
+ const f=current(),raw=readRange(body)
+ if(!raw||!f||f.kind!=='text')return selectionState
+ const range=wholeAnuRange(f,raw)
  if(!force&&selectionState?.body===body&&selectionState.start===range.start&&selectionState.end===range.end)return selectionState
  const style=styleAt(f,range.start===range.end?Math.max(0,range.start-1):range.start)
  const legacy=anu.fonts.has(style.font)
@@ -162,6 +220,23 @@ function activeState(){
  if(selectionState?.body===body)return selectionState
  const f=current()
  return selectionState={body,f,start:0,end:f.text.length,style:styleOf(f)}
+}
+function correctAnuLetters(repair,label){
+ const s=activeState()
+ if(!s||s.f.locked)return note('Select an unlocked Telugu text frame')
+ const {f,start,end}=s
+ const [a,b]=start===end?[0,f.text.length]:[start,end]
+ const middle=sliceRuns(f,a,b)
+ for(const run of middle){
+  if(anu.fonts.has(run.font)&&!run.keyboard?.includes('_'))run.text=repair(run.text)
+ }
+ const value=middle.map(r=>r.text).join('')
+ if(value===f.text.slice(a,b))return note('No '+label+' correction needed in this selection')
+ remember()
+ putRuns(f,[...sliceRuns(f,0,a),...middle,...sliceRuns(f,b,f.text.length)])
+ s.body.combo=null
+ showEdit(s,a,a+value.length,s.style)
+ note('Corrected '+label+' · Ctrl+Z to undo')
 }
 function growStory(body,f){
  if(f.chain||f.cell||f.locked||f.pasteboard||!body.isConnected)return
@@ -209,12 +284,12 @@ let timer
 function scheduleThumbs(){
  clearTimeout(timer);timer=setTimeout(thumbs,180)
 }
-function insert(s,value,erase=0){
+function insert(s,value,erase=0,parts=null){
  const {f,start,end,style}=s
  const at=Math.max(0,start-erase)
  remember(true)
  shiftParagraphs(f,at,end,value)
- putRuns(f,[...sliceRuns(f,0,at),{...style,keyboard:$('keys').value,text:value},...sliceRuns(f,end,f.text.length)])
+ putRuns(f,[...sliceRuns(f,0,at),...(parts||[{...style,keyboard:$('keys').value,text:value}]),...sliceRuns(f,end,f.text.length)])
  if(!f.text)Object.assign(f,style)
  showEdit(s,at+value.length,at+value.length,style)
 }
@@ -321,6 +396,23 @@ function keyInput(e){
  if(!s)return
  if(e.key.length!==1){
   if(e.key!=='Shift')body.combo=null
+  if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
+   const sel=getSelection(),back=e.key==='ArrowLeft'
+   const reverse=sel.anchorNode===sel.getRangeAt(0).endContainer&&sel.anchorOffset===sel.getRangeAt(0).endOffset
+   const focus=reverse?s.start:s.end,anchor=reverse?s.end:s.start
+   const letter=insideAnu(s.f,focus+(back?-1:1))
+   if(letter&&(e.shiftKey||s.start===s.end)){
+    e.preventDefault()
+    const to=back?letter.start:letter.end
+    selectRange(body,e.shiftKey?Math.min(to,anchor):to,e.shiftKey?Math.max(to,anchor):to)
+    if(e.shiftKey&&to<anchor){
+     const r=sel.getRangeAt(0)
+     sel.setBaseAndExtent(r.endContainer,r.endOffset,r.startContainer,r.startOffset)
+    }
+    capture(body)
+    return
+   }
+  }
   if(e.key==='Enter'){e.preventDefault();body.pending='';insert(s,'\n');return}
   if(e.key==='Tab'){e.preventDefault();insert(s,'\t')}
   return
@@ -341,11 +433,17 @@ function keyInput(e){
    if(c===8){if(text)text=text.slice(0,-1);else erase++}
    else text+=String.fromCharCode(c>32?0xf000+c:c)
   }
+  // The Anu keys for a conjunct emit a placeholder followed by backspace
+  // and the trailing glyph. Include only the base just typed in this run.
+  if(pair&&prev.base&&erase===1&&(text==='\uf0e3'||text==='\uf0c2')&&s.f.text.slice(0,s.start).endsWith(prev.base+'\uf0ca')){
+   const fixed=text==='\uf0c2'?PM.repairKsha(prev.base+text):PM.repairRa(prev.base+text)
+   if(fixed!==prev.base+text){insert(s,fixed,prev.base.length+1);return}
+  }
+  const base=prior&&!pair&&text==='\uf0ca'&&prev.font===s.style.font?
+   s.f.text.slice(s.start-prev.count,s.start):null
   insert(s,text,Math.min(erase,pair?prev.count:0))
   const count=pair?Math.max(0,prev.count-erase)+text.length:text.length
-  if(!pair||Object.keys(rules).some(k=>k.length>sequence.length&&k.startsWith(sequence))){
-   body.combo={key:pair?sequence:key,at:selectionState.start,count}
-  }
+  body.combo={key:pair?sequence:key,at:selectionState.start,count,base,font:s.style.font}
   return
  }
  const mode=$('keys').value
@@ -369,7 +467,11 @@ function bindText(body,f,i){
  body.onkeydown=keyInput
  body.onblur=()=>{if(current()===f)capture(body);body.combo=null}
  body.onkeyup=()=>{if(!body.composing&&current()===f)capture(body)}
- body.onpointerup=()=>{if(current()===f)capture(body)}
+ body.onpointerup=()=>{
+  if(current()!==f)return
+  const r=readRange(body),s=capture(body)
+  if(r&&s&&(r.start!==s.start||r.end!==s.end))selectRange(body,s.start,s.end)
+ }
  body.onbeforeinput=e=>{
   if(e.isComposing||body.composing||!e.cancelable)return
   const s=capture(body)
@@ -385,7 +487,7 @@ function bindText(body,f,i){
     if(type.endsWith('Backward'))start=segments.containing(start-1)?.index??start
     else{const seg=segments.containing(end);if(seg)end=seg.index+seg.segment.length}
    }
-   if(start!==end)insert({...s,start,end},'')
+   if(start!==end)insert({...s,...wholeAnuRange(f,{start,end})},'')
   }
  }
  body.oncopy=e=>copySelection(e,body,false)
@@ -853,7 +955,7 @@ const menus={
  Utilities:[['Find…',findText,'Ctrl+F'],['Find Next',()=>findText(true),'F3'],['Change All…',replaceAll,'Ctrl+H'],['Word Count',()=>{const t=doc.pages.flatMap(p=>p.frames.map(f=>f.text||'')).join(' ').trim();dialog('Publication statistics',doc.pages.length+' pages · '+(t.match(/\S+/g)||[]).length+' words · '+t.length+' characters')}],['Script Manager',()=>{$('scripts').hidden=false;$('keys').focus();fit()}],['Keyboard Guide','chart'],['Load Font…','loadFont']],
  View:[['Fit in Window',()=>zoomAt(0),'Ctrl+0'],['Actual Size',()=>zoomAt(100),'Ctrl+1'],['Zoom In',()=>zoomStep(1),'Ctrl++'],['Zoom Out',()=>zoomStep(-1),'Ctrl+-'],['Fit Width',()=>{zoomAt(($('desk').clientWidth-48)*75/page().w);$('desk').scrollLeft=boardMetrics.x-24}],['Show / Hide Guides','guides'],['Show / Hide Rulers',()=>$('workspace').classList.toggle('noRules')]],
  Window:[['Dock Control Palette',()=>dockBar()],['Show / Hide Colors',()=>togglePanel('colors')],['Show / Hide Styles',()=>togglePanel('styles')],['Show / Hide Toolbox',()=>togglePanel('tools')],['Show / Hide Control Palette',()=>togglePanel('controlBar')],['Show / Hide Script Manager',()=>togglePanel('scripts')],['Show / Hide Pages',()=>togglePanel('pagePanel')]],
- Help:[['Using Akshara',()=>dialog('Editing a publication','Choose T to edit characters or draw a text frame. Choose the arrow to move objects onto the pasteboard. Shift-click multiple objects to group, align or distribute them. Use Element → Text Wrap on a graphic and File → Color Separations for ink plates. Select characters to format them, or set the font at a caret for new typing. Only artwork inside the page prints.')],['Keyboard Guide','chart'],['Shortcuts',()=>dialog('Keyboard and mouse','Ctrl + plus or minus zooms. Ctrl + 0 fits the page. Ctrl + 1 shows 100%. Pinch or use Ctrl + wheel over the page. Alt-click with the magnifier zooms out. Page Up and Page Down switch pages. Ctrl + G jumps to a page. Ctrl + A selects text in the active frame. Ctrl + X, C and V cut, copy and paste. F3 repeats a search.')],['About Akshara',()=>dialog('About Akshara · '+(window.aksharaVersion||'0.8.0'),'Desktop publishing · Rust and WebView2. Save and Save As write PageMaker PMDs. Check imported artwork, fonts and text wrapping before printing.')]]
+ Help:[['Using Akshara',()=>dialog('Editing a publication','Choose T to edit characters or draw a text frame. Choose the arrow to move objects onto the pasteboard. Shift-click multiple objects to group, align or distribute them. Use Element → Text Wrap on a graphic and File → Color Separations for ink plates. Select characters to format them, or set the font at a caret for new typing. Only artwork inside the page prints.')],['Keyboard Guide','chart'],['Shortcuts',()=>dialog('Keyboard and mouse','Ctrl + plus or minus zooms. Ctrl + 0 fits the page. Ctrl + 1 shows 100%. Pinch or use Ctrl + wheel over the page. Alt-click with the magnifier zooms out. Page Up and Page Down switch pages. Ctrl + G jumps to a page. Ctrl + A selects text in the active frame. Ctrl + X, C and V cut, copy and paste. F3 repeats a search.')],['About Akshara',()=>dialog('About Akshara · '+(window.aksharaVersion||'0.8.4'),'Desktop publishing · Rust and WebView2. Save and Save As write PageMaker PMDs. Check imported artwork, fonts and text wrapping before printing.')]]
 }
 let copied=null,clipText=null
 function copySelection(e,body,cut){
@@ -907,6 +1009,8 @@ async function pasteObject(){
  }
 }
 configureMenus(menus)
+menus.Type.push(['Fix Telugu ర ఒత్తు',()=>correctAnuLetters(PM.repairRa,'ర ఒత్తు')],
+ ['Fix Telugu క్ష',()=>correctAnuLetters(PM.repairKsha,'క్ష')])
 function closeMenus(){hideFlyout();for(const menu of $('menus').children)menu.open=false}
 for(const [title,list] of Object.entries(menus)){
  const menu=el('details',''),summary=el('summary',''),items=el('div','menuItems')

@@ -1734,7 +1734,13 @@ const PM = (()=>{
   }
   for(const match of text.normalize('NFC').matchAll(/[క-హ](?:్[క-హ])*[ా-ౌ్]?|./gu)){
    const syllable=match[0],start=bytes.length
-   const first=keys.get(syllable[0])
+   // Use the native Anu pre-base ra (Apple %) and the dedicated Sri ligature.
+   if(syllable==='శ్రీ'){emit(rules.U,start);continue}
+   const leadingRa=syllable.startsWith('్ర',1)
+   if(leadingRa)emit(rules['%'],start)
+   // Shift+Y is a distinct Anu base with its own vowel replacements.
+   const ksha=syllable.startsWith('క్ష')
+   const first=ksha?'Y':keys.get(syllable[0])
    emit(rules[first],start)
    if(syllable.length===1)continue
    const suffix=syllable.at(-1)
@@ -1742,13 +1748,43 @@ const PM = (()=>{
    // Uppercase H closes the base. Lowercase h is a pending conjunct
    // whose temporary ampersand must be replaced by the next consonant.
    if(suffix==='్')emit(rules[first+'H'],start)
-   for(let i=1;i+1<syllable.length&&syllable[i]==='్';i+=2){
+   for(let i=(leadingRa||ksha)?3:1;i+1<syllable.length&&syllable[i]==='్';i+=2){
     const at=bytes.length
     emit(rules.h,at)
     if(i+1<syllable.length)emit(rules['h'+keys.get(syllable[i+1])],at)
    }
   }
   return bytes.map(c=>String.fromCharCode(c>32?0xf000+c:c)).join('')
+ }
+ // Only repair old trailing ra on a known consonant/vowel sequence.
+ // Do not reinterpret arbitrary PMD bytes on import.
+ let raPattern
+ function repairRa(text){
+  if(!text.includes('\uf0e3'))return text
+  if(!raPattern){
+   const bases=new Set()
+   for(const c of 'కఖగఘఙచఛజఝఞటఠడఢణతథదధనపఫబభమయరఱలళవశషసహ'){
+    for(const sign of Object.values(signs)){
+     const key=Object.keys(apple).find(k=>apple[k]===c)
+     if(sign&&!Object.keys(apple).some(k=>signs[apple[k]]===sign&&anu.keys.apple[key+k]))continue
+     if(anu.keys.apple[key])bases.add(anuTelugu(c+sign))
+    }
+   }
+   raPattern=new RegExp('('+[...bases].sort((a,b)=>b.length-a.length).join('|')+')\uf0e3','g')
+  }
+  return text.replace(raPattern,(_,base)=>base==='\uf06a'?'\uf04e':'\uf0a2'+base)
+ }
+ // Upgrade only complete old ka + subjoined sha sequences, on request.
+ let kshaForms
+ function repairKsha(text){
+  if(!text.includes('\uf0c2'))return text
+  if(!kshaForms){
+   kshaForms=['',...Object.values(signs).filter(Boolean),'్'].map(sign=>
+    [anuTelugu('క'+sign)+'\uf0c2',anuTelugu('క్ష'+sign)]
+   ).sort((a,b)=>b[0].length-a[0].length)
+  }
+  for(const [old,value] of kshaForms)text=text.replaceAll(old,value)
+  return text
  }
  function convertTelugu(f){
   if(!/[\u0c00-\u0c7f]/.test(f.text))return
@@ -1844,5 +1880,5 @@ const PM = (()=>{
   }
   return bytes
  }
- return {expandCrop,tiffPreview,maskBounds,relativeMask,raster,relationships,restoreUnderlays,frameParts,splitDrawings,appendFrames,convertTelugu,anuTelugu,portableSeed,create,exportNew,revise,stream,decodeRaster}
+ return {expandCrop,tiffPreview,maskBounds,relativeMask,raster,relationships,restoreUnderlays,frameParts,splitDrawings,appendFrames,convertTelugu,anuTelugu,repairRa,repairKsha,portableSeed,create,exportNew,revise,stream,decodeRaster}
 })()

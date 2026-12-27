@@ -60,6 +60,9 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
         }""",audio)
         tab.on('pageerror',lambda e:print('page error',e))
         tab.on('console',lambda e:print(e.text[:200]) if e.type=='error' else None)
+        assert ev("formatSpeech('సర్వే 247/3 ఏ, 12/2 బి, 5,789 బై 2026')")=='సర్వే 247/3A, 12/2B, 5789/2026'
+        assert ev("formatSpeech('49,00,000 64,000 రూపాయలు')")=='49,00,000 64,000 రూపాయలు'
+        assert ev("formatSpeech('వయస్సు కామా 45 ఫుల్ స్టాప్ కొత్త పేరా మొత్తం 2 చుక్కలు 25,00,000 స్లాష్ డాష్ బ్రాకెట్ ఓపెన్ రూపాయలు బ్రాకెట్ క్లోజ్ ఫుల్ స్టాప్.')")=='వయస్సు, 45.\n\nమొత్తం: 25,00,000/- (రూపాయలు).'
         for layout,font in [('anu-apple','AnupamaThin'),('anu-doe','AnupamaBold')]:
             ev("newTab({name:'Dictation',pages:[blank()]})")
             tab.select_option('#keys',layout)
@@ -80,7 +83,21 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
             assert ev("current().font")==font
             assert ev("!current().text.includes(String.fromCharCode(0xf0ca))")
             before=ev("current().text")
-            tab.keyboard.type('s')
+            # Move into a dictated word, replace a partial Anu glyph selection
+            # and verify that unrelated text and the adjacent marks survive.
+            bounds=ev("""()=>{const f=current()
+              for(let i=1;i<f.text.length;i++){
+                const part=insideAnu(f,i)
+                if(part&&i>4){
+                  selectRange(activeState().body,part.start,part.start+1)
+                  return [part.start,part.end]
+                }
+              }
+              return null}""")
+            assert bounds
+            tab.keyboard.type('j' if layout=='anu-apple' else 'k')
+            expected=ev("PM.anuTelugu('క')")
+            assert ev("current().text")==before[:bounds[0]]+expected+before[bounds[1]:]
             assert ev('current().text')!=before
             tab.keyboard.press('Control+z')
             assert ev("page().frames.some(f=>f.text==="+__import__('json').dumps(before)+")")
@@ -90,6 +107,45 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
             print('PMD reopened',layout)
             if len(sys.argv)>3:
                 Path(sys.argv[3],layout+'-voice.pmd').write_bytes(base64.b64decode(encoded))
+            ev('liveTimings.length=0')
+        # Supply a deterministic recognition result to isolate the command layer.
+        spoken='పేరు రెండు చుక్కలు, కొత్త లైన్, శ్రీ వెంకటేశ్వరరావు కామా వయస్సు 45 ఫుల్ స్టాప్ కొత్త పేరా నంబరు 12/2 బి, 5,789 బై 2026'
+        ev("""speech=>{
+          const original=window.fetch
+          window.fetch=(path,options)=>path==='/voice'?Promise.resolve(new Response(options.body.length?speech:'')):original(path,options)
+        }""",spoken)
+        for layout,font in [('anu-apple','AnupamaThin'),('anu-doe','AnupamaBold')]:
+            ev("newTab({name:'Dictation',pages:[blank()]})")
+            tab.select_option('#keys',layout)
+            tab.select_option('#anuFont',font)
+            tab.set_checked('#voiceCommands',layout=='anu-apple')
+            tab.click('#addText')
+            print(ev("[current().font,$('keys').value,document.activeElement.className]"))
+            tab.keyboard.press('F8')
+            tab.wait_for_function('liveTimings.length>=2')
+            print(ev("[aksharaVoice.active,$('status').innerText,$('contents').innerText,liveTimings.slice(0,4),current().text.length]"))
+            if not ev("aksharaVoice.active"):raise RuntimeError('Audio input stopped early')
+
+            tab.keyboard.press('F8')
+            for i in range(400):
+                if not ev('aksharaVoice.active'):break
+                tab.wait_for_timeout(100)
+            print(ev("[current().text.length,current().font,liveTimings.length,$('contents').innerText]"))
+            assert ev("liveTimings.length>=2 && liveTimings[0]<6600 && !document.querySelector('.voicePreview') && current().text.length>8 && !aksharaVoice.active")
+            assert ev("current().font")==font
+            assert ev("!current().text.includes(String.fromCharCode(0xf0ca))")
+            before=ev('current().text')
+            plain=''.join(chr(ord(i)&255) if 0xf000<=ord(i)<=0xf0ff else i for i in before)
+
+            if layout=='anu-apple':
+                assert ':\n' in plain and '.\n\n' in plain and '12/2B, 5789/2026' in plain
+                assert ev("current().runs.some(r=>r.font==='Arial'&&r.text==='B')")
+            else:
+                assert '\n' not in plain and '5,789' in plain
+            encoded=ev("""async()=>{const b=await checkedPMD(true);await openPublication(new File([b],'Voice.pmd'));return btoa(String.fromCharCode(...new Uint8Array(b)))}""")
+            assert ev("page().frames.find(f=>f.text).text")==before
+            assert ev("page().frames.find(f=>f.text).font")==font
+            print('PMD reopened',layout)
             ev('liveTimings.length=0')
     finally:
         if proc.poll() is None:

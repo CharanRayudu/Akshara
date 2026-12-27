@@ -19,7 +19,6 @@ const resources = fetch('/legacy').then(r=>r.json()).then(data=>{
  inactive.disabled=true
  $('anuFont').prepend(inactive)
  anu.lastFont=anu.fonts.has('AnupamaThin')?'AnupamaThin':data.fonts[0]
- syncAnuFont()
  $('anu').hidden=false
  $('anuCount').textContent=data.fonts.length+' local Anu fonts'
  for(const [id,name] of Object.entries({apple:'Apple',doe:'DOE Phonetic',modular:'Modular (beta)',roma:'Roma (beta)'})){
@@ -31,6 +30,10 @@ const resources = fetch('/legacy').then(r=>r.json()).then(data=>{
  for(const id of Object.keys(anu.keys).filter(k=>k.includes('_')).sort()){
   $('keys').append(new Option('Anu 6 · '+id.replace('_',' ')+' (beta)','anu-'+id))
  }
+ if(anu.keys.apple&&$('keys').value==='system'&&!document.querySelector('#sheet .selected .body')){
+  $('keys').value='anu-apple'
+ }
+ syncAnuFont()
 }).catch(()=>note('Anu resources unavailable'))
 const legacyMode=()=>$('keys').value.startsWith('anu-')
 function textStyle(node,run,ratio=1){

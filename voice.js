@@ -1,9 +1,47 @@
 'use strict'
+// Interpret complete spoken tokens, never substrings of ordinary Telugu words.
+const spokenMarks=new Map([
+ ['కొత్త లైన్','\n'],['కొత్త లైను','\n'],['న్యూ లైన్','\n'],['new line','\n'],
+ ['కొత్త పేరా','\n\n'],['కొత్త పేర','\n\n'],['new paragraph','\n\n'],
+ ['కామా',','],['కామ',','],['comma',','],['ఫుల్ స్టాప్','.'],['ఫుల్ స్టాపు','.'],
+ ['ఫుల్స్టాప్','.'],['పుల్స్టాప్','.'],['పుల్ స్టాప్','.'],['ఫుల్స్టాపు','.'],['full stop','.'],
+ ['రెండు చుక్కలు',':'],['2 చుక్కలు',':'],['colon',':'],
+ ['ప్రశ్నార్థకం','?'],['ప్రశ్నార్ధకం','?'],['question mark','?'],
+ ['బ్రాకెట్ ఓపెన్','('],['బ్రాకెట్ క్లోజ్',')'],['bracket open','('],['bracket close',')'],
+ ['స్లాష్','/'],['స్లాష్ డాష్','/-'],['డాష్','-'],['slash','/'],['dash','-'],['ట్యాబ్','\t']
+])
+function formatSpeech(raw){
+ const tokens=raw.normalize('NFC').replace(/[\u200c\u200d]/g,'').trim().split(/\s+/)
+ const clean=i=>(tokens[i]||'').replace(/[.,?!:]+$/,'').toLowerCase()
+ let out=''
+ for(let i=0;i<tokens.length;i++){
+  const pair=clean(i)+' '+clean(i+1)
+  let mark=spokenMarks.get(pair)
+  if(mark)i++
+  else mark=spokenMarks.get(clean(i))
+  if(mark){
+   if(mark!=='('&&!/\s/.test(mark))out=out.replace(/[.,?!:]+$/,'')
+   if(mark==='('&&out&&!/[\s(]$/.test(out))out+=' '
+   out+=mark
+  }else{
+   if(out&&!/[\s(/-]$/.test(out))out+=' '
+   out+=tokens[i]
+  }
+ }
+ // Only an explicit separator joins numbers. Never invent a missing survey suffix.
+ return out.replace(/(\d[\d,]*) +బై +(?=\d)/g,(_,n)=>n.replaceAll(',','')+'/')
+  .replace(/(\d+\/\d+) *(ఏ|బి|బీ)(?=$|[\s.,?!:])/g,(_,n,c)=>n+(c==='ఏ'?'A':'B'))
+}
+
 // Keep tentative speech off the document, undo stack, clipboard and print output.
 const aksharaVoice=(()=>{
  const button=$('dictate')
  if(!window.aksharaDesktop)return
  button.hidden=false
+ const commands=$('voiceCommands')
+ $('commandPanel').hidden=false
+ try{commands.checked=localStorage.getItem('voiceCommands')!=='off'}catch{}
+ commands.onchange=()=>{try{localStorage.setItem('voiceCommands',commands.checked?'on':'off')}catch{}}
  let live=null
  function status(label,detail=label){
   button.textContent=label
@@ -26,6 +64,7 @@ const aksharaVoice=(()=>{
  function end(v,reason){
   if(live!==v)return
   live=null
+  commands.disabled=false
   clearPreview(v)
   release(v)
   status('Voice · F8',reason)
@@ -42,30 +81,38 @@ const aksharaVoice=(()=>{
  }
  function encode(v,text){
   const s=v.s
-  const prefix=s.start&&!/\s/.test(s.f.text[s.start-1])&&!/^[.,?!]/.test(text)?' ':''
-  const suffix=s.end<s.f.text.length&&!/[\s.,?!\uf02c\uf02e\uf03f\uf021]/.test(s.f.text[s.end])?' ':''
+  if(v.commands)text=formatSpeech(text)
+  const prefix=s.start&&!/[\s(/\-\uf028\uf02f\uf02d]/.test(s.f.text[s.start-1])&&!/^[\s.,?!:)/-]/.test(text)?' ':''
+  const suffix=s.end<s.f.text.length&&!/[\s.,?!:)\uf02c\uf02e\uf03f\uf021\uf03a\uf029]/.test(s.f.text[s.end])&&!/[\s(/-]$/.test(text)?' ':''
   const phrase=prefix+text+suffix
-  if(!v.legacy)return phrase
+  const style={...s.style,keyboard:v.keyboard}
+  if(!v.legacy)return [{...style,text:phrase}]
+  // Anu's Latin slots contain Telugu glyphs. Isolate real Latin identifiers
+  // in their own editable PMD runs and retain the chosen face for Telugu.
   return phrase.normalize('NFC').replace(/[\u200c\u200d]/g,'').replace(/[౦-౯]/g,c=>String(c.charCodeAt(0)-0xc66))
-   .split(/([\u0c00-\u0c7f]+)/).map((s,i)=>{
-    if(i%2)return PM.anuTelugu(s)
-    if(/[^ \x21-\x7e]|[a-z]/i.test(s))throw Error('Unsupported Anu characters')
-    return s.replace(/[!-~]/g,c=>String.fromCharCode(0xf000+c.charCodeAt(0)))
-   }).join('')
+   .split(/([a-zA-Z]+)/).filter(Boolean).map(chunk=>{
+    if(/^[a-zA-Z]/.test(chunk))return {...style,font:'Arial',keyboard:'system',text:chunk}
+    const value=chunk.split(/([\u0c00-\u0c7f]+)/).map((part,i)=>{
+     if(i%2)return PM.anuTelugu(part)
+     if(/[^ \n\t\x21-\x7e]/.test(part))throw Error('Unsupported Anu characters')
+     return part.replace(/[!-~]/g,c=>String.fromCharCode(0xf000+c.charCodeAt(0)))
+    }).join('')
+    return {...style,text:value}
+   })
  }
  function display(v,text,final){
   if(!stable(v))return end(v,'Dictation stopped because the insertion point changed')
   clearPreview(v)
   if(!text)return
-  let value
-  try{value=encode(v,text)}catch{
+  let parts
+  try{parts=encode(v,text)}catch{
    if(final)fail(v,Error('This phrase could not be encoded in '+v.s.style.font+'. Copy the transcript to correct it:\n\n'+text))
    return
   }
-  const s=v.s
+  const s=v.s,value=parts.map(r=>r.text).join('')
   if(!final){
    const f={...s.f}
-   putRuns(f,[...sliceRuns(s.f,0,s.start),{...s.style,text:value,color:'#156495'},...sliceRuns(s.f,s.end,s.f.text.length)])
+   putRuns(f,[...sliceRuns(s.f,0,s.start),...parts.map(r=>({...r,color:'#156495'})),...sliceRuns(s.f,s.end,s.f.text.length)])
    const ghost=v.ghost=s.body.cloneNode(false)
    ghost.removeAttribute('contenteditable')
    ghost.classList.add('voicePreview')
@@ -78,7 +125,7 @@ const aksharaVoice=(()=>{
   }
   s.body.combo=null;s.body.pending=''
   lastEdit=0
-  insert(s,value)
+  insert(s,value,0,parts)
   lastEdit=0
   v.s=selectionState
   v.prior=v.s.f.text
@@ -163,7 +210,8 @@ const aksharaVoice=(()=>{
   const s=capture(body),keyboard=$('keys').value,legacy=anu.fonts.has(s.style.font)
   if(legacy&&!['anu-apple','anu-doe','anu-modular','anu-roma'].includes(keyboard))
    return note('Choose a Telugu Anu keyboard and font first')
-  const v=live={s,owner:doc,keyboard,legacy,prior:s.f.text,queue:[],audio:new Float32Array(16000*19),n:0,id:0,voiced:0,last:0,silence:0,busy:true}
+  commands.disabled=true
+  const v=live={s,commands:commands.checked,owner:doc,keyboard,legacy,prior:s.f.text,queue:[],audio:new Float32Array(16000*19),n:0,id:0,voiced:0,last:0,silence:0,busy:true}
   status('Starting…','Allow microphone access for offline dictation')
   try{
    v.ctx=new AudioContext({sampleRate:16000})

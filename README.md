@@ -12,6 +12,21 @@ Choose a Telugu Anu 6 keyboard and typeface, click inside a text frame and press
 
 Koyal Telugu FP32 runs locally in memory. Akshara does not upload or save microphone audio. Recognition, punctuation and numbers can be inaccurate. Check the result before printing. For native PMD text, use a Telugu Anu face such as AnupamaThin. PageMaker needs the matching Windows font. Akshara's private fonts are available only inside Akshara.
 
+### Spoken commands in 0.8.4
+
+Anu 6 Apple and AnupamaThin are selected on a fresh launch with the bundled fonts. In the desktop Script manager, **Spoken commands** starts enabled. Clear it before F8 for literal dictation. Your preference stays on this device.
+
+| Say | Result |
+| --- | --- |
+| కొత్త లైన్, కొత్త పేరా | Line break, blank line |
+| కామా, ఫుల్ స్టాప్, రెండు చుక్కలు, ప్రశ్నార్థకం | Comma, period, colon, question mark |
+| బ్రాకెట్ ఓపెన్, బ్రాకెట్ క్లోజ్ | Opening and closing parentheses |
+| స్లాష్, డాష్, ట్యాబ్ | Slash, hyphen, tab |
+
+Say multiword commands together. Dictation interprets each finalized phrase separately. With commands enabled, 5,789 బై 2026 becomes 5789/2026 and 12/2 బి becomes 12/2B. Latin letters in Anu text use separate Arial runs. Check names, numbers and suffixes against your source before saving. An omitted suffix cannot be inferred. Spoken commands can also match ordinary words.
+
+Use **Type → Fix Telugu ర ఒత్తు** or **Type → Fix Telugu క్ష** on selected text to update older Anu forms. With a collapsed caret the command applies to the whole frame. Use Ctrl+Z to undo.
+
 ### Voice build resources
 
 Place these files in the ignored voice/ directory at the project root. The installer copies them beside the executable under voice/. Run voice-assets.ps1 to verify the pinned SHA-256 hashes.
