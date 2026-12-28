@@ -23,6 +23,7 @@ with sync_playwright() as pw:
         tab.locator('#pages button').nth(8).wait_for()
     kb=tab.keyboard
     tab.click('#fresh')
+    tab.select_option('#keys','system')
     tab.click('#addText')
     kb.type('Hello World')
     kb.press('Home')

@@ -106,7 +106,7 @@ function characterDialog(){
 function separateCopy(f){
  const copy=structuredClone(f)
  delete copy.linkName;delete copy.linkSize;delete copy.linkWidth;delete copy.linkHeight
- delete copy.pictureId;delete copy.tableSource;delete copy.sourceSlot;delete copy.imported;delete copy.cell;delete copy.fitRatio
+ delete copy.pictureId;delete copy.tableSource;delete copy.sourceSlot;delete copy.imported;delete copy.cell;delete copy.fitRatio;delete copy.nativeDepth
  delete copy.pasteboard;delete copy.chain;delete copy.order;delete copy.autoflow
  return copy
 }
@@ -233,6 +233,8 @@ $('linkFrame').onclick=()=>textFlowDialog()
 let sourcePMD
 function comparable(publication,normalizeAlignment=false){
  const copy=structuredClone(publication)
+ // The file name belongs to the destination, not the PMD page records.
+ delete copy.name
  for(const p of copy.pages)for(const f of p.frames){
   if(f.kind!=='text')continue
   // Fitting is calculated by the renderer and can change after any edit.
@@ -265,10 +267,17 @@ function pmdByte(c){
  return winByte.get(c)
 }
 async function checkedPMD(strict=!!sourcePMD&&doc.pages.some(p=>p.art)){
- if(sourcePMD?.native&&JSON.stringify(doc)===JSON.stringify(sourcePMD.expanded))
+ return encodePublication(doc,sourcePMD,strict)
+}
+async function encodePublication(doc,sourcePMD,strict){
+ if(sourcePMD?.native&&JSON.stringify(doc)===JSON.stringify({...sourcePMD.expanded,name:doc.name}))
   return new Uint8Array(await sourcePMD.native.arrayBuffer())
  const layout=structuredClone(doc)
- for(const p of layout.pages)for(const f of p.frames)if(f.crop)await PM.expandCrop(f)
+ for(const p of layout.pages)for(const f of p.frames){
+  if(f.crop)await PM.expandCrop(f)
+  if(f.kind==='text'&&/[!-@\[-\x60{-~]/.test(f.text)&&runsOf(f).some(r=>anu.fonts.has(r.font)&&/[!-@\[-\x60{-~]/.test(r.text)))
+   putRuns(f,runsOf(f).map(r=>anu.fonts.has(r.font)?{...r,text:r.text.replace(/[!-@\[-\x60{-~]/g,c=>String.fromCharCode(0xf000+c.charCodeAt(0)))}:r))
+ }
  const plain=structuredClone(layout)
  for(const p of plain.pages)for(const f of p.frames){
   delete f.chain;delete f.order;delete f.autoflow;delete f.group;delete f.innerGroups
@@ -445,7 +454,10 @@ async function reviseExisting(file,original,wanted){
    (f.text.length===to?.length&&runsOf(prior).some((r,n)=>r.text.length!==currentRuns[n]?.text.length))
   const paragraphEdit=f.text.includes('\n')||to?.includes('\n')
   const alignmentEdited=paragraphAlignments(f).join()!==paragraphAlignments(after).join()
+  // A byte insertion exactly between runs may belong to either side.
+  // Preserve the user's actual run boundaries instead of guessing from length.
   const rebuild=indents.some(k=>(f[k]||0)!==(after[k]||0))||runsChanged||
+    (currentRuns.length>1&&f.text.length!==to?.length)||
     (paragraphEdit&&JSON.stringify(breaks(f.text))!==JSON.stringify(breaks(to||'')))||
     (alignmentEdited&&f.text!==to)
   if(f.tableSource&&f.text!==to){
@@ -511,7 +523,7 @@ async function reviseExisting(file,original,wanted){
  }
  const bytes=new Uint8Array(await file.arrayBuffer())
  if(!changes.length)return bytes
- if(alignment||changes.some(c=>c.geometry||c.before.length!==c.to.length||c.before.length<4)){
+ if(changes.length>24||alignment||changes.some(c=>c.geometry||c.before.length!==c.to.length||c.before.length<4)){
   const result=PM.revise(bytes,changes)
   const check=await readPublication(new File([result],wanted.name+'.pmd'))
   // The importer estimates margins from the first wide frame. A movement
@@ -533,7 +545,6 @@ async function reviseExisting(file,original,wanted){
   if(comparable(check.next,alignment)!==comparable(wanted,alignment))throw Error('The revised PMD did not pass verification. The file was left unchanged.')
   return result
  }
- if(changes.length>24)throw Error('Edit at most 24 imported frames at a time.')
  const expected=structuredClone(original)
  for(const {before,to,f} of changes){
   const pattern=Uint8Array.from(before,pmdByte),replacement=Uint8Array.from(to,pmdByte)
@@ -589,6 +600,7 @@ async function savePmdCopy(asNew=true){
   let name=doc.name+'.pmd',next=target
   if(window.aksharaDesktop){
    const headers=asNew||target==null?{}:{'X-Destination':String(target)}
+   if(sourcePMD?.newCopy)headers['X-New-Copy']='1'
    const response=await fetch('/save-pmd',{method:'POST',headers,body:bytes})
    if(response.status===204)return note('Save canceled')
    if(!response.ok)throw Error(await response.text())
@@ -601,6 +613,7 @@ async function savePmdCopy(asNew=true){
   }
   if(owner===doc){
    destination=next;lastSaved=JSON.parse(copy);savedOwner=owner
+   if(sourcePMD&&next!=null)delete sourcePMD.newCopy
    if(copy===JSON.stringify(doc)){
     doc.name=lastSaved.name=name.replace(/\.pmd$/i,'')
     if(sourcePMD)sourcePMD.original.name=doc.name

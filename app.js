@@ -511,7 +511,7 @@ async function readPublication(file){
  const fitted=await fitStories(next,repaired||adapted||!/\.akshara$/i.test(file.name))
  return {next,fitted}
 }
-async function openPublication(file,token=null,expand=true){
+async function decodePublication(file,token=null,expand=true){
  // A Windows overwrite invalidates disk-backed File objects in every open tab.
  if(/\.pmd$/i.test(file.name)){
   if(file.size>128*1024*1024)throw Error('PMD files must be 128 MB or smaller')
@@ -545,7 +545,7 @@ async function openPublication(file,token=null,expand=true){
  if(/\.pmd$/i.test(file.name))for(const p of next.pages){
   p.frames.forEach((f,j)=>{if(!f.pasteboard)f.sourceSlot=j})
  }
- const origin=/\.pmd$/i.test(file.name)?{file,original:structuredClone(next)}:null
+ const origin=/\.pmd$/i.test(file.name)?{file,original:structuredClone(next),native:openedFile}:null
  if(split){
   for(const {i,frame} of split.drawings)next.pages[i].frames.push(frame)
   origin.pictures=split.pictures
@@ -553,10 +553,15 @@ async function openPublication(file,token=null,expand=true){
   origin.snapshot=structuredClone(next)
  }
  if(structure){
-  try{structure.apply(next)}catch{return openPublication(openedFile,token,false)}
-  origin.hidden=structure.hidden;origin.native=openedFile;origin.expanded=structuredClone(next)
+  try{structure.apply(next)}catch{return decodePublication(openedFile,token,false)}
+  origin.hidden=structure.hidden
  }
  await resolveLinkedPictures(origin,next,token)
+ if(origin)origin.expanded=structuredClone(next)
+ return {next,origin,openedFile,fitted}
+}
+async function openPublication(file,token=null,expand=true){
+ const {next,origin,openedFile,fitted}=await decodePublication(file,token,expand)
  newTab(next,true);sourcePMD=origin;destination=token;openedFile.nativeToken=token
  rememberFile(openedFile);lastSaved=structuredClone(next);savedOwner=doc
  dirty=false;paintTabs()

@@ -90,7 +90,8 @@ fn choose_publication(app: &Desktop) -> Result<Reply> {
     open_publication(app,&PathBuf::from(OsString::from_wide(&buf[..end])))
 }
 
-fn save(app: &Desktop, bytes: &[u8], token: Option<usize>) -> Result<Reply> {
+fn save(app: &Desktop, bytes: &[u8], token: Option<usize>, new_copy: bool) -> Result<Reply> {
+    ensure!(!new_copy || token.is_none(), "Choose a new file for the working copy");
     ensure!(bytes.starts_with(&[208,207,17,224,161,177,26,225]), "Expected a PageMaker compound file");
     let mut destinations = app.destinations.lock().map_err(|_| anyhow::anyhow!("Save unavailable"))?;
     // An opaque index can only refer to a path chosen in the native dialog.
@@ -124,11 +125,24 @@ fn save(app: &Desktop, bytes: &[u8], token: Option<usize>) -> Result<Reply> {
     }
     let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
     let path = PathBuf::from(OsString::from_wide(&buf[..end]));
-    let mut result = write_publication(path.clone(), bytes, extension)?;
+    let mut result = if new_copy {
+        write_copy(&path, bytes)?
+    } else {
+        write_publication(path.clone(), bytes, extension)?
+    };
     result.headers_mut().insert("X-Destination", destinations.len().to_string().parse()?);
     let modified = fs::metadata(&path)?.modified()?;
     destinations.push((path,modified));
     Ok(result)
+}
+
+fn write_copy(path: &std::path::Path, bytes: &[u8]) -> Result<Reply> {
+    ensure!(path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pmd")), "Save with the .pmd extension");
+    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().context("Missing folder")?)?;
+    tmp.write_all(bytes)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist_noclobber(path).context("Cannot create working copy. Choose an unused file name in a writable folder.")?;
+    Ok(response(200, "text/plain; charset=utf-8", path.file_name().unwrap().to_string_lossy().as_bytes().to_vec()))
 }
 
 fn write_publication(path: PathBuf, bytes: &[u8], extension: &str) -> Result<Reply> {
@@ -174,6 +188,10 @@ fn save_and_replace_pmd() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let path = tmp.path().join("Publication.PMD");
     let data = include_bytes!("../sample.pmd");
+    let copy = tmp.path().join("Working.PMD");
+    write_copy(&copy, data)?;
+    assert!(write_copy(&copy, b"must not replace").is_err());
+    assert_eq!(fs::read(&copy)?, data);
     let saved = write_publication(path.clone(), data, "pmd")?;
     assert_eq!(saved.body(), b"Publication.PMD");
     assert_eq!(fs::read(&path)?, data);
@@ -319,7 +337,7 @@ impl Desktop {
             ),
             ("POST", "/save-pmd") => {
                 let token = req.headers().get("X-Destination").map(|v| v.to_str()?.parse::<usize>().map_err(anyhow::Error::from)).transpose()?;
-                return save(self, req.body(), token)
+                return save(self, req.body(), token, req.headers().contains_key("X-New-Copy"))
             }
             _ => return Ok(response(404, "text/plain", vec![])),
         };

@@ -186,6 +186,19 @@ backgrounds and use a paper size that fits the extra 30 pt on every side for
 registration and crop marks. Turn marks off for trim-size sheets. These are
 knockout plates. There is no trapping, halftone screening or PDF/X certification.
 
+## Reuse an existing PMD
+
+1. Open the old publication and choose **File → New from Current PMD**. The new tab starts from the current layout, including any unsaved edits. The original stays in its own tab.
+2. Use **Ctrl+F** to find text and **Ctrl+H** to replace exact matches. Telugu Unicode search terms and digits can match corresponding Anu glyphs. Older alternate spellings and glyph sequences may need manual editing. Replace All also searches the shared pasteboard. Review the changes and use Ctrl+Z to undo.
+3. On Windows, the first save of this working copy requires an unused PMD filename. Later Ctrl+S saves update the copy. Ordinary Ctrl+S in the original tab still updates the original.
+4. Close the copy and check it in PageMaker on a computer with the matching fonts. Keep the original archive separate.
+
+### Check a folder offline
+
+Choose **Utilities → Check PMD Folder** and select a trusted folder. Start with a small batch. The check includes subfolders and never writes to the publications. It makes a test change in memory to an independent story or drawing when available, then compares the reopened page sizes, frame counts, text, bounds, rotations and presence of groups, chains and masks. It does not launch Adobe, compare pixels, resolve external graphics or verify every possible edit.
+
+**Reopened** means the indicated probe passed. **Opened only** means there was no suitable independent test object. Check warnings for possible empty pages, background artwork and linked pictures. The report includes relative filenames. Copy it before closing the dialog to keep it locally.
+
 ## Save as PMD
 On Windows, Ctrl+S updates the opened PMD. A new document needs a location
 on first save. Ctrl+Shift+S chooses another file. A changed file keeps its
@@ -210,16 +223,17 @@ PMD coordinates are quantized to 1/20 point and angles to 1/1000 degree.
 
 Independent imported text boxes support combined changes to text, hard
 returns, per-paragraph alignment, indents, character styling and rotation
-when the existing font and ink tables can represent the changes. Akshara
+in supported native story layouts. Akshara can extend font and RGB ink
+tables while retaining existing indices. Akshara
 writes both paragraph alignment and cached line positions. Line lengths
 depend on local font metrics and may change after PageMaker recomposes text.
 
 On existing pages, add text, lines, rectangles, ellipses or polygons. Akshara
 checks added drawings, text, formatting and placement before writing. Matching
-native drawings at the end of a page's object list reopen with editable
-handles. Other artwork stays in the background. Empty picture frames save
-as outlines. An outlined text frame may reopen as separate text and border.
-Filled text backgrounds, placed images on imported pages and some layered
+native drawings can reopen with editable handles even between stories.
+Other artwork stays in the background. Supported empty picture frames
+retain their frame markers. An outlined text frame may reopen as separate text and border.
+Filled text backgrounds, some placed images on imported pages and some layered
 or wrapped drawings may still prevent saving.
 Adding pages, deleting imported frames or editing linked stories may still
 prevent saving. Keep a copy before switching between editors.

@@ -52,7 +52,8 @@ fn local_documents() {
             .iter()
             .flat_map(|p| p["frames"].as_array().unwrap())
             .collect::<Vec<_>>();
-        assert_eq!(frames.len(), if pages.len()==17 {61} else {139});
+        // The working 41-page fixture gained two more stories after Adobe edits.
+        assert_eq!(frames.len(), if pages.len()==17 {61} else {141});
         assert!(frames.iter().any(|f| f["text"]
             .as_str()
             .unwrap()

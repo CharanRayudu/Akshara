@@ -27,6 +27,7 @@ with sync_playwright() as pw:
             ev("newTab({name:'Drawing',pages:[blank()]})")
         ev("""()=>{
  const p=doc.pages.at(-1)
+ window.priorGraphics=p.frames.filter(f=>f.kind!=='text').length
  const f={...frame('text',70,95,460,60,'',22,'#000000'),font:'Arial',angle:2}
  putRuns(f,[['(A+B)'],['2','super'],['   H'],['2','sub'],['O   12'],['th','super'],['   5 '],['1','super'],['/'],['2','sub']].map(([text,script])=>({...styleOf(f),text,script})))
  p.frames.push(f)
@@ -62,12 +63,12 @@ with sync_playwright() as pw:
         assert ev("""async()=>{
             const n=doc.pages.length
             for(let i=0;i<2;i++){
-                const p=doc.pages.at(-1),items=p.frames.filter(f=>f.kind!=='text')
+                const p=doc.pages.at(-1),items=p.frames.filter(f=>f.kind!=='text').slice(priorGraphics)
                 if(items.length!==12)throw Error('Drawing count '+items.length)
                 items[1].x+=4;items[4].angle+=3
                 const b=await checkedPMD(true)
                 await openPublication(new File([b],'repeat.pmd'))
-                const last=doc.pages.at(-1),shapes=last.frames.filter(f=>f.kind!=='text')
+                const last=doc.pages.at(-1),shapes=last.frames.filter(f=>f.kind!=='text').slice(priorGraphics)
                 if(doc.pages.length!==n||shapes.length!==12||
                    shapes.slice(-3).some((f,i)=>f.kind!=='image'||f.shape!==['box','circle','polygon'][i]||(f.angle||0)!==i*3)||shapes[1].strokeType!=='dash'||shapes[2].strokeType!=='dot'||
                    Math.abs(shapes[1].x-items[1].x)>.1||shapes[4].angle!==items[4].angle||

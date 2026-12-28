@@ -122,6 +122,7 @@ function arrange(action){
   const rest=frames.filter(x=>!items.includes(x))
   const at=action==='front'?rest.length:action==='back'?0:action==='up'?Math.min(rest.length,frames.indexOf(items.at(-1))-items.length+2):Math.max(0,frames.indexOf(items[0])-1)
   if(action==='front'||action==='back')for(const item of items){
+   delete item.nativeDepth
    if(action==='back'&&item.kind!=='text')item.behindText=true
    else delete item.behindText
   }

@@ -598,7 +598,7 @@ const PM = (()=>{
    const {outline}=f.mask
    check(!outline.radius,'Rounded mask')
    const pic={...f};delete pic.mask
-   return [pic,{...outline,maskOutline:true,behindText:f.behindText,
+   return [pic,{...outline,maskOutline:true,behindText:f.behindText,nativeDepth:f.nativeDepth,
     ...maskBounds(f)}]
   }
   const empty=f.kind==='image'&&!f.src,story=f.kind==='text'
@@ -835,6 +835,7 @@ const PM = (()=>{
    // working stream, retaining every unrecognized record in its original order.
    const first=requested?list.length-requested.filter(a=>a.i===i).length:0
    let n=0,behind=list.some(r=>r[0]===1)
+   const firstDrawing=drawings.length
    const targets=new Set(list.filter(r=>r[0]===6&&l(r,226)).map(r=>l(r,226)))
    const paired=new Set()
    for(const [j,row] of list.entries()){
@@ -857,10 +858,15 @@ const PM = (()=>{
     }
     if(frame){
      if(!requested&&behind)frame.behindText=true
+     if(!requested)frame.nativeDepth=n
      drawings.push({i,frame})
     }
     else list[n++].set(row)
    }
+   // Keep interleaved map labels and artwork in their native stacking order.
+   // Trailing drawings already append naturally, including in new documents.
+   for(let k=firstDrawing;k<drawings.length;k++)
+    if(drawings[k].frame.nativeDepth===n)delete drawings[k].frame.nativeDepth
    if(n!==list.length)for(const leaf of leaves){
     const keep=Math.min(n,u(data,leaf+2))
     w(data,leaf+2,keep);n-=keep
@@ -895,7 +901,8 @@ const PM = (()=>{
  // Appended vectors are checked at the end of each contiguous directory.
  // Restore the underlay before wrapping the native group markers.
  function restoreUnderlays(bytes,drawings){
-  if(!drawings.some(a=>a.frame.behindText))return bytes
+  const positioned=a=>a.frame.behindText||a.frame.nativeDepth!=null
+  if(!drawings.some(positioned))return bytes
   const data=stream(bytes),table=records(data),sheet=table[1]
   const slots=[]
   function collect(at){
@@ -909,16 +916,18 @@ const PM = (()=>{
    return Array.from({length:u(data,at+2)},(_,j)=>u(data,l(data,at+4)+472*j+2))
   }
   collect(sheet)
-  for(const i of new Set(drawings.filter(a=>a.frame.behindText).map(a=>a.i))){
+  for(const i of new Set(drawings.filter(positioned).map(a=>a.i))){
    const at=table[slots[i]],n=u(data,at+2),off=l(data,at+4)
    const added=drawings.filter(a=>a.i===i)
    check(data[at+1]===25&&added.length<=n,'Missing underlay records')
-   const front=[],back=[]
-   for(let j=0;j<n;j++){
-    const dest=added[j-(n-added.length)]?.frame.behindText?back:front
-    dest.push(data.slice(off+258*j,off+258*(j+1)))
+   const kept=n-added.length,buckets=Array.from({length:kept+1},()=>[])
+   const row=j=>data.slice(off+258*j,off+258*(j+1))
+   for(const [j,{frame}] of added.entries()){
+    const depth=frame.nativeDepth??(frame.behindText?0:kept)
+    check(Number.isInteger(depth)&&depth>=0,'Invalid drawing depth')
+    buckets[Math.min(depth,kept)].push(row(kept+j))
    }
-   data.set(join([...back,...front]),off)
+   data.set(join(buckets.flatMap((items,j)=>j===kept?items:[...items,row(j)])),off)
   }
   return compound(data)
  }
@@ -1018,6 +1027,30 @@ const PM = (()=>{
 
  // Keep native record numbers stable. PageMaker uses a directory of
  // 256-entry leaves for large publications. Each added story needs six slots.
+ function resourcesForStories(fonts,colors){
+  const name=a=>new TextDecoder('windows-1252').decode(a.subarray(0,64)).split('\0')[0]
+  const fontCount=fonts.length,colorCount=colors.length
+  function font(s){
+   const found=fonts.findIndex(a=>name(a)===s)
+   if(found>=0)return found
+   check(s&&s.length<64&&!s.includes('\0')&&fonts.length&&fonts.length<65535,'Unsupported added font')
+   const a=fonts[0].slice();a.fill(0,0,64);a.set(raw(s));return fonts.push(a)-1
+  }
+  function color(s){
+   s=ink(s)
+   const found=colors.findIndex(a=>name(a)===s||s==='#000000'&&name(a)==='Black'||s==='#ffffff'&&name(a)==='Paper')
+   if(found>=0)return found
+   check(colors.length<255,'Too many colors')
+   const a=new Uint8Array(210);a.set(raw(s));a[34]=24;a[36]=2
+   a.set(s.slice(1).match(/../g).map(v=>parseInt(v,16)),38)
+   return colors.push(a)-1
+  }
+  function commit(put){
+   if(fontCount!==fonts.length)put(3,19,fonts.length,join(fonts))
+   if(colorCount!==colors.length)put(8,21,colors.length,join(colors))
+  }
+  return {font,color,commit}
+ }
  function appendFrames(bytes,publication, additions,edit){
   const base=stream(bytes),table=records(base).map(at=>base.slice(at,at+16))
   function rows(id,type,size){
@@ -1046,25 +1079,7 @@ const PM = (()=>{
    const r=new Uint8Array(16)
    r[1]=r[11]=type;r[10]=1;w(r,2,count);w(r,8,65535);d(r,4,store(data));table[id]=r
   }
-  const name=a=>new TextDecoder('windows-1252').decode(a.subarray(0,a.indexOf(0)))
-  const fontCount=fonts.length,colorCount=colors.length
-  function font(s){
-   const found=fonts.findIndex(a=>name(a)===s)
-   if(found>=0)return found
-   check(s&&s.length<64&&fonts.length,'Unsupported added font')
-   const a=fonts[0].slice();a.fill(0,0,64);a.set(raw(s));return fonts.push(a)-1
-  }
-  function color(s){
-   s=ink(s)
-   if(s==='#000000'&&name(colors[3])==='Black')return 3
-   if(s==='#ffffff'&&name(colors[2])==='Paper')return 2
-   const found=colors.findIndex(a=>name(a)===s)
-   if(found>=0)return found
-   check(colors.length<255,'Too many colors')
-   const a=new Uint8Array(210);a.set(raw(s));a[34]=24;a[36]=2
-   a.set(s.slice(1).match(/../g).map(v=>parseInt(v,16)),38)
-   return colors.push(a)-1
-  }
+  const {font,color,commit}=resourcesForStories(fonts,colors)
   const allocate=recordIds(base,table)
   const slot=table.findIndex(r=>r[1]===40||r[1]===1&&r[11]===40)
   const transforms=slot<0?[]:rows(slot,40,26),previous=transforms.length
@@ -1099,8 +1114,7 @@ const PM = (()=>{
   }
   for(const [id,shapes] of groups)put(id,25,shapes.length,join(shapes))
   put(2,26,blocks.length,join(blocks))
-  if(fontCount!==fonts.length)put(3,19,fonts.length,join(fonts))
-  if(colorCount!==colors.length)put(8,21,colors.length,join(colors))
+  commit(put)
   while(table.length%32)table.push(new Uint8Array(16))
   let root=table
   if(table.length>256){
@@ -1421,6 +1435,7 @@ const PM = (()=>{
   // Match against the unedited stream, including when a text patch and a
   // geometry update refer to the same original frame.
   const initial=base.slice(),allocate=recordIds(base,table)
+  let resources
   // Repeated labels can live in identical boxes on different pages. Match
   // the native page first, then compare the original (possibly tilted) bounds.
   const pages=entries(5,472)
@@ -1536,18 +1551,10 @@ const PM = (()=>{
      return Array.from({length:u(r,2)},(_,k)=>initial.subarray(at+k*size,at+(k+1)*size))
     })
     check(old[0].length===1&&u(old[0][0],0)===before.length,'Partial frame or overflow story')
-    const fonts=entries(19,94),colors=entries(21,210)
-    const name=at=>new TextDecoder('windows-1252').decode(initial.subarray(at,at+64)).split('\0')[0]
-    const font=s=>{
-     const n=fonts.findIndex(at=>name(at)===s)
-     check(n>=0,'Typeface '+s+' is missing from this publication')
-     return n
-    }
-    const color=s=>{
-     const n=colors.findIndex(at=>name(at)===s||s==='#000000'&&name(at)==='Black'||s==='#ffffff'&&name(at)==='Paper')
-     check(n>=0,'The chosen ink is missing from this publication')
-     return n
-    }
+    // Keep all old resource indices stable, even across several edited stories.
+    resources??=resourcesForStories(entries(19,94).map(a=>initial.slice(a,a+94)),
+     entries(21,210).map(a=>initial.slice(a,a+210)))
+    const {font,color}=resources
     // Match unchanged prefixes and suffixes to their original style bytes.
     let prefix=0,suffix=0
     while(prefix<Math.min(before.length,frame.text.length)&&before[prefix]===frame.text[prefix])prefix++
@@ -1621,6 +1628,12 @@ const PM = (()=>{
     }
     continue
    }
+   // An equal-length correction needs no run resizing or line reflow.
+   // Address its story directly instead of searching the whole compound file.
+   if(!diff){
+    put(id,13,replacement.length,replacement)
+    continue
+   }
    let head=0,tail=0
    while(head<Math.min(pattern.length,replacement.length)&&pattern[head]===replacement[head])head++
    while(tail<Math.min(pattern.length,replacement.length)-head&&pattern[pattern.length-1-tail]===replacement[replacement.length-1-tail])tail++
@@ -1672,6 +1685,24 @@ const PM = (()=>{
     base.fill(0,start+count*size,start+n*size)
    }
   }
+  resources?.commit((slot,type,count,data)=>{
+   const r=table[slot]
+   check(r&&table.filter(a=>a[1]===type||a[1]===1&&a[11]===type).length===1,'Ambiguous resource directory')
+   if(r[1]===type)return put(slot,type,count,data)
+   // Preserve segmented PageMaker font/ink tables. Only extend the last leaf.
+   const size=type===19?94:210,n=u(r,2),start=l(r,4)
+   check(r[1]===1&&n&&start+10*n<=initial.length,'Invalid resource directory')
+   let prior=0
+   for(let j=0;j<n;j++){
+    const at=start+10*j
+    check(initial[at+1]===type,'Mixed resource records')
+    if(j<n-1){prior+=u(initial,at+2);continue}
+    check(count>prior+u(initial,at+2)&&count<=65535,'Invalid resource count')
+    w(base,at+2,count-prior);d(base,at+4,next)
+    const part=new Uint8Array(pad((count-prior)*size,64))
+    part.set(data.subarray(prior*size));extra.push(part);next+=part.length
+   }
+  })
   if(transformsChanged){
    const slot=table.findIndex(r=>r[1]===40)
    check(slot>=0&&table.filter(r=>r[1]===40).length===1,'Unsupported transform directory')

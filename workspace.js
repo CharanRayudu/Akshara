@@ -356,7 +356,7 @@ function configureMenus(m){
  const fonts=()=>Array.from(new Set([...Array.from($('fonts').options,o=>o.value),...anu.fonts.keys()])).map(f=>[f,()=>formatText('font',f)])
  const pdf=['Export PDF via Print…','printDoc'],html=['Export HTML…',exportHTML]
  m.File=[...old.File.slice(0,2),branch('Recent Publications',()=>recent.length?recent.map(f=>[f.name,()=>f.nativeToken!=null?openNative("/recent-pmd",{headers:{"X-Destination":f.nativeToken}}):openPublication(f).catch(e=>alert(e.message))]):[['Open…','openFile']]),
- ['Close',()=>closeTab(activeTab)],
+ ['New from Current PMD…',newFromCurrentPMD],['Close',()=>closeTab(activeTab)],
  ['Save','save','Ctrl+S'],['Save As…',chooseSaveFormat,'Ctrl+Shift+S'],
  ['Revert',()=>{if(!lastSaved||doc!==savedOwner)return note('Open or save this publication first');if(confirm('Restore the saved publication?'))change(()=>{doc=structuredClone(lastSaved);savedOwner=doc;index=0;sel=-1})}],
  old.File[4],branch('Export',[html,pdf,old.File[7]]),['Links Manager…',pictures],old.File[5],old.File[7],old.File[8],old.File[6]]
@@ -384,7 +384,7 @@ function configureMenus(m){
  ['Link Info…',()=>dialog('Link Info',current()?.linkName||current()?.fileName||'No source filename for this object')],
  ['Non-Printing',()=>modify({nonprinting:!current()?.nonprinting})],['Remove Transformation',()=>modify({angle:0,crop:null,horizontalScale:100})],
  old.Element[8],old.Element[9],...old.Element.slice(14)]
- m.Utilities=[branch('Plug-ins',[['Bullets and Numbering…',listDialog],['Picture Palette…',pictures],html]),...old.Utilities.slice(0,3),
+ m.Utilities=[branch('Plug-ins',[['Bullets and Numbering…',listDialog],['Picture Palette…',pictures],html]),['Check PMD Folder…',checkPMDFolder],...old.Utilities.slice(0,3),
  ['Spelling…',()=>storyEditor(true)],['Index Entry…',()=>{const f=current();if(!f)return note('Choose a frame');const term=prompt('Index term')?.trim();if(term)change(()=>{(f.indexTerms??=[]).push(term)})}],
  ['Show Index…',()=>outline('Index')],['Create Index…',()=>outline('Index')],['Create TOC…',()=>outline('Table of Contents')],['Define Colors…',defineColor],...old.Utilities.slice(3)]
  m.View=[toggle('masters','Display Master Items',render),toggle('nonprinting','Display Non-Printing Items',()=>{sel=-1;render()}),old.View[2],old.View[3],old.View[1],old.View[0],
@@ -567,6 +567,95 @@ function showTab(i){
 function switchTab(i){
  if(i===activeTab)return
  parkTab();showTab(i)
+}
+function newFromCurrentPMD(){
+ if(!sourcePMD||savingPMD)return note('Open a PMD and finish saving before making a copy')
+ document.activeElement.blur()
+ const copy=structuredClone(doc),origin=structuredClone(sourcePMD),at=index
+ for(const [i,p] of doc.pages.entries())for(const [j,f] of p.frames.entries()){
+  const image=linkedOriginals.get(f)
+  if(image)linkedOriginals.set(copy.pages[i].frames[j],image)
+ }
+ copy.name+=' - Copy'
+ origin.newCopy=true
+ newTab(copy)
+ sourcePMD=origin
+ destination=null
+ dirty=true
+ if(at)go(at)
+ paintTabs()
+ note('Working copy · Save to a new PMD file. The source stays open in its own tab.')
+}
+// No tabs, destinations or file writes. Probe the native editing path, not
+// the byte-for-byte shortcut used for a completely unchanged publication.
+async function checkArchiveFile(file){
+ const {next,origin}=await decodePublication(file)
+ const frames=next.pages.flatMap(p=>p.frames)
+ const warnings=[]
+ const empty=next.pages.flatMap((p,i)=>p.emptyImport&&!p.frames.some(f=>!f.pasteboard)?[i+1]:[])
+ if(empty.length)warnings.push('Check empty pages '+empty.join(', '))
+ if(next.pages.some(p=>/<(?:svg:)?(?:polygon|rect|ellipse|path|line|image)\b/.test((p.art||'')+(p.boardArt||''))))
+  warnings.push('Background artwork')
+ if(frames.some(f=>f.linkName))warnings.push('Check external images')
+ const info={pages:next.pages.length,frames:new Set(frames).size,warnings}
+ const story=frames.find(f=>f.kind==='text'&&!f.pasteboard&&!f.cell&&!f.chain&&f.text.trim()&&f.text.length<65532)
+ const drawing=frames.find(f=>['line','box','circle','polygon'].includes(f.kind)&&!f.pasteboard&&!f.group)
+ if(!story&&!drawing)return {...info,result:'Opened only · no independent test frame'}
+ if(story){
+  const runs=structuredClone(runsOf(story)),r=runs[0]
+  r.text+=anu.fonts.has(r.font)?'\uf031':'1'
+  putRuns(story,runs)
+ }
+ if(drawing)drawing.x+=1
+ try{
+  const bytes=await encodePublication(next,origin,true)
+  const {next:round}=await decodePublication(new File([bytes],file.name))
+  if(round.pages.length!==info.pages)throw Error('Page count changed')
+  for(const [i,p] of next.pages.entries()){
+   const q=round.pages[i]
+   if(Math.abs(q.w-p.w)>.1||Math.abs(q.h-p.h)>.1||q.frames.length!==p.frames.length)
+    throw Error('Page '+(i+1)+' dimensions or object count changed')
+   for(const [j,f] of p.frames.entries()){
+    const g=q.frames[j]
+    if(f.kind!==g.kind||f.text!==g.text||!!f.mask!==!!g.mask||!!f.group!==!!g.group||!!f.chain!==!!g.chain||
+      ['x','y','w','h','angle'].some(k=>Math.abs((g[k]||0)-(f[k]||0))>.16))
+     throw Error('Page '+(i+1)+', frame '+(j+1)+' differs after reopening')
+   }
+  }
+  return {...info,result:'Reopened · '+[story&&'text edit',drawing&&'drawing move'].filter(Boolean).join(' + ')}
+ }catch(e){return {...info,result:'Check save · '+e.message}}
+}
+function checkPMDFolder(){
+ dialog('Check PMD folder','Choose a folder of trusted publications. Akshara tests edits in memory, including subfolders. No PMDs are written. Results cover Akshara only. Inspect layout separately in PageMaker.')
+ const root=$('contents'),input=document.createElement('input')
+ input.type='file';input.webkitdirectory=true;input.multiple=true;input.hidden=true
+ const choose=button('Choose folder…',()=>input.click()),status=el('p',''),report=el('textarea','')
+ report.readOnly=true;report.rows=12;report.style.width='100%';report.hidden=true
+ let stop=false
+ const cancel=button('Stop after this file',()=>{stop=true;cancel.disabled=true})
+ cancel.hidden=true
+ root.append(input,choose,cancel,status,report)
+ input.onchange=async()=>{
+  const files=Array.from(input.files).filter(f=>/\.pmd$/i.test(f.name))
+  if(!files.length){status.textContent='No PMDs in this folder.';return}
+  choose.disabled=true;stop=false;cancel.hidden=cancel.disabled=false
+  const lines=['File\tPages\tFrames\tResult\tReview']
+  let flagged=0
+  for(const [i,file] of files.entries()){
+   if(stop||!status.isConnected||!$('popup').open)break
+   status.textContent='Checking '+(i+1)+' / '+files.length+' · '+file.name
+   let row
+   try{row=await checkArchiveFile(file)}
+   catch(e){row={result:'Check open · '+e.message,warnings:[]}}
+   if(row.warnings.length||!row.result.startsWith('Reopened'))flagged++
+   lines.push([file.webkitRelativePath||file.name,row.pages,row.frames,row.result,row.warnings.join('; ')]
+    .map(x=>String(x??'').replace(/[\t\r\n]/g,' ').replace(/^[=+@-]/,"'$&")).join('\t'))
+   if(i%10===0){report.hidden=false;report.value=lines.join('\n')}
+  }
+  report.hidden=false;report.value=lines.join('\n')
+  status.textContent=(lines.length-1)+' of '+files.length+' checked · '+flagged+' need review. Select and copy the report below.'
+  choose.disabled=false;cancel.hidden=true;input.value=''
+ }
 }
 function newTab(publication,opening=false){
  const reuse=opening&&!dirty&&!sourcePMD&&!lastSaved&&doc.name==='Untitled'&&doc.pages.length===1&&!page().frames.length&&!page().art
