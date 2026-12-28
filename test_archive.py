@@ -104,6 +104,36 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
                 startup.write_bytes(original)
                 ev("async()=>await openNative('/startup')")
                 pages=ev('doc.pages.length')
+                ev("""async()=>{
+                  const draft=structuredClone(doc),first=draft.pages[0]
+                  const inserted=blank(first.w,first.h,first.margins)
+                  inserted.frames.push({...frame('text',56,72,210,40,'Survey 103/2',15,'#000000'),font:'Arial'},
+                    {...outlineShape('box',80,145,105,61),angle:17,stroke:'#228855'})
+                  draft.pages.splice(1,0,inserted)
+                  draft.pages.push(blank(first.w,first.h,first.margins))
+                  const reopen=async (d,o)=>decodePublication(new File([await encodePublication(d,o,true)],'Insert.pmd'))
+                  const verify=({next},text)=>{
+                    if(next.pages.length!==draft.pages.length||!next.pages[1].frames.some(f=>f.text===text)||
+                       !next.pages[1].frames.some(f=>f.kind==='box'&&f.angle===17)||
+                       next.pages.at(-1).frames.some(f=>!f.pasteboard))throw Error('Inserted page mismatch')
+                  }
+                  const a=await reopen(draft,sourcePMD)
+                  verify(a,'Survey 103/2')
+                  updateStoryText(a.next.pages[1].frames.find(f=>f.text==='Survey 103/2'),'Survey 485/12')
+                  const b=await reopen(a.next,a.origin)
+                  verify(b,'Survey 485/12')
+                  b.next.pages.pop()
+                  const c=await reopen(b.next,b.origin)
+                  if(c.next.pages.length!==doc.pages.length+1||!c.next.pages[1].frames.some(f=>f.text==='Survey 485/12'))
+                    throw Error('Blank page removal changed the inserted story')
+                  c.next.pages.splice(1,1)
+                  try{await reopen(c.next,c.origin)}catch(e){
+                    if(e.message.includes('without native objects'))return
+                    throw e
+                  }
+                  throw Error('Populated page removed without checking native objects')
+                }""")
+                print(pages,'pages: middle and trailing insertions, rotated drawing and second text edit passed')
                 for step in [1,2]:
                     previous=startup.read_bytes()
                     expected=ev("""step=>{

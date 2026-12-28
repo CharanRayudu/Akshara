@@ -56,7 +56,7 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
         print('Native Ctrl+S, backup, recent-file reload and blocked unsafe overwrite passed')
         assert tab.locator('header .commandIcon').count()==29
         ev("menus.Help.find(entry=>entry[0]==='About Akshara')[1]()")
-        assert '0.8.6' in tab.inner_text('#contents h2')
+        assert '0.8.7' in tab.inner_text('#contents h2')
         ev("$('popup').close()")
         x,y=ev("()=>{let r=$('sheet').getBoundingClientRect();return [r.left+75,r.top+75]}")
         tab.mouse.move(x,y)
@@ -155,7 +155,7 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
                 if(!profiles.includes('RSWOP.icm'))return false
                 const f=frame('text',40,40,280,80,'Publication',14,'#000000')
                 f.font='Arial'
-                doc={name:'Sample',pages:[blank(),blank()]};index=0;sel=-1
+                newTab({name:'Sample',pages:[blank(),blank()]})
                 page().frames=[f,frame('box',80,120,200,100,'',0,'#ff0000')]
                 const t=frame('text',60,60,200,100,'Page two',14)
                 t.font='Arial'

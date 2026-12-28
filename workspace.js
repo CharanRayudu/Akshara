@@ -599,14 +599,18 @@ async function checkArchiveFile(file){
  if(frames.some(f=>f.linkName))warnings.push('Check external images')
  const info={pages:next.pages.length,frames:new Set(frames).size,warnings}
  const story=frames.find(f=>f.kind==='text'&&!f.pasteboard&&!f.cell&&!f.chain&&f.text.trim()&&f.text.length<65532)
- const drawing=frames.find(f=>['line','box','circle','polygon'].includes(f.kind)&&!f.pasteboard&&!f.group)
- if(!story&&!drawing)return {...info,result:'Opened only · no independent test frame'}
+ const drawing=frames.find(f=>['line','box','circle','polygon','image'].includes(f.kind)&&!f.pasteboard&&!f.group)
+ const other=!story&&!drawing&&frames.find(f=>!f.pasteboard&&!f.cell)
+ if(!story&&!drawing&&!other)return {...info,result:'Opened only · no eligible object'}
  if(story){
   const runs=structuredClone(runsOf(story)),r=runs[0]
   r.text+=anu.fonts.has(r.font)?'\uf031':'1'
   putRuns(story,runs)
  }
  if(drawing)drawing.x+=1
+ if(other)for(const f of new Set(frames)){
+  if(f===other||other.group&&f.group===other.group)f.x+=1
+ }
  try{
   const bytes=await encodePublication(next,origin,true)
   const {next:round}=await decodePublication(new File([bytes],file.name))
@@ -622,7 +626,8 @@ async function checkArchiveFile(file){
      throw Error('Page '+(i+1)+', frame '+(j+1)+' differs after reopening')
    }
   }
-  return {...info,result:'Reopened · '+[story&&'text edit',drawing&&'drawing move'].filter(Boolean).join(' + ')}
+  return {...info,result:'Reopened · '+[story&&'text edit',drawing&&(drawing.kind==='image'?'image move':'drawing move'),
+   other&&(other.group?'group move':'frame move')].filter(Boolean).join(' + ')}
  }catch(e){return {...info,result:'Check save · '+e.message}}
 }
 function checkPMDFolder(){

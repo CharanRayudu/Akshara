@@ -195,9 +195,9 @@ knockout plates. There is no trapping, halftone screening or PDF/X certification
 
 ### Check a folder offline
 
-Choose **Utilities → Check PMD Folder** and select a trusted folder. Start with a small batch. The check includes subfolders and never writes to the publications. It makes a test change in memory to an independent story or drawing when available, then compares the reopened page sizes, frame counts, text, bounds, rotations and presence of groups, chains and masks. It does not launch Adobe, compare pixels, resolve external graphics or verify every possible edit.
+Choose **Utilities → Check PMD Folder** and select a trusted folder. Start with a small batch. The check includes subfolders and never writes to the publications. It edits an independent story or moves a drawing or image in memory when available. For other documents it tries a group or frame move. It compares the reopened page sizes, frame counts, text, bounds, rotations and presence of groups, chains and masks. It does not launch Adobe, compare pixels, resolve external graphics or verify every possible edit.
 
-**Reopened** means the indicated probe passed. **Opened only** means there was no suitable independent test object. Check warnings for possible empty pages, background artwork and linked pictures. The report includes relative filenames. Copy it before closing the dialog to keep it locally.
+**Reopened** means the indicated probe passed. **Opened only** means there was no suitable test object. Check warnings for possible empty pages, background artwork and linked pictures. The report includes relative filenames. Copy it before closing the dialog to keep it locally.
 
 ## Save as PMD
 On Windows, Ctrl+S updates the opened PMD. A new document needs a location
@@ -235,8 +235,12 @@ Other artwork stays in the background. Supported empty picture frames
 retain their frame markers. An outlined text frame may reopen as separate text and border.
 Filled text backgrounds, some placed images on imported pages and some layered
 or wrapped drawings may still prevent saving.
-Adding pages, deleting imported frames or editing linked stories may still
-prevent saving. Keep a copy before switching between editors.
+Use **Layout → Insert Pages** or **+** to add same-size pages to a supported
+single-page-per-spread PMD. New pages inherit the adjoining native page settings.
+You can remove blank pages with no native objects. Existing pages must remain
+in order. Complex spreads, deleting populated pages, duplicating imported pages,
+deleting imported frames or editing linked stories may still prevent saving.
+Keep a copy before switching between editors.
 Groups, links and masters can flatten. Advanced effects, arbitrary Unicode,
 mixed page sizes and some imported artwork cannot be written. The current
 writer limits text frames to 65535 bytes and new PMDs to about 6.7 MiB.

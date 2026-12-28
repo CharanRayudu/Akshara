@@ -557,7 +557,10 @@ async function decodePublication(file,token=null,expand=true){
   origin.hidden=structure.hidden
  }
  await resolveLinkedPictures(origin,next,token)
- if(origin)origin.expanded=structuredClone(next)
+ if(origin){
+  next.pages.forEach((p,i)=>p.nativePage=i)
+  origin.expanded=structuredClone(next)
+ }
  return {next,origin,openedFile,fitted}
 }
 async function openPublication(file,token=null,expand=true){

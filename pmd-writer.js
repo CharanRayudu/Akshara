@@ -1051,6 +1051,42 @@ const PM = (()=>{
   }
   return {font,color,commit}
  }
+ function resizePages(bytes,original,layout){
+  return appendFrames(bytes,original,[],({pages,put,table,allocate,base,rows})=>{
+   const global=table[0],at=l(global,4)
+   check(global[1]===24&&u(global,2)===1&&at+2496<=base.length&&
+    u(base,at+48)===pages.length&&layout.length&&layout.length<=9999,'Unsupported native page directory')
+   let cursor=0
+   function skipEmpty(until){
+    check(Number.isInteger(until)&&until>=cursor&&until<=pages.length,'Existing pages must stay in order')
+    while(cursor<until){
+     const sid=u(pages[cursor++],2)
+     check(rows(sid,25,258).length===0,'Only pages without native objects can be removed')
+    }
+   }
+   const expanded=layout.map(p=>{
+    if(p.nativePage!=null){
+     skipEmpty(p.nativePage)
+     check(cursor<pages.length,'Invalid original page')
+     return pages[cursor++]
+    }
+    const model=original.pages[Math.max(0,cursor-1)]
+    check(p.w===model.w&&p.h===model.h&&!p.art&&!p.boardArt&&!p.master,'Only blank pages of the publication size can be inserted')
+    // Preserve the adjoining master, column and margin settings. Never
+    // share its shape list or its unique page ID with the inserted page.
+    const pg=pages[Math.max(0,cursor-1)].slice(),sid=table.length
+    pg.fill(0,8,16)
+    w(pg,2,sid);d(pg,468,allocate(5))
+    put(sid,25,0,new Uint8Array())
+    return pg
+   })
+   skipEmpty(pages.length)
+   const active=pages[u(base,at+46)-1]
+   w(base,at+46,Math.max(1,expanded.indexOf(active)+1))
+   w(base,at+48,expanded.length)
+   put(1,5,expanded.length,join(expanded))
+  })
+ }
  function appendFrames(bytes,publication, additions,edit){
   const base=stream(bytes),table=records(base).map(at=>base.slice(at,at+16))
   function rows(id,type,size){
@@ -1911,5 +1947,5 @@ const PM = (()=>{
   }
   return bytes
  }
- return {expandCrop,tiffPreview,maskBounds,relativeMask,raster,relationships,restoreUnderlays,frameParts,splitDrawings,appendFrames,convertTelugu,anuTelugu,repairRa,repairKsha,portableSeed,create,exportNew,revise,stream,decodeRaster}
+ return {expandCrop,tiffPreview,maskBounds,relativeMask,raster,relationships,restoreUnderlays,frameParts,splitDrawings,appendFrames,resizePages,convertTelugu,anuTelugu,repairRa,repairKsha,portableSeed,create,exportNew,revise,stream,decodeRaster}
 })()

@@ -272,6 +272,26 @@ async function checkedPMD(strict=!!sourcePMD&&doc.pages.some(p=>p.art)){
 async function encodePublication(doc,sourcePMD,strict){
  if(sourcePMD?.native&&JSON.stringify(doc)===JSON.stringify({...sourcePMD.expanded,name:doc.name}))
   return new Uint8Array(await sourcePMD.native.arrayBuffer())
+ if(sourcePMD?.native&&doc.pages.length!==sourcePMD.original.pages.length){
+  const bytes=PM.resizePages(new Uint8Array(await sourcePMD.native.arrayBuffer()),sourcePMD.original,doc.pages)
+  const {next,origin}=await decodePublication(new File([bytes],sourcePMD.native.name))
+  if(next.pages.length!==doc.pages.length)throw Error('Page count changed on reload')
+  const expanded=structuredClone(doc)
+  for(const [i,p] of expanded.pages.entries()){
+   const actual=next.pages[i]
+   if(p.nativePage==null){
+    if(actual.frames.some(f=>!f.pasteboard))throw Error('Inserted page contains unexpected objects')
+    actual.frames.push(...p.frames)
+    expanded.pages[i]=actual
+   }else{
+    const old=sourcePMD.expanded.pages[p.nativePage]
+    if(comparable({pages:[old]},true)!==comparable({pages:[{...actual,nativePage:p.nativePage}]},true))
+     throw Error('Original page '+(p.nativePage+1)+' changed while updating pages')
+    p.nativePage=i
+   }
+  }
+  return encodePublication(expanded,origin,true)
+ }
  const layout=structuredClone(doc)
  for(const p of layout.pages)for(const f of p.frames){
   if(f.crop)await PM.expandCrop(f)
@@ -279,6 +299,7 @@ async function encodePublication(doc,sourcePMD,strict){
    putRuns(f,runsOf(f).map(r=>anu.fonts.has(r.font)?{...r,text:r.text.replace(/[!-@\[-\x60{-~]/g,c=>String.fromCharCode(0xf000+c.charCodeAt(0)))}:r))
  }
  const plain=structuredClone(layout)
+ for(const p of plain.pages)delete p.nativePage
  for(const p of plain.pages)for(const f of p.frames){
   delete f.chain;delete f.order;delete f.autoflow;delete f.group;delete f.innerGroups
  }
@@ -581,9 +602,9 @@ async function reviseExisting(file,original,wanted){
 }
 function updateStoryText(f,text){
  let pos=0
- const runs=runsOf(f).map(r=>{
+ const runs=runsOf(f).map((r,i,all)=>{
   const start=pos;pos+=r.text.length
-  return {...r,text:text.slice(start,pos)}
+  return {...r,text:text.slice(start,i===all.length-1?text.length:pos)}
  })
  putRuns(f,runs)
 }
