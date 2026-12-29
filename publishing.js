@@ -178,17 +178,25 @@ function reflow(f,caret){
  const cursor=caret===undefined?null:items.slice(0,items.findIndex(t=>t.frame===f)).reduce((n,t)=>n+t.frame.text.length,caret)
  const probe=el('div','frame flowProbe'),body=el('div','body')
  probe.append(body);document.body.append(probe)
- let pos=0,added=0,focus
+ let pos=0,added=0,focus,boundary=0
  try{
   for(let k=0;k<items.length;k++){
    const t=items[k],part=t.frame
+   boundary+=part.text.length
    let end=story.text.length
    if(pos<end&&(k<items.length-1||f.autoflow)){
     end=splitAtFit(probe,body,part,story,pos)
+    // Keep a native continuation alive when a short edit fits entirely
+    // in an earlier frame. Carry overflow forward without consuming the
+    // following frame's manually placed text.
+    if(part.sourceSlot!=null&&!f.autoflow&&part.text&&k<items.length-1){
+     if(boundary>pos)end=Math.min(end,boundary)
+    }
     if(k===items.length-1&&end<story.text.length){
      if(end>pos&&added<50){
       const prev=doc.pages[t.i],m=marginsOf(prev),p=blank(prev.w,prev.h,m)
       const next={...part,x:m.left,y:m.top,w:p.w-m.left-m.right,h:p.h-m.top-m.bottom,order:Math.max(...items.map(t=>t.frame.order))+1}
+      delete next.sourceSlot;delete next.imported;delete next.fitRatio
       if(prev.master)p.master=prev.master
       p.frames.push(next);items.push({frame:next,i:doc.pages.length,j:0});doc.pages.push(p);added++
      }else {end=story.text.length;note('Overflow retained in the last frame. Check frame size.')}
@@ -272,11 +280,16 @@ async function checkedPMD(strict=!!sourcePMD&&doc.pages.some(p=>p.art)){
 async function encodePublication(doc,sourcePMD,strict){
  if(sourcePMD?.native&&JSON.stringify(doc)===JSON.stringify({...sourcePMD.expanded,name:doc.name}))
   return new Uint8Array(await sourcePMD.native.arrayBuffer())
- if(sourcePMD?.native&&doc.pages.length!==sourcePMD.original.pages.length){
-  const bytes=PM.resizePages(new Uint8Array(await sourcePMD.native.arrayBuffer()),sourcePMD.original,doc.pages)
+ if(sourcePMD?.native&&(doc.pages.length!==sourcePMD.original.pages.length||
+    doc.pages.some((p,i)=>p.nativePage!=null&&p.nativePage!==i))){
+  const positions=new Map(doc.pages.map((p,i)=>[p.nativePage,i]))
+  const split=sourcePMD.unlinked&&sourcePMD.expanded.pages.some((p,i)=>!positions.has(i)&&p.frames.some(f=>f.chain))
+  const input=split?sourcePMD.unlinked:sourcePMD.native
+  const bytes=PM.resizePages(new Uint8Array(await input.arrayBuffer()),sourcePMD.original,doc.pages)
   const {next,origin}=await decodePublication(new File([bytes],sourcePMD.native.name))
   if(next.pages.length!==doc.pages.length)throw Error('Page count changed on reload')
   const expanded=structuredClone(doc)
+  if(split)origin.hidden=sourcePMD.hidden.filter(h=>positions.has(h.i)).map(h=>({...h,i:positions.get(h.i)}))
   for(const [i,p] of expanded.pages.entries()){
    const actual=next.pages[i]
    if(p.nativePage==null){
@@ -284,7 +297,8 @@ async function encodePublication(doc,sourcePMD,strict){
     actual.frames.push(...p.frames)
     expanded.pages[i]=actual
    }else{
-    const old=sourcePMD.expanded.pages[p.nativePage]
+    const old=structuredClone(sourcePMD.expanded.pages[p.nativePage])
+    if(split)for(const f of old.frames)for(const k of ['group','innerGroups','chain','order'])delete f[k]
     if(comparable({pages:[old]},true)!==comparable({pages:[{...actual,nativePage:p.nativePage}]},true))
      throw Error('Original page '+(p.nativePage+1)+' changed while updating pages')
     p.nativePage=i
@@ -341,7 +355,7 @@ async function reviseSource({file,original,unmodified,snapshot,pictures},doc){
    if(f.cell||f.chain||f.kind!=='text')throw Error('Cannot remove part of a linked story or table.')
    if(!seen.has(f)){
     seen.add(f)
-    removals.push({before:f.text,frame:f,remove:true,source:{page:i,pages:original.pages.length,
+    removals.push({before:f.text,frame:f,remove:true,source:{page:i,pages:original.pages.length,pageWidth:old.w,
      x:f.x-old.w/2,y:f.y-old.h/2,w:f.w,h:f.h,angle:f.angle}})
    }
    return false
@@ -448,7 +462,7 @@ async function reviseExisting(file,original,wanted){
   processed.add(f)
   if(after.kind==='text'&&after.text!==f.text)PM.convertTelugu(after)
   const to=after.text
-  const source={page:i,pages:trial.pages.length,x:f.x-p.w/2,y:f.y-p.h/2,w:f.w,h:f.h,angle:f.angle}
+  const source={page:i,pages:trial.pages.length,pageWidth:p.w,x:f.x-p.w/2,y:f.y-p.h/2,w:f.w,h:f.h,angle:f.angle}
   const geometry=['x','y','w','h','angle']
   fail='Page '+(i+1)+', frame '+(j+1)+': unsupported edit to an imported frame.'
   if(geometry.some(k=>(f[k]||0)!==(after[k]||0))){

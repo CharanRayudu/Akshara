@@ -53,7 +53,7 @@ Shift-select a placed picture and an overlapping rectangle, ellipse or polygon. 
 
 For a linked TIFF, put the original beside the PMD or in a **Links** or **Images** subfolder and reopen the PMD. Akshara checks the filename, size, dimensions and visual similarity to the preview. If the match is missing or ambiguous, it keeps the preview. Use **Links Manager → Locate original TIFF** to choose a file manually. Akshara preserves the link stored by PageMaker. It does not search the whole drive or rewrite the original path.
 
-TIFF support covers strip-based unsigned grayscale, indexed, RGB and CMYK images under 2.1 megapixels with raw, PackBits, LZW or Deflate compression. Automatic lookup checks up to 128 candidates and 64 MiB per publication, with an 8 MiB per-file limit. Tiled TIFFs, alpha channels and ICC color matching remain unsupported. Imported EMF drawings can be moved, sized and rotated as a unit. Some EMF commands, including text and embedded bitmaps, may be missing from the preview. Check the print output before production.
+TIFF support covers strips and tiles in unsigned grayscale, indexed, RGB and CMYK images under 2.1 megapixels with raw, PackBits, LZW or Deflate compression. Automatic lookup checks up to 128 candidates and 64 MiB per publication, with an 8 MiB per-file limit. Alpha channels and ICC color matching remain unsupported. Imported EMF drawings can be moved, sized and rotated as a unit. Some EMF commands, including text and embedded bitmaps, may be missing from the preview. Check the print output before production.
 
 ## Single-file Windows installer
 
@@ -162,7 +162,9 @@ Select the first frame and choose Element > Link Text Frames. Pick a destination
 Layout > Autoflow can append pages when the final frame fills. Existing text
 in the destination follows the source. Unlink Story keeps the current breaks.
 Check overflow in the last frame. Flow adds at most 50 pages per operation.
-Linked frames become individual text frames in the saved PMD.
+On supported single-sided PMDs, deleting a page moves its linked text to the
+next surviving frame or back to the preceding one. Review the remaining story
+for overflow. Unlinked content on the deleted page is removed.
 
 Grouping and alignment
 Use the Pointer and Shift-click two or more objects. Element > Group (Ctrl+Alt+G)
@@ -173,8 +175,9 @@ Use the Text tool to edit a single text frame within a group.
 Text Wrap
 Select a graphic and choose Element > Text Wrap. Choose a rectangular boundary,
 a shape contour or a full-width jump. Choose which side holds text and set the
-clearance in points. Contours follow unrotated ellipses and hexagons. Rotated
-objects use bounding boxes. Check linked frames and overset text before printing.
+clearance in points. Akshara previews rotated contours. For PMD exchange use
+automatic rectangular wrapping or a full-width jump on supported graphics.
+Custom contours and forced sides can block saving. Check overset text before printing.
 
 Color Separations
 File > Color Separations produces individual grayscale sheets in the print dialog.
@@ -237,9 +240,11 @@ Filled text backgrounds, some placed images on imported pages and some layered
 or wrapped drawings may still prevent saving.
 Use **Layout → Insert Pages** or **+** to add same-size pages to a supported
 single-page-per-spread PMD. New pages inherit the adjoining native page settings.
-You can remove blank pages with no native objects. Existing pages must remain
-in order. Complex spreads, deleting populated pages, duplicating imported pages,
-deleting imported frames or editing linked stories may still prevent saving.
+You can reorder or remove populated pages when their native records can be
+separated safely. Deletion does not securely erase old bytes from a PMD.
+Facing pages support independent text and drawing edits. Artwork crossing
+the spine may stay in the background. Changing the page count or order of
+facing spreads, shared records, nested groups and complex links can block saving.
 Keep a copy before switching between editors.
 Groups, links and masters can flatten. Advanced effects, arbitrary Unicode,
 mixed page sizes and some imported artwork cannot be written. The current

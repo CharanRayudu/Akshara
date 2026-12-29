@@ -555,6 +555,7 @@ async function decodePublication(file,token=null,expand=true){
  if(structure){
   try{structure.apply(next)}catch{return decodePublication(openedFile,token,false)}
   origin.hidden=structure.hidden
+  origin.unlinked=working
  }
  await resolveLinkedPictures(origin,next,token)
  if(origin){

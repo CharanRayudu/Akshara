@@ -127,11 +127,22 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
                   if(c.next.pages.length!==doc.pages.length+1||!c.next.pages[1].frames.some(f=>f.text==='Survey 485/12'))
                     throw Error('Blank page removal changed the inserted story')
                   c.next.pages.splice(1,1)
-                  try{await reopen(c.next,c.origin)}catch(e){
-                    if(e.message.includes('without native objects'))return
-                    throw e
+                  const d=await reopen(c.next,c.origin)
+                  if(d.next.pages.length!==doc.pages.length||d.next.pages.some(p=>p.frames.some(f=>f.text==='Survey 485/12')))
+                    throw Error('Populated page removal did not persist')
+                  // PageMaker regenerates identifiers. Compare membership
+                  // and nesting across all frames using first-occurrence IDs.
+                  function canonical(pub){
+                    const copy=structuredClone(pub),groups=new Map(),stories=new Map()
+                    const id=(map,v)=>{if(!map.has(v))map.set(v,map.size+1);return map.get(v)}
+                    for(const f of new Set(copy.pages.flatMap(p=>p.frames))){
+                     if(f.group)f.group=id(groups,f.group)
+                     if(f.innerGroups)f.innerGroups=f.innerGroups.map(g=>id(groups,g))
+                     if(f.chain)f.chain=id(stories,f.chain)
+                    }
+                    return comparable(copy,true)
                   }
-                  throw Error('Populated page removed without checking native objects')
+                  if(canonical(d.next)!==canonical(doc))throw Error('Retained pages changed')
                 }""")
                 print(pages,'pages: middle and trailing insertions, rotated drawing and second text edit passed')
                 for step in [1,2]:

@@ -155,19 +155,53 @@ function wrapStory(body,f,p){
  const count=Math.max(2,Math.min(1600,Math.ceil(f.h/2)))
  const left=new Float32Array(count+1),right=new Float32Array(count+1)
  for(const g of obstacles){
-  const {mode,side,gap}=g.wrap
-  const angle=(g.angle||0)*Math.PI/180,c=Math.abs(Math.cos(angle)),s=Math.abs(Math.sin(angle))
-  const rx=(g.w*c+g.h*s)/2+gap,ry=(g.h*c+g.w*s)/2+gap
-  const cx=g.x+g.w/2-f.x,cy=g.y+g.h/2-f.y
+  const {mode,side,gap,gaps}=g.wrap
+  const [west,east,north,south]=gaps||[gap,gap,gap,gap]
+  const outline=g.mask?{...g.mask.outline,...PM.maskBounds(g)}:g
+  const local=(f.angle||0)*Math.PI/180
+  const angle=(outline.angle||0)*Math.PI/180-local,c=Math.cos(angle),s=Math.sin(angle)
+  const dx=outline.x+outline.w/2-f.x-f.w/2,dy=outline.y+outline.h/2-f.y-f.h/2
+  const cx=f.w/2+dx*Math.cos(local)+dy*Math.sin(local)+(east-west)/2
+  const cy=f.h/2+dy*Math.cos(local)-dx*Math.sin(local)+(south-north)/2
+  const shape=outline.shape||outline.kind
+  const a=outline.w/2,b=outline.h/2
+  const rx=a*Math.abs(c)+b*Math.abs(s)+(west+east)/2,ry=b*Math.abs(c)+a*Math.abs(s)+(north+south)/2
   if(cx+rx<=0||cx-rx>=f.w||cy+ry<=0||cy-ry>=f.h)continue
   const fromLeft=side==='right'||(side==='auto'&&cx<=f.w/2)
   const arr=fromLeft?left:right
+  const direction=fromLeft?1:-1
+  const contour=mode==='contour',oval=contour&&shape==='circle'
+  const points=contour&&!oval?(shape==='polygon'?polygonPoints(outline):[[0,0],[100,0],[100,100],[0,100]])
+   .map(([x,y])=>{
+    const u=(x/50-1)*a,v=(y/50-1)*b
+    return [direction*(u*c-v*s),u*s+v*c]
+   }):null
+  // Intersect the rotated outline with a horizontal band around each
+  // sample. Include half a sample step so fine tips cannot disappear.
+  const half=gap+f.h/count/2
+  const ey=Math.hypot(a*s,b*c),slope=direction*c*s*(a*a-b*b)/(ey*ey)
   for(let i=0;i<=count;i++){
-   const t=Math.abs(i*f.h/count-cy)/ry
-   if(t>1)continue
-   const shape=g.shape||g.kind
-   const extent=mode==='contour'&&!g.angle?shape==='circle'?Math.sqrt(1-t*t):shape==='polygon'?1-t/2:1:1
-   const width=mode==='skip'?f.w:(fromLeft?cx:f.w-cx)+rx*extent
+   const y=i*f.h/count-cy
+   if(Math.abs(y)>ry+f.h/count/2)continue
+   let extent=rx
+   if(oval&&ey){
+    if(Math.abs(y)>ey+half)continue
+    const peak=direction*c*s*(a*a-b*b)/Math.hypot(a*c,b*s)
+    const t=Math.max(y-half,Math.min(y+half,peak))
+    extent=slope*t+a*b/ey*Math.sqrt(Math.max(0,1-(t/ey)**2))+gap
+   }else if(points){
+    extent=-Infinity
+    for(let j=0;j<points.length;j++){
+     const [x1,y1]=points[j],[x2,y2]=points[(j+1)%points.length]
+     if(Math.abs(y1-y)<=half)extent=Math.max(extent,x1+gap)
+     if(y1===y2)continue
+     for(const edge of [y-half,y+half]){
+      const t=(edge-y1)/(y2-y1)
+      if(t>=0&&t<=1)extent=Math.max(extent,x1+(x2-x1)*t+gap)
+     }
+    }
+   }
+   const width=mode==='skip'?f.w:(fromLeft?cx:f.w-cx)+extent
    arr[i]=Math.max(arr[i],Math.min(f.w,width))
   }
  }

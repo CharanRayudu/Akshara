@@ -33,6 +33,27 @@ with sync_playwright() as pw:
         preview=Image.open(io.BytesIO(base64.b64decode(uri.split(',')[1])))
         assert preview.getpixel((15,15))==(86,52,18,255) and preview.getpixel((45,45))[3]==0
     print('EMF 16-bit and 32-bit compound polygon previews passed')
+    # Four padded tiles. Both edge tiles and the bottom row are partial.
+    import zlib
+    for compression in (1,8):
+        pixels=Image.frombytes('RGB',(27,21),random.Random(88).randbytes(27*21*3))
+        chunks=[]
+        for y in (0,16):
+            for x in (0,16):
+                tile=pixels.crop((x,y,x+16,y+16)).tobytes()
+                chunks.append(zlib.compress(tile) if compression==8 else tile)
+        entries=[(256,27),(257,21),(258,8),(259,compression),(262,2),(277,3),(322,16),(323,16)]
+        start=8+2+12*(len(entries)+2)+4
+        data=b'II*\x00'+words(8)+struct.pack('<H',len(entries)+2)
+        for tag,v in entries:
+            data+=struct.pack('<HHII',tag,3,1,v)
+        data+=struct.pack('<HHIIHHII',324,4,4,start,325,4,4,start+16)+words(0)
+        sizes=list(map(len,chunks))
+        data+=words(*(start+32+sum(sizes[:i]) for i in range(4)))+words(*sizes)+b''.join(chunks)
+        uri=ev('b=>PM.tiffPreview(Uint8Array.from(atob(b),c=>c.charCodeAt(0)))',base64.b64encode(data).decode())
+        decoded=Image.open(io.BytesIO(base64.b64decode(uri.split(',')[1]))).convert('RGB')
+        assert decoded.size==pixels.size and decoded.tobytes()==pixels.tobytes()
+    print('Raw and Deflate tiled TIFF edges passed')
     for mode in ['RGB','L','CMYK','P','1','I;16B']:
         original=Image.frombytes(mode,(353,210),random.Random(86).randbytes(353*210*len(mode)))
         if mode=='P':

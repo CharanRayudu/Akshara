@@ -239,7 +239,7 @@ const PM = (()=>{
  }
  async function tiffPreview(bytes){
   try{return pngPreview(await tiffPixels(bytes))}
-  catch{throw Error('Cannot read this TIFF. Use a strip-based TIFF under 2.1 megapixels with raw, LZW, PackBits or Deflate compression.')}
+  catch{throw Error('Cannot read this TIFF. Use an opaque TIFF under 2.1 megapixels with raw, LZW, PackBits or Deflate compression.')}
  }
  async function decodeRaster(uri){
   if(!uri.startsWith('data:image/tiff;base64,'))return uri
@@ -345,19 +345,24 @@ const PM = (()=>{
   check(one(266,1)===1)
   const palette=mode===3?values(320):null,levels=2**bits
   if(palette)check(palette.length===3*levels)
-  const offsets=values(273),sizes=values(279),pixels=new Uint8Array(width*height*3)
-  const rows=one(278,height),compression=one(259,1),predictor=one(317,1)
+  const tiled=tags.has(324)
+  const offsets=values(tiled?324:273),sizes=values(tiled?325:279),pixels=new Uint8Array(width*height*3)
+  const rows=tiled?one(323):Math.min(height,one(278,height)),tileWidth=tiled?one(322):width
+  const compression=one(259,1),predictor=one(317,1)
   const channels=planar===1?samples:1,planes=planar===1?1:samples
-  const stride=Math.ceil(width*channels*bits/8),strips=Math.ceil(height/rows)
+  const across=Math.ceil(width/tileWidth),strips=across*Math.ceil(height/rows)
+  const stride=Math.ceil(tileWidth*channels*bits/8)
+  check(tileWidth>0&&stride*rows*strips*planes<=32*1024*1024,'TIFF tile limit')
   check(rows>0&&offsets.length===sizes.length&&offsets.length===strips*planes)
   check(predictor===1||predictor===2&&bits>=8)
   const data=new Uint16Array(width*height*samples)
   let encoded=0
   for(const [k,start] of offsets.entries()){
-   const stop=start+sizes[k],y0=k%strips*rows,plane=Math.floor(k/strips)
+   const stop=start+sizes[k],y0=Math.floor(k%strips/across)*rows,plane=Math.floor(k/strips)
+   const x0=k%across*tileWidth
    encoded+=sizes[k]
    check(stop<=b.length&&encoded<=b.length)
-   const lines=Math.min(rows,height-y0),size=stride*lines,src=b.subarray(start,stop)
+   const lines=Math.min(rows,height-y0),size=stride*(tiled?rows:lines),src=b.subarray(start,stop)
    let raw
    if(compression===8||compression===32946){
     const reader=new Blob([src]).stream().pipeThrough(new DecompressionStream('deflate')).getReader()
@@ -374,9 +379,9 @@ const PM = (()=>{
     }finally{await reader.cancel()}
    }else raw=unpackStrip(src,compression,size)
    const v=view(raw)
-   for(let y=0;y<lines;y++)for(let x=0;x<width*channels;x++){
+   for(let y=0;y<lines;y++)for(let x=0;x<Math.min(tileWidth,width-x0)*channels;x++){
     const at=y*stride+Math.floor(x*bits/8)
-    const i=((y0+y)*width+Math.floor(x/channels))*samples+plane+x%channels
+    const i=((y0+y)*width+x0+Math.floor(x/channels))*samples+plane+x%channels
     let sample=bits===16?v.getUint16(at,little):raw[at]>>(8-bits-x*bits%8)&(levels-1)
     if(predictor===2&&x>=channels)sample=(sample+data[i-samples])%levels
     data[i]=sample
@@ -610,8 +615,28 @@ const PM = (()=>{
   if(empty||!f.text)return [box]
   return [box,{...f,strokeWidth:0,fill:'transparent'}]
  }
+ function readWrap(sh){
+  if(sh[14]!==2||![2,8].includes(sh[15]))return
+  const gaps=[16,18,20,22].map(at=>view(sh).getInt16(at,true)/20)
+  if(gaps.some(n=>n<0))return
+  const wrap={mode:sh[15]===2?'skip':'box',side:'auto',gap:gaps[0]}
+  if(gaps.some(n=>n!==gaps[0]))wrap.gaps=gaps
+  return wrap
+ }
+ function writeWrap(sh,f){
+  if(!f.wrap)return
+  const {mode,side,gap,gaps}=f.wrap
+  check((mode==='box'&&side==='auto')||mode==='skip','Use bounding box with automatic side or jump over for native PMD wrap')
+  sh[14]=2;sh[15]=mode==='skip'?2:8
+  for(let j=0;j<4;j++){
+   const n=gaps?.[j]??gap
+   check(Number.isFinite(n)&&n>=0&&n*20<=32767,'Invalid wrap clearance')
+   w(sh,16+2*j,n*20)
+  }
+ }
  function writeDrawing(f,p,sh,color,put,slot,transforms,allocate){
-  check(Object.hasOwn(shapeCodes,f.kind)&&!f.radius&&!f.wrap&&!f.mask,'Unsupported drawing or wrap')
+  check(Object.hasOwn(shapeCodes,f.kind)&&!f.radius&&!f.mask,'Unsupported drawing or wrap')
+  writeWrap(sh,f)
   const pattern=f.strokeType||'solid',line=f.kind==='line'
   check(Object.hasOwn(pens,pattern),'Unsupported stroke')
   const weight=Math.round((f.strokeWidth??(line?f.h:0))*5)
@@ -658,6 +683,13 @@ const PM = (()=>{
  // Rehydrate only drawings whose complete shape record can be reproduced
  // from our native template. Unrecognized shapes and opaque groups
  // remain untouched in the background publication.
+ // Facing publications put the horizontal origin on the spine. The
+ // bounds codecs use half the supplied width as their origin.
+ const sheetIndex=(i,facing)=>facing?Math.ceil(i/2):i
+ const sheetSpace=(p,i,facing)=>facing?{w:i%2?p.w*2:0,h:p.h}:p
+ function checkSheets(n,count,facing){
+  check(n===(facing?Math.floor(count/2)+1:count),'Unsupported spread layout')
+ }
  async function splitDrawings(bytes,pages,requested){
   const data=stream(bytes),table=records(data),template=record('rect')
   const read=(at,type,size,leaf=false)=>{
@@ -679,7 +711,8 @@ const PM = (()=>{
   const sheets=read(table[1],5,472),colors=read(table[8],21,210)
   const pageSlots=sheets.map(row=>u(row,2))
   check(new Set(pageSlots).size===pageSlots.length,'Shared shape lists')
-  check(sheets.length===pages.length)
+  const facing=!!(data[l(data,table[0]+4)]&2)
+  checkSheets(sheets.length,pages.length,facing)
   const transforms=new Map()
   for(const at of table)if(data[at+1]===40){
    for(const tr of read(at,40,26))transforms.set(l(tr,22),tr)
@@ -717,6 +750,7 @@ const PM = (()=>{
     return f
   }
   async function decode(sh,p){
+   const wrap=readWrap(sh)
    if(sh[0]===15){
     const id=l(sh,254),slot=u(sh,48),at=table[slot]
     check((!u(sh,2)&&!l(sh,220)||u(sh,2)===1024&&l(sh,220)===free)&&u(sh,50)===15)
@@ -740,13 +774,14 @@ const PM = (()=>{
     check(src)
     const f=imageBounds(sh,p)
     pictures.set(id,{id,slot,src,emf:sh.slice()})
-    return {...f,src,pictureId:id,metafile:true}
+    return {...f,src,pictureId:id,metafile:true,...(wrap?{wrap}:{})}
    }
    if(sh[0]===6){
     const slot=u(sh,48),id=l(sh,254)
     check(!u(sh,2)||u(sh,2)===1024&&l(sh,220)===free)
     const bytes=pictureBytes(data,table,slot),bitmap=await tiffPixels(bytes)
     const f=imageBounds(sh,p)
+    if(wrap)f.wrap=wrap
     f.src=pngPreview(bitmap);f.pictureId=id
     if(u(sh,50)===6){
      check(!u(sh,40)&&!u(sh,42))
@@ -766,6 +801,7 @@ const PM = (()=>{
    const fill=line||sh[38]===0?'transparent':paint(sh[4])
    const f={...outlineShape(kind,0,0,1,1),fill,stroke,strokeType,strokeWidth:u(sh,35)/5,color:fill==='transparent'?stroke:fill}
    const key=l(sh,28),tr=transforms.get(key)
+   if(wrap)f.wrap=wrap
    if(line){
     const point=k=>({x:number(sh,k)+p.w/2,y:number(sh,k+2)+p.h/2})
     Object.assign(f,segment(point(40),point(44)))
@@ -823,17 +859,18 @@ const PM = (()=>{
    return f
   }
   const drawings=[]
-  for(const [i,p] of pages.entries()){
-   const at=table[u(sheets[i],2)]
+  for(const [sheet,pg] of sheets.entries()){
+   const at=table[u(pg,2)]
+   const left=facing&&sheet?2*sheet-1:sheet,right=facing?2*sheet:sheet
    // Keep the original grid for the table cell importer.
-   if(!requested&&p.frames.some(f=>f.cell))continue
+   if(!requested&&[pages[left],pages[right]].some(p=>p?.frames.some(f=>f.cell)))continue
    // Compact the private copy across all leaves of a split shape list.
    const leaves=data[at+1]===1?Array.from({length:u(data,at+2)},(_,j)=>l(data,at+4)+10*j):[at]
    if(!leaves.every(k=>data[k+1]===25))continue
    const list=read(at,25,258)
    // Adobe can append a story after a drawing. Compact only the private
    // working stream, retaining every unrecognized record in its original order.
-   const first=requested?list.length-requested.filter(a=>a.i===i).length:0
+   const first=requested?list.length-requested.filter(a=>sheetIndex(a.i,facing)===sheet).length:0
    let n=0,behind=list.some(r=>r[0]===1)
    const firstDrawing=drawings.length
    const targets=new Set(list.filter(r=>r[0]===6&&l(r,226)).map(r=>l(r,226)))
@@ -841,8 +878,13 @@ const PM = (()=>{
    for(const [j,row] of list.entries()){
     if(paired.has(row))continue
     if(row[0]===1)behind=false
+    // A graphic crossing the spine is painted on both pages by the
+    // collector. Preserve one native record rather than duplicating it.
+    const crossing=left!==right&&pages[right]&&number(row,6)<0&&number(row,10)>0
+    const i=number(row,10)<=0||!pages[right]?left:right
+    const p=sheetSpace(pages[i],i,facing)
     let frame
-    if(j>=first)try{frame=await decode(row,p)}catch{ /* Keep foreign records intact. */ }
+    if(!crossing&&j>=first)try{frame=await decode(row,p)}catch{ /* Keep foreign records intact. */ }
     if(!requested&&targets.has(l(row,254)))frame=null
     if(frame?.src&&l(row,226)){
      const clip=list[j+1]
@@ -876,6 +918,11 @@ const PM = (()=>{
    check(drawings.length===requested.length,'Missing drawing after PMD save')
    for(const [j,{i,frame:f}] of drawings.entries()){
     const expected=requested[j].frame
+    if(expected.wrap){
+     const test=new Uint8Array(258)
+     writeWrap(test,expected)
+     check(JSON.stringify(f.wrap)===JSON.stringify(readWrap(test)),'Graphic wrap changed')
+    }
     if(expected.src){
      check(i===requested[j].i&&f.src&&['x','y','w','h','angle'].every(k=>Math.abs((f[k]||0)-(expected[k]||0))<.16),'Picture geometry changed')
      if(expected.metafile){
@@ -916,9 +963,10 @@ const PM = (()=>{
    return Array.from({length:u(data,at+2)},(_,j)=>u(data,l(data,at+4)+472*j+2))
   }
   collect(sheet)
-  for(const i of new Set(drawings.filter(positioned).map(a=>a.i))){
+  const sheetOf=a=>sheetIndex(a.i,!!(data[l(data,table[0]+4)]&2))
+  for(const i of new Set(drawings.filter(positioned).map(sheetOf))){
    const at=table[slots[i]],n=u(data,at+2),off=l(data,at+4)
-   const added=drawings.filter(a=>a.i===i)
+   const added=drawings.filter(a=>sheetOf(a)===i)
    check(data[at+1]===25&&added.length<=n,'Missing underlay records')
    const kept=n-added.length,buckets=Array.from({length:kept+1},()=>[])
    const row=j=>data.slice(off+258*j,off+258*(j+1))
@@ -993,7 +1041,7 @@ const PM = (()=>{
    w(pg,2,sid);pages.push(pg)
    for(const f of p.frames){
     check(!f.mask&&!f.radius&&!f.href&&!f.nonprinting&&!f.layer&&(!f.tabStop||f.tabStop===36)&&!f.forceJustify&&!f.hyphenate&&(!f.horizontalScale||f.horizontalScale===100)&&!f.gray&&(f.brightness??100)===100&&(f.contrast??100)===100,'This frame uses features the PMD writer cannot preserve')
-    check((['text','image'].includes(f.kind)||Object.hasOwn(shapeCodes,f.kind))&&!f.wrap,'Unsupported shape or text wrap')
+    check(['text','image'].includes(f.kind)||Object.hasOwn(shapeCodes,f.kind),'Unsupported shape')
     const text=f.kind==='text',line=f.kind==='line'
     const sh=record(text?'shape':'rect')
     sh[0]=text?1:line?3:f.kind==='circle'?5:4
@@ -1004,6 +1052,7 @@ const PM = (()=>{
      writeStory(f,sh,allocate(26),table.length,put,font,color,seed,blocks,l(pg,468),allocate(27))
     }else if(f.kind==='image'){
      writePicture(sh,f,table,put,offCandidate)
+     writeWrap(sh,f)
     }else writeDrawing(f,p,sh,color,put,table.length,transforms,allocate)
     connectMask(f.pasteboard?boardShapes:shapes,f,sh)
     if(f.pasteboard)boardShapes.push(sh);else shapes.push(sh)
@@ -1052,22 +1101,19 @@ const PM = (()=>{
   return {font,color,commit}
  }
  function resizePages(bytes,original,layout){
-  return appendFrames(bytes,original,[],({pages,put,table,allocate,base,rows})=>{
+  return appendFrames(bytes,original,[],({pages,put,table,allocate,base,rows,blocks})=>{
    const global=table[0],at=l(global,4)
    check(global[1]===24&&u(global,2)===1&&at+2496<=base.length&&
     u(base,at+48)===pages.length&&layout.length&&layout.length<=9999,'Unsupported native page directory')
+   check(!(base[at]&2),'Changing the number or order of facing pages needs a new spread layout')
+   const kept=new Set(),slots=new Set(pages.map(pg=>u(pg,2)))
+   check(slots.size===pages.length,'Shared page artwork')
    let cursor=0
-   function skipEmpty(until){
-    check(Number.isInteger(until)&&until>=cursor&&until<=pages.length,'Existing pages must stay in order')
-    while(cursor<until){
-     const sid=u(pages[cursor++],2)
-     check(rows(sid,25,258).length===0,'Only pages without native objects can be removed')
-    }
-   }
    const expanded=layout.map(p=>{
     if(p.nativePage!=null){
-     skipEmpty(p.nativePage)
-     check(cursor<pages.length,'Invalid original page')
+     cursor=p.nativePage
+     check(Number.isInteger(cursor)&&cursor>=0&&cursor<pages.length&&!kept.has(cursor),'Duplicate or invalid original page')
+     kept.add(cursor)
      return pages[cursor++]
     }
     const model=original.pages[Math.max(0,cursor-1)]
@@ -1080,7 +1126,36 @@ const PM = (()=>{
     put(sid,25,0,new Uint8Array())
     return pg
    })
-   skipEmpty(pages.length)
+   // Detach each removed list and retire only stories owned solely by it.
+   // Check all remaining lists, including pasteboard and master objects.
+   const retired=new Set(),removed=new Set()
+   pages.forEach((pg,i)=>{
+    if(kept.has(i))return
+    const sid=u(pg,2)
+    check(sid>=20,'Reserved page shape list')
+    for(const sh of rows(sid,25,258))if(sh[0]===1)removed.add(l(sh,32))
+    retired.add(sid)
+   })
+   if(removed.size){
+    table.forEach((r,id)=>{
+     if(retired.has(id)||!(r[1]===25||r[1]===1&&r[11]===25))return
+     for(const sh of rows(id,25,258))
+      check(sh[0]!==1||!removed.has(l(sh,32)),'A linked story still occupies a retained page')
+    })
+    const discard=blocks.filter(b=>removed.has(l(b,32)))
+    check(discard.length===removed.size,'Ambiguous deleted story')
+    const used=new Set()
+    for(const b of blocks)if(!removed.has(l(b,32)))for(let i=0;i<6;i++)used.add(u(b,i*2))
+    for(const b of discard){
+     for(const [j,type] of [27,9,13,28,11,12].entries()){
+      const id=u(b,j*2),rec=table[id]
+      check(id>=20&&rec&&(rec[1]===type||rec[1]===1&&rec[11]===type),'Unexpected deleted story stream')
+      if(!used.has(id))table[id]=new Uint8Array(16)
+     }
+    }
+    for(let j=blocks.length-1;j>=0;j--)if(removed.has(l(blocks[j],32)))blocks.splice(j,1)
+   }
+   for(const id of retired)table[id]=new Uint8Array(16)
    const active=pages[u(base,at+46)-1]
    w(base,at+46,Math.max(1,expanded.indexOf(active)+1))
    w(base,at+48,expanded.length)
@@ -1102,7 +1177,8 @@ const PM = (()=>{
    return result
   }
   const pages=rows(1,5,472),blocks=rows(2,26,36),fonts=rows(3,19,94),colors=rows(8,21,210)
-  check(pages.length===publication.pages.length,'Unsupported spread layout')
+  const facing=!!(base[l(table[0],4)]&2)
+  checkSheets(pages.length,publication.pages.length,facing)
   const parts=[base]
   let pos=base.length
   function store(data){
@@ -1120,17 +1196,17 @@ const PM = (()=>{
   const slot=table.findIndex(r=>r[1]===40||r[1]===1&&r[11]===40)
   const transforms=slot<0?[]:rows(slot,40,26),previous=transforms.length
   const groups=new Map()
-  if(edit&&edit({rows,put,table,pages,blocks,allocate,store,base,lists:groups})===false)return bytes
+  if(edit&&edit({rows,put,table,pages,blocks,allocate,store,base,lists:groups,facing})===false)return bytes
   for(const {i,frame:f,originalPicture} of additions){
-   const page=publication.pages[i],sid=u(pages[i],2)
-   check(!f.wrap&&!f.chain&&!f.mask&&!f.nonprinting&&!f.layer&&!f.href&&!f.pasteboard&&
+   const pg=pages[sheetIndex(i,facing)],page=sheetSpace(publication.pages[i],i,facing),sid=u(pg,2)
+   check(!f.chain&&!f.mask&&!f.nonprinting&&!f.layer&&!f.href&&!f.pasteboard&&
     (!f.horizontalScale||f.horizontalScale===100)&&(!f.tabStop||f.tabStop===36),'Unsupported added frame properties')
    if(!groups.has(sid))groups.set(sid,rows(sid,25,258))
    const shape=record(f.kind==='text'?'shape':'rect')
    d(shape,254,allocate(25))
    if(f.kind==='text'){
     writeBounds(shape,f,page,transforms,allocate)
-    writeStory(f,shape,allocate(26),table.length,put,font,color,true,blocks,l(pages[i],468),allocate(27))
+    writeStory(f,shape,allocate(26),table.length,put,font,color,true,blocks,l(pg,468),allocate(27))
    }else if(f.kind==='image'){
     writeBounds(shape,f,page,transforms,allocate)
     if(f.metafile){
@@ -1140,6 +1216,8 @@ const PM = (()=>{
      d(saved,28,l(shape,28))
      shape.set(saved)
     }else writePicture(shape,f,table,put,()=>pos,originalPicture)
+    if(f.metafile&&readWrap(shape)&&!f.wrap){shape[14]=1;shape[15]=8;shape.fill(0,16,24)}
+    writeWrap(shape,f)
    }else writeDrawing(f,page,shape,color,put,table.length,transforms,allocate)
    connectMask(groups.get(sid),f,shape)
    groups.get(sid).push(shape)
@@ -1191,7 +1269,8 @@ const PM = (()=>{
   const links=new Map(),groups=new Map(),bindings=[]
   const add=(map,id,item)=>{if(!map.has(id))map.set(id,[]);map.get(id).push(item)}
   if(!unpack&&!publication.pages.some(p=>p.frames.some(f=>f.group||f.chain)))return bytes
-  const result=appendFrames(bytes,publication,[],({rows,put,table,pages,blocks,allocate,store,base,lists})=>{
+  const result=appendFrames(bytes,publication,[],({rows,put,table,pages,blocks,allocate,store,base,lists,facing})=>{
+   check(!facing,'Facing-page groups and stories require native spread bindings')
    const directory=pages.map((pg,i)=>({i,id:u(pg,2),list:rows(u(pg,2),25,258)}))
    check(new Set(directory.map(dir=>dir.id)).size===directory.length,'Shared spread directory')
    const changed=new Set(),nesting=unpack?readNesting(base):new Map()
@@ -1475,6 +1554,7 @@ const PM = (()=>{
   // Repeated labels can live in identical boxes on different pages. Match
   // the native page first, then compare the original (possibly tilted) bounds.
   const pages=entries(5,472)
+  const facing=!!(initial[l(table[0],4)]&2)
   function pageShapes(i){
    const row=pages[i],r=row==null?null:table[u(initial,row+2)]
    if(!r)return null
@@ -1489,14 +1569,17 @@ const PM = (()=>{
   }
   const deleted=new Set()
   for(const {before,frame,alignOnly,geometry,source,rebuild,remove,cells} of [...changes].sort((a,b)=>Number(!!b.geometry)-Number(!!a.geometry))){
+   const sheet=source&&sheetIndex(source.page,facing)
+   const space=facing&&source&&!frame.pasteboard
+   const shift=space?(source.page%2?-1:1)*source.pageWidth/2:0
    const pattern=raw(before),replacement=remove?pattern:encodeText(frame)
    const hits=table.flatMap((r,i)=>r[1]===13&&u(r,2)===pattern.length&&pattern.every((v,k)=>initial[l(r,4)+k]===v)?[i]:[])
    let candidates=blocks.filter(off=>hits.includes(u(base,off+4)))
    const linked=off=>shapes.filter(at=>l(base,at+32)===l(base,off+32))
    if((remove||candidates.length>1)&&source){
-    const page=frame.pasteboard?null:source.pages===pages.length?pageShapes(source.page):null
+    const page=frame.pasteboard?null:pageShapes(sheet)
     const rad=(source.angle||0)*Math.PI/180,c=Math.abs(Math.cos(rad)),s=Math.abs(Math.sin(rad))
-    const x=source.x+(source.w*(1-c)-source.h*s)/2,y=source.y+(source.h*(1-c)-source.w*s)/2
+    const x=source.x+shift+(source.w*(1-c)-source.h*s)/2,y=source.y+(source.h*(1-c)-source.w*s)/2
     candidates=candidates.filter(off=>linked(off).some(at=>
      (!page||page.has(at))&&Math.abs(view(initial).getInt16(at+6,true)/20-x)<.085&&
      Math.abs(view(initial).getInt16(at+8,true)/20-y)<.085))
@@ -1541,7 +1624,7 @@ const PM = (()=>{
    if(remove){
     const matches=linked(block)
     check(matches.length===1&&!deleted.has(block),'Cannot remove a shared or linked story')
-    const shape=matches[0],slot=frame.pasteboard?6:u(initial,pages[source.page]+2)
+    const shape=matches[0],slot=frame.pasteboard?6:u(initial,pages[sheet]+2)
     const belongs=(index,type,size,at)=>{
      const row=table[index],offset=l(row,4)
      return row[1]===type&&at>=offset&&at<offset+size*u(row,2)&&(at-offset)%size===0
@@ -1565,9 +1648,9 @@ const PM = (()=>{
      check(old&&!l(old,4),'Unsupported text skew')
     }else{
      check([0,free].includes(oldId),'Transformed frame')
-     check(Math.abs(view(base).getInt16(at+6,true)/20-source.x)<.06&&Math.abs(view(base).getInt16(at+8,true)/20-source.y)<.06,'Spread or grouped coordinates')
+     check(Math.abs(view(base).getInt16(at+6,true)/20-source.x-shift)<.06&&Math.abs(view(base).getInt16(at+8,true)/20-source.y)<.06,'Spread or grouped coordinates')
     }
-    writeBounds(base.subarray(at,at+258),frame,geometry,transforms,allocate)
+    writeBounds(base.subarray(at,at+258),frame,sheetSpace(geometry,source.page,facing),transforms,allocate)
     if(frame.angle)transformsChanged=true
     if(frame.w!==source.w){
      const info=table[u(base,block)]
