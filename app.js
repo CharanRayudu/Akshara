@@ -321,7 +321,7 @@ function thumbs(){
   small.style.transform='scale('+ratio+')';wrap.style.width=p.w*ratio+'px';wrap.style.height=p.h*ratio+'px'
   wrap.append(small);btn.append(wrap,String(i+1))
   if(p.emptyImport&&!p.frames.some(f=>!f.pasteboard)){
-   btn.classList.add('emptyImport');btn.title='No content recovered from this page'
+   btn.classList.add('emptyImport');btn.title=p.frames.some(f=>f.pasteboard)?'No on-page frames. Check the pasteboard.':'No on-page frames detected'
   }
   btn.onclick=()=>{trackVisit(i);index=i;sel=-1;render();note(btn.title||'Page '+(i+1))};$('pages').append(btn)
  })
@@ -504,7 +504,7 @@ async function readPublication(file){
   board.frames.forEach((f,j)=>{f.pasteboard=true;f.boardSlot=j})
   for(const p of next.pages){
    p.frames.push(...board.frames)
-   if(board.art&&/<(?:svg:)?(?:polygon|rect|ellipse|path|line|image)\b/.test(board.art))p.boardArt=board.art
+   if(board.art&&/<(?:svg:)?(?:polygon|polyline|rect|ellipse|path|line|image)\b/.test(board.art))p.boardArt=board.art
   }
  }
  const adapted=prepareLayouts(next)
@@ -571,7 +571,7 @@ async function openPublication(file,token=null,expand=true){
  dirty=false;paintTabs()
  const empty=doc.pages.flatMap((p,i)=>p.emptyImport&&!p.frames.some(f=>!f.pasteboard)?[i+1]:[])
  const summary=/\.akshara$/i.test(file.name)?'Publication opened':'PMD imported · '+fitted+' frames resized to fit'
- note(summary+(empty.length?' · No content recovered on page '+empty.join(', '):' · Check layout'))
+ note(summary+(empty.length?' · Check page and pasteboard '+empty.join(', '):' · Check layout'))
 }
 $('save').onclick=()=>savePmdCopy(false)
 // Measure the actual print tree. Print styles and page transforms can change

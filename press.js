@@ -134,17 +134,34 @@ function arrange(action){
 function wrapDialog(){
  const f=current()
  if(!f||f.kind==='text')return note('Select a graphic to wrap text around it')
+ const edges=['Left','Right','Top','Bottom']
  const form=settingsForm('Text Wrap',`
  <label>Boundary<select name="mode"><option value="off">None</option><option value="box">Bounding box</option><option value="contour">Shape contour</option><option value="skip">Jump over object</option></select></label>
  <label>Keep text on<select name="side"><option value="auto">Larger side</option><option value="left">Left</option><option value="right">Right</option></select></label>
- <label>Clearance · pt<input type="number" step="any" min="0" max="288" name="gap" required></label>`,v=>{
+ <fieldset><legend>Clearance · pt</legend>
+ <label>Same on all sides<input type="checkbox" name="uniform"></label>
+ ${edges.map((name,i)=>'<label>'+name+'<input type="number" step="any" min="0" max="1638.35" name="gap'+i+'" required></label>').join('')}
+ </fieldset><small>Use Bounding box with Larger side or Jump over object for PMD exchange.</small>`,v=>{
   change(()=>{
    if(v.get('mode')==='off')delete f.wrap
-   else f.wrap={mode:v.get('mode'),side:v.get('side'),gap:+v.get('gap')}
+   else{
+    const gaps=edges.map((_,i)=>Math.round(+v.get('gap'+i)*20)/20)
+    f.wrap={mode:v.get('mode'),side:v.get('side'),gap:gaps[0]}
+    if(gaps.some(n=>n!==gaps[0]))f.wrap.gaps=gaps
+   }
    reflowAll()
   })
  })
- form.elements.mode.value=f.wrap?.mode||'box';form.elements.side.value=f.wrap?.side||'auto';form.elements.gap.value=f.wrap?.gap??6
+ const controls=form.elements
+ controls.mode.value=f.wrap?.mode||'box';controls.side.value=f.wrap?.side||'auto'
+ controls.uniform.checked=!f.wrap?.gaps
+ const inputs=edges.map((_,i)=>controls['gap'+i])
+ function sync(input){if(controls.uniform.checked)for(const other of inputs)if(other!==input)other.value=input.value}
+ controls.uniform.onchange=()=>sync(inputs[0])
+ inputs.forEach((input,i)=>{
+  input.value=f.wrap?.gaps?.[i]??f.wrap?.gap??6
+  input.oninput=()=>sync(input)
+ })
 }
 // Exclude each graphic's silhouette using in-flow floats. The empty spans
 // contribute no characters to the selection, clipboard or saved story.
@@ -178,7 +195,7 @@ function wrapStory(body,f,p){
    }):null
   // Intersect the rotated outline with a horizontal band around each
   // sample. Include half a sample step so fine tips cannot disappear.
-  const half=gap+f.h/count/2
+  const half=(north+south)/2+f.h/count/2,pad=(west+east)/2
   const ey=Math.hypot(a*s,b*c),slope=direction*c*s*(a*a-b*b)/(ey*ey)
   for(let i=0;i<=count;i++){
    const y=i*f.h/count-cy
@@ -188,16 +205,16 @@ function wrapStory(body,f,p){
     if(Math.abs(y)>ey+half)continue
     const peak=direction*c*s*(a*a-b*b)/Math.hypot(a*c,b*s)
     const t=Math.max(y-half,Math.min(y+half,peak))
-    extent=slope*t+a*b/ey*Math.sqrt(Math.max(0,1-(t/ey)**2))+gap
+    extent=slope*t+a*b/ey*Math.sqrt(Math.max(0,1-(t/ey)**2))+pad
    }else if(points){
     extent=-Infinity
     for(let j=0;j<points.length;j++){
      const [x1,y1]=points[j],[x2,y2]=points[(j+1)%points.length]
-     if(Math.abs(y1-y)<=half)extent=Math.max(extent,x1+gap)
+     if(Math.abs(y1-y)<=half)extent=Math.max(extent,x1+pad)
      if(y1===y2)continue
      for(const edge of [y-half,y+half]){
       const t=(edge-y1)/(y2-y1)
-      if(t>=0&&t<=1)extent=Math.max(extent,x1+(x2-x1)*t+gap)
+      if(t>=0&&t<=1)extent=Math.max(extent,x1+(x2-x1)*t+pad)
      }
     }
    }

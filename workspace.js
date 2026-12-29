@@ -593,8 +593,8 @@ async function checkArchiveFile(file){
  const frames=next.pages.flatMap(p=>p.frames)
  const warnings=[]
  const empty=next.pages.flatMap((p,i)=>p.emptyImport&&!p.frames.some(f=>!f.pasteboard)?[i+1]:[])
- if(empty.length)warnings.push('Check empty pages '+empty.join(', '))
- if(next.pages.some(p=>/<(?:svg:)?(?:polygon|rect|ellipse|path|line|image)\b/.test((p.art||'')+(p.boardArt||''))))
+ if(empty.length)warnings.push('No on-page frames detected on '+empty.join(', ')+'. Check the pasteboard.')
+ if(next.pages.some(p=>/<(?:svg:)?(?:polygon|polyline|rect|ellipse|path|line|image)\b/.test((p.art||'')+(p.boardArt||''))))
   warnings.push('Background artwork')
  if(frames.some(f=>f.linkName))warnings.push('Check external images')
  const info={pages:next.pages.length,frames:new Set(frames).size,warnings}

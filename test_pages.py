@@ -47,8 +47,10 @@ with sync_playwright() as pw:
       await load(data)
       if(doc.pages.length!==3)throw Error('Facing fixture did not open')
       for(const [i,p] of doc.pages.entries()){
-       p.frames.push({...frame('text',73,100,120,32,'Survey',14,'#000000'),font:'Arial'})
-       p.frames.push({...outlineShape('box',86,210,60,40),angle:12})
+       const group='side'+i
+       p.frames.push({...frame('text',73,100,120,32,'Survey',14,'#000000'),font:'Arial',group})
+       p.frames.push({...outlineShape('box',86,210,60,40),angle:12,group,innerGroups:['pair']})
+       p.frames.push({...outlineShape('circle',170,210,60,40),group,innerGroups:['pair']})
       }
       for(let step=0;step<3;step++){
        await load(await checkedPMD(true))
@@ -56,12 +58,37 @@ with sync_playwright() as pw:
         const t=p.frames.find(f=>f.kind==='text'),b=p.frames.find(f=>f.kind==='box')
         if(!t||!b||t.x!==73+step*(i+1)||b.x!==86+step*(i+2)||b.angle!==12)
           throw Error('Facing frame mismatch '+i+' at '+step)
+        const c=p.frames.find(f=>f.kind==='circle')
+        if(!t.group||t.group!==b.group||b.group!==c.group||!b.innerGroups?.length||
+           b.innerGroups[0]!==c.innerGroups?.[0]||t.innerGroups)throw Error('Facing nesting mismatch '+i)
         t.x+=i+1;b.x+=i+2
        }
       }
       return true
     }""")
-    print('Facing first, left and right pages survived three saves')
+    print('Nested groups on facing first, left and right pages survived three saves')
+    assert ev("""async()=>{
+      newTab({name:'Borders',pages:[blank()]})
+      page().frames=[
+       {...outlineShape('box',80,100,250,190),strokeType:'double',strokeWidth:4},
+       {...outlineShape('polygon',100,350,180,90),openPath:true,vertices:[[0,40],[40,40],[50,0],[50,100],[65,40],[100,40]]}
+      ]
+      render();pickFrame(0,false);wrapDialog()
+      const form=document.querySelector('.publicationSettings'),controls=form.elements
+      controls.uniform.click()
+      const gaps=[9,18,27,36]
+      gaps.forEach((n,i)=>controls['gap'+i].value=n)
+      form.requestSubmit()
+      for(let step=0;step<2;step++){
+       await openPublication(new File([await checkedPMD(true)],'Borders.pmd'))
+       const b=page().frames.find(f=>f.strokeType==='double'),p=page().frames.find(f=>f.openPath)
+       if(!p||p.x!==100+step||p.vertices.length!==6||!b||b.x!==80+step||
+          JSON.stringify(b.wrap?.gaps)!==JSON.stringify(gaps))throw Error('Border or path mismatch')
+       b.x++;p.x++
+      }
+      return true
+    }""")
+    print('Four wrap clearances, open map path and double border passed')
     assert ev("""()=>{
       const f=frame('text',0,0,400,440,'ABC'),body=document.createElement('div')
       const g={...outlineShape('polygon',85,160,130,65),angle:31,wrap:{mode:'contour',side:'right',gap:3}}

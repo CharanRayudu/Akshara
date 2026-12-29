@@ -572,7 +572,7 @@ const PM = (()=>{
   d(tr,22,key);transforms.push(tr);d(shape,28,key)
  }
  const shapeCodes={line:3,box:4,circle:5,polygon:12}
- const pens={solid:0,dash:5,dot:7}
+ const pens={solid:0,double:1,heavyOuter:2,heavyInner:3,dash:5,dot:7}
  function coord(b,i,n){check(Math.abs(n*20)<=32767,'Page coordinates too large');w(b,i,n*20)}
  // PageMaker can represent empty picture frames as standalone outlines.
  // For decorated stories, put the background before the text record.
@@ -639,6 +639,7 @@ const PM = (()=>{
   writeWrap(sh,f)
   const pattern=f.strokeType||'solid',line=f.kind==='line'
   check(Object.hasOwn(pens,pattern),'Unsupported stroke')
+  check(![1,2,3].includes(pens[pattern])||f.kind==='box','Compound borders require a rectangle')
   const weight=Math.round((f.strokeWidth??(line?f.h:0))*5)
   check(weight>=0&&weight<=500&&(!line||weight>0),'Invalid stroke weight')
   sh[0]=shapeCodes[f.kind];sh[32]=pens[pattern];w(sh,35,weight)
@@ -665,9 +666,9 @@ const PM = (()=>{
    sh[offset+12]=1;sh[218]=9
   }
   if(f.kind==='polygon'){
-   const points=polygonPoints(f),vertices=f.emptyFrame?points:[...points,points[0]]
+   const points=polygonPoints(f),vertices=f.emptyFrame?points:[...points,f.openPath?points.at(-1):points[0]]
    const data=new Uint8Array(vertices.length*4)
-   if(f.emptyFrame){
+   if(f.emptyFrame||f.openPath){
     sh.copyWithin(182,162,190)
     sh.fill(0,162,182)
    }
@@ -677,6 +678,7 @@ const PM = (()=>{
    }
    w(sh,46,slot);w(sh,48,1);w(sh,52,1);sh[56]=3;w(sh,58,1000);w(sh,60,1);w(sh,64,points.length)
    if(f.polygonDescriptor?.length===16)sh.set(f.polygonDescriptor,48)
+   if(f.openPath)sh[56]=1
    put(slot,17,vertices.length,data)
   }
  }
@@ -822,12 +824,15 @@ const PM = (()=>{
      if(implicit)points.push(points[0])
      const ox=f.angle?-f.w/2:f.x-p.w/2,oy=f.angle?-f.h/2:f.y-p.h/2
      f.vertices=points.slice(0,-1).map(pt=>[(number(pt,0)-ox)*100/f.w,(number(pt,2)-oy)*100/f.h])
-     check(points[0].every((v,i)=>points.at(-1)[i]===v))
+     if(sh[56]===1&&!implicit){
+      check(points.length===u(sh,64)+1&&points.at(-2).every((v,i)=>points.at(-1)[i]===v))
+      f.openPath=true
+     }else check(points[0].every((v,i)=>points.at(-1)[i]===v))
     }
    }
    check(f.w>0&&f.h>0)
    if(!line&&sh[218]===9)f.emptyFrame=true
-   if(kind==='polygon'&&f.emptyFrame)f.polygonDescriptor=Array.from(sh.subarray(48,64))
+   if(kind==='polygon'&&(f.emptyFrame||f.openPath))f.polygonDescriptor=Array.from(sh.subarray(48,64))
    const copy=template.slice()
    const mapColor=s=>s===stroke?sh[line?4:40]:sh[4]
    writeDrawing(f,p,copy,mapColor,()=>{},u(sh,46),[],()=>key)
@@ -932,7 +937,7 @@ const PM = (()=>{
      check(f.src===pngPreview({width:l(expected.bitmap.header,18),height:l(expected.bitmap.header,30),pixels:expected.bitmap.pixels}),'Picture pixels changed')
      continue
     }
-    check(i===requested[j].i&&f.kind===expected.kind&&!!f.emptyFrame===!!expected.emptyFrame&&f.strokeType===(expected.strokeType||'solid')&&
+    check(i===requested[j].i&&f.kind===expected.kind&&!!f.openPath===!!expected.openPath&&!!f.emptyFrame===!!expected.emptyFrame&&f.strokeType===(expected.strokeType||'solid')&&
      f.stroke===ink(expected.stroke||(f.kind==='line'?expected.color:'#000000'))&&
      Math.abs(f.strokeWidth-(expected.strokeWidth??(f.kind==='line'?expected.h:0)))<=.101,'Changed drawing stroke or type')
     if(f.kind==='line'){
@@ -1270,11 +1275,30 @@ const PM = (()=>{
   const add=(map,id,item)=>{if(!map.has(id))map.set(id,[]);map.get(id).push(item)}
   if(!unpack&&!publication.pages.some(p=>p.frames.some(f=>f.group||f.chain)))return bytes
   const result=appendFrames(bytes,publication,[],({rows,put,table,pages,blocks,allocate,store,base,lists,facing})=>{
-   check(!facing,'Facing-page groups and stories require native spread bindings')
+   // A directory belongs to a sheet. Match in native spine coordinates,
+   // retaining the original frame references for group and story bindings.
+   function sheet(pub,i){
+    if(!facing)return pub.pages[i]
+    const indices=i?[2*i-1,2*i]:[0]
+    const frames=[],spaces=new Map()
+    for(const j of indices){
+     const page=pub.pages[j]
+     if(!page)continue
+     const space=sheetSpace(page,j,true)
+     for(const f of page.frames){
+      if(f.pasteboard)continue
+      spaces.set(f,space);frames.push(f)
+     }
+    }
+    return {frames,spaces}
+   }
    const directory=pages.map((pg,i)=>({i,id:u(pg,2),list:rows(u(pg,2),25,258)}))
    check(new Set(directory.map(dir=>dir.id)).size===directory.length,'Shared spread directory')
    const changed=new Set(),nesting=unpack?readNesting(base):new Map()
    const signature=(id,rows)=>id+'|'+rows.map(sh=>sh[0]+'.'+l(sh,254)).join(',')
+   // Adobe can reorder a group's records. Keep the membership keyed by
+   // native IDs, and still accept the ordered signatures from older saves.
+   const ordered=rows=>rows.slice().sort((a,b)=>l(a,254)-l(b,254))
    const types=[27,9,13,28,11,12],sizes=[24,16,1,30,80,4]
    function streams(block){
     return types.map((t,j)=>{
@@ -1286,9 +1310,10 @@ const PM = (()=>{
    function write(block,data){
     data.forEach((items,j)=>put(u(block,2*j),types[j],items.length,join(items)))
    }
-   function locate(sh,p){
+   function locate(sh,spread){
     const kind=sh[0]
-    const found=p.frames.filter(f=>{
+    const found=spread.frames.filter(f=>{
+     const p=spread.spaces?.get(f)||spread
      if(f.pasteboard||f.cell||(f.kind==='text'?1:f.metafile?15:f.src?6:shapeCodes[f.shape||f.kind])!==kind)return false
      const tmp=new Uint8Array(258)
      if(kind===3){
@@ -1341,7 +1366,15 @@ const PM = (()=>{
       if(!collect(node,[]))continue
       for(const marker of markers)remove.add(marker)
       const id=l(node.start,254),group='group-'+id
-      const saved=nesting.get(signature(id,members))
+      const sorted=ordered(members)
+      let saved=nesting.get(signature(id,members))
+      if(!saved&&new Set(sorted.map(row=>l(row,254))).size===members.length){
+       const snapshot=nesting.get(signature(id,sorted))
+       if(Array.isArray(snapshot)&&snapshot.length===members.length){
+        const byRow=new Map(sorted.map((row,j)=>[row,snapshot[j]]))
+        saved=members.map(row=>byRow.get(row))
+       }
+      }
       const valid=markers.length===2&&Array.isArray(saved)&&saved.length===members.length&&saved.every(path=>
        Array.isArray(path)&&path.length<=64&&path.every(v=>Number.isSafeInteger(v)&&v>=0))
       for(const [index,row] of members.entries()){
@@ -1398,7 +1431,7 @@ const PM = (()=>{
     if(!bindings.length)return false
    }else{
     for(const dir of directory){
-     const p=publication.pages[dir.i]
+     const p=sheet(publication,dir.i)
      for(const f of p.frames){
       if(!f.group&&!f.chain)continue
       const candidates=dir.list.filter(sh=>{
@@ -1473,7 +1506,8 @@ const PM = (()=>{
         return ids.get(id)
        }))
       }
-      nesting.set(signature(a,shapes),shapes.map(sh=>paths.get(sh)))
+      const sorted=ordered(shapes)
+      nesting.set(signature(a,sorted),sorted.map(sh=>paths.get(sh)))
      }
      const end=marker.slice()
      marker[40]=2;end[40]=1;d(marker,254,a);d(end,254,b)
@@ -1487,12 +1521,18 @@ const PM = (()=>{
     d(size,0,payload.length);store(join([nestingTag,size,payload]))
    }
    for(const dir of changed)lists.set(dir.id,dir.list)
-   if(unpack)bindings.forEach(t=>t.locate=locate)
+   if(unpack){
+    const cache=new Map()
+    for(const t of bindings)t.locate=(row,pub,i)=>{
+     if(!cache.has(i))cache.set(i,sheet(pub,i))
+     return locate(row,cache.get(i))
+    }
+   }
   })
   if(!unpack)return result
   if(!bindings.length)return null
   return {bytes:result,hidden,apply(pub){
-   const mapped=bindings.map(({row,i,locate,...props})=>[locate(row,pub.pages[i]),props])
+   const mapped=bindings.map(({row,i,locate,...props})=>[locate(row,pub,i),props])
    for(const [f,props] of mapped)Object.assign(f,props)
   }}
  }
@@ -2011,7 +2051,7 @@ const PM = (()=>{
    if(i)page.frames=page.frames.filter(f=>!f.pasteboard)
    check(Math.abs(page.w-p.w)<.15&&Math.abs(page.h-p.h)<.15&&frames.length===page.frames.length,'Page geometry did not round trip')
    const artwork=new DOMParser().parseFromString(page.art,'image/svg+xml')
-   check(artwork.querySelectorAll('polygon,polyline,ellipse,line,path').length>=p.frames.filter(f=>Object.hasOwn(shapeCodes,f.kind)).length,'Missing graphic on re-import')
+   check(artwork.querySelectorAll('polygon,polyline,ellipse,line,path,rect').length>=p.frames.filter(f=>Object.hasOwn(shapeCodes,f.kind)).length,'Missing graphic on re-import')
    const pictures=p.frames.filter(f=>f.kind==='image')
    if(pictures.length)check((page.art.match(/data:image\/png;base64/g)||[]).length===pictures.length,'Picture could not be reopened')
    for(const [j,f] of frames.entries()){

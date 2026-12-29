@@ -175,7 +175,8 @@ Use the Text tool to edit a single text frame within a group.
 Text Wrap
 Select a graphic and choose Element > Text Wrap. Choose a rectangular boundary,
 a shape contour or a full-width jump. Choose which side holds text and set the
-clearance in points. Akshara previews rotated contours. For PMD exchange use
+clearance in points. Uncheck **Same on all sides** to set independent left,
+right, top and bottom clearances in 0.05 pt increments. Akshara previews rotated contours. For PMD exchange use
 automatic rectangular wrapping or a full-width jump on supported graphics.
 Custom contours and forced sides can block saving. Check overset text before printing.
 
@@ -242,7 +243,12 @@ Use **Layout → Insert Pages** or **+** to add same-size pages to a supported
 single-page-per-spread PMD. New pages inherit the adjoining native page settings.
 You can reorder or remove populated pages when their native records can be
 separated safely. Deletion does not securely erase old bytes from a PMD.
-Facing pages support independent text and drawing edits. Artwork crossing
+Facing pages support text and drawing edits, including groups with uniquely
+identifiable members on either side. Akshara records inner group membership
+against native object IDs. PageMaker may show a single outer group, and
+rewriting IDs or discarding the extra records can lose inner membership.
+Supported open map paths and double rectangular borders reopen as editable
+objects. Table grids stay with their cells. Artwork crossing
 the spine may stay in the background. Changing the page count or order of
 facing spreads, shared records, nested groups and complex links can block saving.
 Keep a copy before switching between editors.

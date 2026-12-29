@@ -12,7 +12,7 @@ function framePaint(node,body,f,interactive=false){
  const svg=document.createElementNS(svgName,'svg')
  svg.classList.add('frameStroke')
  const kind=line?'line':shape==='circle'?'ellipse':shape==='polygon'?'polygon':'rect'
- const path=document.createElementNS(svgName,kind)
+ const path=document.createElementNS(svgName,kind==='polygon'&&f.openPath?'polyline':kind)
  const attrs={rect:{width:'100%',height:'100%',rx:f.radius||0},ellipse:{cx:'50%',cy:'50%',rx:'50%',ry:'50%'},line:{x1:0,y1:'50%',x2:'100%',y2:'50%'},polygon:{points:polygonPoints(f).map(p=>p.join(',')).join(' ')}}
  if(kind==='polygon'){
   svg.setAttribute('viewBox','0 0 100 100')
@@ -29,6 +29,16 @@ function framePaint(node,body,f,interactive=false){
   path.setAttribute('stroke-linecap','round')
  }
  svg.append(path);node.append(svg)
+ if(kind==='rect'&&['double','heavyOuter','heavyInner'].includes(f.strokeType)){
+  const thin=width/(f.strokeType==='double'?4:5),inset=width-thin
+  const inner=path.cloneNode()
+  path.setAttribute('stroke-width',thin*(f.strokeType==='heavyOuter'?2:1))
+  inner.setAttribute('stroke-width',thin*(f.strokeType==='heavyInner'?2:1))
+  for(const key of ['x','y'])inner.setAttribute(key,inset)
+  inner.setAttribute('width',Math.max(0,f.w-2*inset))
+  inner.setAttribute('height',Math.max(0,f.h-2*inset))
+  svg.append(inner)
+ }
  if(interactive&&(node.classList.contains('hollow')||line)){
   const hit=path.cloneNode()
   hit.removeAttribute('stroke-dasharray')
@@ -71,6 +81,8 @@ function paintDialog(first){
    })
   })
  const c=form.elements
+ if(f.kind==='box')for(const [id,name] of [['double','Double'],['heavyOuter','Thick outside'],['heavyInner','Thick inside']])
+  c.pattern.add(new Option(name,id))
  c.weight.value=f.strokeWidth??(line?f.h:0)
  c.pattern.value=f.strokeType||'solid'
  c.ink.value=f.stroke||(line?f.color:'#000000')
@@ -423,9 +435,14 @@ async function reviseSource({file,original,unmodified,snapshot,pictures},doc){
  if(split){
   const full=await readPublication(new File([result],file.name))
   if(full.next.pages.length!==next.pages.length)throw Error('Page count changed after adding drawings.')
-  const count=p=>new DOMParser().parseFromString(p.art||'<svg/>','image/svg+xml').querySelectorAll('polygon,polyline,ellipse,line,path,image').length
+  const count=p=>new DOMParser().parseFromString(p.art||'<svg/>','image/svg+xml').querySelectorAll('polygon,polyline,ellipse,line,path,image,rect').length
   for(const i of new Set(drawings.map(a=>a.i))){
-   if(count(full.next.pages[i])-count(next.pages[i])!==drawings.filter(a=>a.i===i).length)
+   const expected=drawings.filter(a=>a.i===i).reduce((sum,{frame:f})=>{
+    const compound=['double','heavyOuter','heavyInner'].includes(f.strokeType)&&!f.angle&&
+     Math.min(f.w,f.h)>2*f.strokeWidth&&f.strokeWidth>0
+    return sum+(compound?2:1)
+   },0)
+   if(count(full.next.pages[i])-count(next.pages[i])!==expected)
     throw Error('Page '+(i+1)+': missing artwork on re-import.')
   }
  }
