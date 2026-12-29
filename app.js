@@ -103,6 +103,16 @@ async function resolveLinkedPictures(origin,publication,token){
   }catch{ /* Keep the embedded preview and manual Locate action. */ }
  }
 }
+function spreadArtwork(p){
+ const other=doc.pages[p.spreadWith]
+ if(!other||doc.pages[other.spreadWith]!==p)return []
+ const offset=p.spreadWith>other.spreadWith?p.w:-other.w
+ return other.frames.flatMap((f,i)=>{
+  if(f.kind==='text'||f.pasteboard)return []
+  const b=objectBounds(f)
+  return b.x+offset< p.w&&b.x+b.w+offset>0?[{...f,x:f.x+offset,spreadIndex:i}]:[]
+ })
+}
 function draw(p,interactive=false,isMaster=false){
  const root=el('div','page')
  if(interactive)root.classList.add('working')
@@ -120,6 +130,15 @@ function draw(p,interactive=false,isMaster=false){
   // Expand the SVG viewport together with its image so off-sheet paths
   // stay at the same scale and origin. Printing still clips to the sheet.
   let art=p.art
+  if(p.tablePaint){
+   const xml=new DOMParser().parseFromString(art,'image/svg+xml')
+   const rect=xml.querySelector('[data-table-border]')
+   if(rect){
+    rect.style.fill=p.tablePaint
+    rect.style.fillOpacity=p.tablePaint==='none'?'0':'1'
+    art=new XMLSerializer().serializeToString(xml)
+   }
+  }
   if(interactive){
    art=art.replace(/viewBox="[^"]*"/,'viewBox="'+[-p.w,-p.h,3*p.w,3*p.h].join(' ')+'"')
    Object.assign(img.style,{width:'300%',height:'300%',left:'-100%',top:'-100%'})
@@ -127,7 +146,7 @@ function draw(p,interactive=false,isMaster=false){
   img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(art);img.style.position='absolute';root.append(img)
  }
  let foreground
- p.frames.forEach((f,i)=>{
+ p.frames.concat(spreadArtwork(p)).forEach((f,i)=>{
   if((f.pasteboard||f.nonprinting||hiddenLayer(f))&&!interactive)return
   const node=el('div','frame'),body=el('div','body')
   position(node,f);root.insertBefore(node,f.behindText?foreground||null:null);node.append(body)
@@ -160,6 +179,16 @@ function draw(p,interactive=false,isMaster=false){
    if(f.kind==='circle')body.style.borderRadius='50%'
   }
   framePaint(node,body,f,interactive);decorateFrame(node,body,f)
+  if(f.spreadIndex!=null){
+   node.classList.add('spreadContinuation')
+   if(interactive){
+    node.title='Select on facing page'
+    node.onpointerdown=e=>{
+     e.stopPropagation();go(p.spreadWith);setTool('pointer');pickFrame(f.spreadIndex,false)
+    }
+   }
+   return
+  }
   if(interactive){
    if(f.nonprinting&&!view.nonprinting||hiddenLayer(f))node.hidden=true
    node.dataset.i=i
@@ -479,7 +508,12 @@ async function readPublication(file){
  if(/\.akshara$/i.test(file.name))next=JSON.parse(await file.text())
  else{
   note('Reading PageMaker publication…')
-  const r=await fetch('/import',{method:'POST',body:file})
+  let body=file
+  if(/\.pmd$/i.test(file.name)){
+   try{body=PM.renderSpreads(new Uint8Array(await file.arrayBuffer()))||file}
+   catch{ /* Let the native reader try older or multi-stream imports. */ }
+  }
+  const r=await fetch('/import',{method:'POST',body})
   if(!r.ok)throw Error(await r.text())
   next={name,pages:await r.json()}
   for(const p of next.pages)if(p.art){
@@ -560,6 +594,12 @@ async function decodePublication(file,token=null,expand=true){
  await resolveLinkedPictures(origin,next,token)
  if(origin){
   next.pages.forEach((p,i)=>p.nativePage=i)
+  let facing=false
+  try{facing=PM.facingPages(new Uint8Array(await openedFile.arrayBuffer()))}catch{ /* Older import-only formats. */ }
+  if(facing)for(let i=1;i+1<next.pages.length;i+=2){
+   next.pages[i].spreadWith=i+1
+   next.pages[i+1].spreadWith=i
+  }
   origin.expanded=structuredClone(next)
  }
  return {next,origin,openedFile,fitted}

@@ -62,6 +62,21 @@ function settingsForm(title,html,apply){
 function paintDialog(first){
  const f=current()
  if(!f)return note('Select a frame or a line first')
+ if(f.cell&&page().tableBounds){
+  const p=page(),rect=new DOMParser().parseFromString(p.art,'image/svg+xml').querySelector('[data-table-border]')
+  const paint=p.tablePaint||(rect.style.fillOpacity&&Number(rect.style.fillOpacity)===0?'none':rect.style.fill)
+  const form=settingsForm('Table background',`
+   <label>Entire table<input name="ink" type="color"></label>
+   <label>Transparent<input name="clear" type="checkbox"></label>`,v=>{
+    change(()=>{p.tablePaint=v.has('clear')?'none':v.get('ink')})
+   })
+  const ctx=document.createElement('canvas').getContext('2d')
+  ctx.fillStyle=paint==='none'?'#ffffff':paint
+  form.elements.ink.value=ctx.fillStyle
+  form.elements.clear.checked=paint==='none'
+  form.elements.ink.oninput=()=>form.elements.clear.checked=false
+  return
+ }
  const shape=['circle','box','polygon'].includes(f.kind),line=f.kind==='line'
  const form=settingsForm('Stroke and Fill',`
   <fieldset><legend>Stroke</legend>
@@ -325,12 +340,12 @@ async function encodePublication(doc,sourcePMD,strict){
    putRuns(f,runsOf(f).map(r=>anu.fonts.has(r.font)?{...r,text:r.text.replace(/[!-@\[-\x60{-~]/g,c=>String.fromCharCode(0xf000+c.charCodeAt(0)))}:r))
  }
  const plain=structuredClone(layout)
- for(const p of plain.pages)delete p.nativePage
+ for(const p of plain.pages){delete p.nativePage;delete p.spreadWith;delete p.tablePaint}
  for(const p of plain.pages)for(const f of p.frames){
   delete f.chain;delete f.order;delete f.autoflow;delete f.group;delete f.innerGroups
  }
  const hidden=sourcePMD?.hidden
- const wrap=bytes=>PM.relationships(bytes,layout,false,hidden)
+ const wrap=bytes=>PM.paintTables(PM.relationships(bytes,layout,false,hidden),layout)
  if(!sourcePMD)return wrap(await PM.exportNew(layout))
  if(!strict&&!doc.pages.some(p=>p.art||p.frames.some(f=>f.metafile||f.linkName)))return wrap(await PM.exportNew(layout))
  try{return wrap(await reviseSource(sourcePMD,plain))}
@@ -436,12 +451,20 @@ async function reviseSource({file,original,unmodified,snapshot,pictures},doc){
   const full=await readPublication(new File([result],file.name))
   if(full.next.pages.length!==next.pages.length)throw Error('Page count changed after adding drawings.')
   const count=p=>new DOMParser().parseFromString(p.art||'<svg/>','image/svg+xml').querySelectorAll('polygon,polyline,ellipse,line,path,image,rect').length
-  for(const i of new Set(drawings.map(a=>a.i))){
-   const expected=drawings.filter(a=>a.i===i).reduce((sum,{frame:f})=>{
+  const facing=PM.facingPages(result)
+  const expectedByPage=new Map()
+  for(const {i,frame:f} of drawings){
     const compound=['double','heavyOuter','heavyInner'].includes(f.strokeType)&&!f.angle&&
      Math.min(f.w,f.h)>2*f.strokeWidth&&f.strokeWidth>0
-    return sum+(compound?2:1)
-   },0)
+    const add=j=>expectedByPage.set(j,(expectedByPage.get(j)||0)+(compound?2:1))
+    const left=i%2?i:i-1
+    if(facing&&i&&next.pages[left+1]){
+     const b=objectBounds(f),x=b.x-(i===left?next.pages[i].w:0)
+     if(x<0)add(left)
+     if(x+b.w>0||x===0)add(left+1)
+    }else add(i)
+  }
+  for(const [i,expected] of expectedByPage){
    if(count(full.next.pages[i])-count(next.pages[i])!==expected)
     throw Error('Page '+(i+1)+': missing artwork on re-import.')
   }

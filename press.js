@@ -131,6 +131,22 @@ function arrange(action){
   if(items.some(item=>item.wrap))reflowAll()
  })
 }
+// PageMaker stores custom wrap vertices in points from the top left of
+// the rotated bounding box. The vertices already include the clearances.
+function contourPoints(f){
+ if(f.wrap.points)return f.wrap.points
+ const {gap,gaps}=f.wrap,[l,r,t,b]=gaps||[gap,gap,gap,gap]
+ const box=objectBounds(f),g=f.mask?{...f.mask.outline,...PM.maskBounds(f)}:f
+ const kind=g.shape||g.kind
+ const points=kind==='polygon'?polygonPoints(g):kind==='circle'?
+  Array.from({length:48},(_,i)=>[50+50*Math.cos(i*Math.PI/24),50+50*Math.sin(i*Math.PI/24)]):
+  [[0,0],[100,0],[100,100],[0,100]]
+ const a=(g.angle||0)*Math.PI/180,c=Math.cos(a),s=Math.sin(a)
+ return points.map(([x,y])=>{
+  const u=(x/100-.5)*(g.w+l+r),v=(y/100-.5)*(g.h+t+b)
+  return [g.x+g.w/2-box.x+(r-l)/2+u*c-v*s,g.y+g.h/2-box.y+(b-t)/2+u*s+v*c].map(n=>Math.round(n*20)/20)
+ })
+}
 function wrapDialog(){
  const f=current()
  if(!f||f.kind==='text')return note('Select a graphic to wrap text around it')
@@ -141,18 +157,27 @@ function wrapDialog(){
  <fieldset><legend>Clearance · pt</legend>
  <label>Same on all sides<input type="checkbox" name="uniform"></label>
  ${edges.map((name,i)=>'<label>'+name+'<input type="number" step="any" min="0" max="1638.35" name="gap'+i+'" required></label>').join('')}
- </fieldset><small>Use Bounding box with Larger side or Jump over object for PMD exchange.</small>`,v=>{
+ </fieldset><label>Custom contour · x,y in pt<textarea name="vertices" rows="4" placeholder="One point per line"></textarea></label>
+ <small>For Shape contour, enter points from the top left of the bounding box, including clearance. Leave blank to follow the shape. Use Larger side for PMD.</small>`,v=>{
+  let points
+  if(v.get('mode')==='contour'&&v.get('vertices').trim()){
+   points=v.get('vertices').trim().split(/\n/).map(line=>line.trim().split(/[,\s]+/).map(Number))
+   if(points.length<3||points.length>512||points.some(pt=>pt.length!==2||pt.some(n=>!Number.isFinite(n)||Math.abs(n)>1638.35)))
+    return 'Enter 3 to 512 coordinate pairs in points.'
+  }
   change(()=>{
    if(v.get('mode')==='off')delete f.wrap
    else{
     const gaps=edges.map((_,i)=>Math.round(+v.get('gap'+i)*20)/20)
     f.wrap={mode:v.get('mode'),side:v.get('side'),gap:gaps[0]}
     if(gaps.some(n=>n!==gaps[0]))f.wrap.gaps=gaps
+    if(points)f.wrap.points=points
    }
    reflowAll()
   })
  })
  const controls=form.elements
+ controls.vertices.value=f.wrap?.points?.map(pair=>pair.join(', ')).join('\n')||''
  controls.mode.value=f.wrap?.mode||'box';controls.side.value=f.wrap?.side||'auto'
  controls.uniform.checked=!f.wrap?.gaps
  const inputs=edges.map((_,i)=>controls['gap'+i])
@@ -167,14 +192,21 @@ function wrapDialog(){
 // contribute no characters to the selection, clipboard or saved story.
 function wrapStory(body,f,p){
  if(!p||f.cell)return
- const obstacles=p.frames.filter(g=>g.wrap&&!hiddenLayer(g)&&g.kind!=='text')
+ const obstacles=p.frames.concat(spreadArtwork(p)).filter(g=>g.wrap&&!hiddenLayer(g)&&g.kind!=='text')
  if(!obstacles.length)return
  const count=Math.max(2,Math.min(1600,Math.ceil(f.h/2)))
  const left=new Float32Array(count+1),right=new Float32Array(count+1)
  for(const g of obstacles){
   const {mode,side,gap,gaps}=g.wrap
-  const [west,east,north,south]=gaps||[gap,gap,gap,gap]
-  const outline=g.mask?{...g.mask.outline,...PM.maskBounds(g)}:g
+  const custom=mode==='contour'&&g.wrap.points
+  const [west,east,north,south]=custom?[0,0,0,0]:gaps||[gap,gap,gap,gap]
+  let outline=g.mask?{...g.mask.outline,...PM.maskBounds(g)}:g
+  if(custom){
+   const box=objectBounds(g),xs=custom.map(p=>p[0]),ys=custom.map(p=>p[1])
+   const x=Math.min(...xs),y=Math.min(...ys),w=Math.max(...xs)-x,h=Math.max(...ys)-y
+   if(!w||!h)continue
+   outline={kind:'polygon',x:box.x+x,y:box.y+y,w,h,vertices:custom.map(([a,b])=>[100*(a-x)/w,100*(b-y)/h])}
+  }
   const local=(f.angle||0)*Math.PI/180
   const angle=(outline.angle||0)*Math.PI/180-local,c=Math.cos(angle),s=Math.sin(angle)
   const dx=outline.x+outline.w/2-f.x-f.w/2,dy=outline.y+outline.h/2-f.y-f.h/2

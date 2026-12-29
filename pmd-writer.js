@@ -615,19 +615,33 @@ const PM = (()=>{
   if(empty||!f.text)return [box]
   return [box,{...f,strokeWidth:0,fill:'transparent'}]
  }
- function readWrap(sh){
-  if(sh[14]!==2||![2,8].includes(sh[15]))return
+ function readWrap(sh,points){
+  if(![2,8].includes(sh[14])||![2,8].includes(sh[15]))return
   const gaps=[16,18,20,22].map(at=>view(sh).getInt16(at,true)/20)
   if(gaps.some(n=>n<0))return
   const wrap={mode:sh[15]===2?'skip':'box',side:'auto',gap:gaps[0]}
   if(gaps.some(n=>n!==gaps[0]))wrap.gaps=gaps
+  if(sh[14]===8){
+   check(sh[15]===8&&points&&points.length>=3&&points.length<=512,'Unsupported custom contour')
+   wrap.mode='contour'
+   wrap.points=points.map(pt=>[0,2].map(k=>view(pt).getInt16(k,true)/20))
+  }
   return wrap
  }
- function writeWrap(sh,f){
+ function writeWrap(sh,f,slot,put){
   if(!f.wrap)return
   const {mode,side,gap,gaps}=f.wrap
-  check((mode==='box'&&side==='auto')||mode==='skip','Use bounding box with automatic side or jump over for native PMD wrap')
+  check((['box','contour'].includes(mode)&&side==='auto')||mode==='skip','Choose Larger side for native PageMaker text wrap')
   sh[14]=2;sh[15]=mode==='skip'?2:8
+  w(sh,26,65535)
+  if(mode==='contour'){
+   const points=contourPoints(f)
+   check(points.length>=3&&points.length<=512&&slot<65535,'Invalid contour directory')
+   const bytes=new Uint8Array(4*points.length)
+   points.forEach(([x,y],i)=>{coord(bytes,i*4,x);coord(bytes,i*4+2,y)})
+   sh[14]=8;w(sh,26,slot)
+   put(slot,17,points.length,bytes)
+  }
   for(let j=0;j<4;j++){
    const n=gaps?.[j]??gap
    check(Number.isFinite(n)&&n>=0&&n*20<=32767,'Invalid wrap clearance')
@@ -636,7 +650,7 @@ const PM = (()=>{
  }
  function writeDrawing(f,p,sh,color,put,slot,transforms,allocate){
   check(Object.hasOwn(shapeCodes,f.kind)&&!f.radius&&!f.mask,'Unsupported drawing or wrap')
-  writeWrap(sh,f)
+  writeWrap(sh,f,slot+(f.kind==='polygon'?1:0),put)
   const pattern=f.strokeType||'solid',line=f.kind==='line'
   check(Object.hasOwn(pens,pattern),'Unsupported stroke')
   check(![1,2,3].includes(pens[pattern])||f.kind==='box','Compound borders require a rectangle')
@@ -687,10 +701,38 @@ const PM = (()=>{
  // remain untouched in the background publication.
  // Facing publications put the horizontal origin on the spine. The
  // bounds codecs use half the supplied width as their origin.
- const sheetIndex=(i,facing)=>facing?Math.ceil(i/2):i
+ // Native facing pages have separate directories but share a spine.
+ // Some older imports already contain a single directory per spread.
+ const sheetIndex=(i,facing)=>facing==='paired'?Math.ceil(i/2):i
+ function facingPages(bytes){
+  const data=stream(bytes)
+  return !!(data[l(data,records(data)[0]+4)]&2)
+ }
  const sheetSpace=(p,i,facing)=>facing?{w:i%2?p.w*2:0,h:p.h}:p
- function checkSheets(n,count,facing){
-  check(n===(facing?Math.floor(count/2)+1:count),'Unsupported spread layout')
+ function sheetMode(n,count,facing){
+  if(n===count)return facing
+  check(facing&&n===Math.floor(count/2)+1,'Unsupported spread layout')
+  return 'paired'
+ }
+ // libpagemaker renders one directory per spread. Merge the two lists
+ // only for the renderer, never for the original or the PMD writer.
+ function renderSpreads(bytes){
+  const data=stream(bytes),table=records(data),global=l(data,table[0]+4)
+  if(!(data[global]&2))return
+  const count=u(data,global+48)
+  if(count<2)return
+  return appendFrames(bytes,{pages:{length:count}},[],({pages,rows,put,facing})=>{
+   if(facing==='paired')return false
+   const spreads=[pages[0]]
+   for(let i=1;i<pages.length;i+=2){
+    const left=pages[i],right=pages[i+1],id=u(left,2)
+    spreads.push(left)
+    if(!right||id===u(right,2))continue
+    const list=rows(id,25,258).concat(rows(u(right,2),25,258))
+    put(id,25,list.length,join(list))
+   }
+   put(1,5,spreads.length,join(spreads))
+  })
  }
  async function splitDrawings(bytes,pages,requested){
   const data=stream(bytes),table=records(data),template=record('rect')
@@ -713,8 +755,7 @@ const PM = (()=>{
   const sheets=read(table[1],5,472),colors=read(table[8],21,210)
   const pageSlots=sheets.map(row=>u(row,2))
   check(new Set(pageSlots).size===pageSlots.length,'Shared shape lists')
-  const facing=!!(data[l(data,table[0]+4)]&2)
-  checkSheets(sheets.length,pages.length,facing)
+  const facing=sheetMode(sheets.length,pages.length,!!(data[l(data,table[0]+4)]&2))
   const transforms=new Map()
   for(const at of table)if(data[at+1]===40){
    for(const tr of read(at,40,26))transforms.set(l(tr,22),tr)
@@ -752,7 +793,7 @@ const PM = (()=>{
     return f
   }
   async function decode(sh,p){
-   const wrap=readWrap(sh)
+   const wrap=readWrap(sh,sh[14]===8?read(table[u(sh,26)],17,4):null)
    if(sh[0]===15){
     const id=l(sh,254),slot=u(sh,48),at=table[slot]
     check((!u(sh,2)&&!l(sh,220)||u(sh,2)===1024&&l(sh,220)===free)&&u(sh,50)===15)
@@ -836,6 +877,7 @@ const PM = (()=>{
    const copy=template.slice()
    const mapColor=s=>s===stroke?sh[line?4:40]:sh[4]
    writeDrawing(f,p,copy,mapColor,()=>{},u(sh,46),[],()=>key)
+   if(wrap?.points)w(copy,26,u(sh,26))
    // Adobe also writes ungrouped vectors with a null parent of -1,
    // and zero padding for unused line fields. Normalize only these cases.
    if(u(sh,2)===1024&&l(sh,220)===free){
@@ -866,16 +908,18 @@ const PM = (()=>{
   const drawings=[]
   for(const [sheet,pg] of sheets.entries()){
    const at=table[u(pg,2)]
-   const left=facing&&sheet?2*sheet-1:sheet,right=facing?2*sheet:sheet
-   // Keep the original grid for the table cell importer.
-   if(!requested&&[pages[left],pages[right]].some(p=>p?.frames.some(f=>f.cell)))continue
+   const left=facing==='paired'&&sheet?2*sheet-1:sheet,right=facing==='paired'?2*sheet:sheet
+   // Keep the native rules and outer border that recoverTable uses.
+   // Independent artwork inside the grid can still be separated.
+   const tablePage=!requested&&[pages[left],pages[right]].some(p=>p?.frames.some(f=>f.cell))
    // Compact the private copy across all leaves of a split shape list.
    const leaves=data[at+1]===1?Array.from({length:u(data,at+2)},(_,j)=>l(data,at+4)+10*j):[at]
    if(!leaves.every(k=>data[k+1]===25))continue
    const list=read(at,25,258)
    // Adobe can append a story after a drawing. Compact only the private
    // working stream, retaining every unrecognized record in its original order.
-   const first=requested?list.length-requested.filter(a=>sheetIndex(a.i,facing)===sheet).length:0
+   const additions=requested?.filter(a=>sheetIndex(a.i,facing)===sheet)
+   const first=additions?list.length-additions.length:0
    let n=0,behind=list.some(r=>r[0]===1)
    const firstDrawing=drawings.length
    const targets=new Set(list.filter(r=>r[0]===6&&l(r,226)).map(r=>l(r,226)))
@@ -885,11 +929,12 @@ const PM = (()=>{
     if(row[0]===1)behind=false
     // A graphic crossing the spine is painted on both pages by the
     // collector. Preserve one native record rather than duplicating it.
-    const crossing=left!==right&&pages[right]&&number(row,6)<0&&number(row,10)>0
-    const i=number(row,10)<=0||!pages[right]?left:right
+    const i=additions?.[j-first]?.i??(number(row,10)<=0||!pages[right]?left:right)
     const p=sheetSpace(pages[i],i,facing)
     let frame
-    if(!crossing&&j>=first)try{frame=await decode(row,p)}catch{ /* Keep foreign records intact. */ }
+    const grid=tablePage&&(row[0]===3||row[0]===4&&(!pages[i].tableBounds||
+     pages[i].tableBounds.every((v,k)=>Math.abs(number(row,6+k*2)+(k%2?p.h:p.w)/2-v)<.11)))
+    if(!grid&&j>=first)try{frame=await decode(row,p)}catch{ /* Keep foreign records intact. */ }
     if(!requested&&targets.has(l(row,254)))frame=null
     if(frame?.src&&l(row,226)){
      const clip=list[j+1]
@@ -925,8 +970,9 @@ const PM = (()=>{
     const expected=requested[j].frame
     if(expected.wrap){
      const test=new Uint8Array(258)
-     writeWrap(test,expected)
-     check(JSON.stringify(f.wrap)===JSON.stringify(readWrap(test)),'Graphic wrap changed')
+     let points
+     writeWrap(test,expected,0,(_,type,n,b)=>{points=Array.from({length:n},(_,i)=>b.subarray(i*4,i*4+4))})
+     check(JSON.stringify(f.wrap)===JSON.stringify(readWrap(test,points)),'Graphic wrap changed')
     }
     if(expected.src){
      check(i===requested[j].i&&f.src&&['x','y','w','h','angle'].every(k=>Math.abs((f[k]||0)-(expected[k]||0))<.16),'Picture geometry changed')
@@ -968,7 +1014,9 @@ const PM = (()=>{
    return Array.from({length:u(data,at+2)},(_,j)=>u(data,l(data,at+4)+472*j+2))
   }
   collect(sheet)
-  const sheetOf=a=>sheetIndex(a.i,!!(data[l(data,table[0]+4)]&2))
+  const global=l(data,table[0]+4)
+  const mode=sheetMode(slots.length,u(data,global+48),!!(data[global]&2))
+  const sheetOf=a=>sheetIndex(a.i,mode)
   for(const i of new Set(drawings.filter(positioned).map(sheetOf))){
    const at=table[slots[i]],n=u(data,at+2),off=l(data,at+4)
    const added=drawings.filter(a=>sheetOf(a)===i)
@@ -1057,7 +1105,7 @@ const PM = (()=>{
      writeStory(f,sh,allocate(26),table.length,put,font,color,seed,blocks,l(pg,468),allocate(27))
     }else if(f.kind==='image'){
      writePicture(sh,f,table,put,offCandidate)
-     writeWrap(sh,f)
+     writeWrap(sh,f,table.length,put)
     }else writeDrawing(f,p,sh,color,put,table.length,transforms,allocate)
     connectMask(f.pasteboard?boardShapes:shapes,f,sh)
     if(f.pasteboard)boardShapes.push(sh);else shapes.push(sh)
@@ -1167,6 +1215,23 @@ const PM = (()=>{
    put(1,5,expanded.length,join(expanded))
   })
  }
+ function paintTables(bytes,publication){
+  if(!publication.pages.some(p=>p.tablePaint))return bytes
+  return appendFrames(bytes,publication,[],({rows,pages,lists,facing,color})=>{
+   for(const [i,p] of publication.pages.entries()){
+    if(!p.tablePaint)continue
+    const space=sheetSpace(p,i,facing),id=u(pages[sheetIndex(i,facing)],2)
+    const shapes=lists.get(id)||rows(id,25,258)
+    const borders=shapes.filter(sh=>sh[0]===4&&l(sh,28)===free&&p.tableBounds?.every((v,k)=>
+      Math.abs(view(sh).getInt16(6+2*k,true)/20+(k%2?space.h:space.w)/2-v)<.11))
+    check(borders.length===1,'Cannot uniquely identify the native table border')
+    const sh=borders[0],clear=p.tablePaint==='none'
+    sh[4]=clear?0:color(p.tablePaint)
+    sh[38]=clear?0:2;sh[224]=100
+    lists.set(id,shapes)
+   }
+  })
+ }
  function appendFrames(bytes,publication, additions,edit){
   const base=stream(bytes),table=records(base).map(at=>base.slice(at,at+16))
   function rows(id,type,size){
@@ -1182,8 +1247,7 @@ const PM = (()=>{
    return result
   }
   const pages=rows(1,5,472),blocks=rows(2,26,36),fonts=rows(3,19,94),colors=rows(8,21,210)
-  const facing=!!(base[l(table[0],4)]&2)
-  checkSheets(pages.length,publication.pages.length,facing)
+  const facing=sheetMode(pages.length,publication.pages.length,!!(base[l(table[0],4)]&2))
   const parts=[base]
   let pos=base.length
   function store(data){
@@ -1201,7 +1265,7 @@ const PM = (()=>{
   const slot=table.findIndex(r=>r[1]===40||r[1]===1&&r[11]===40)
   const transforms=slot<0?[]:rows(slot,40,26),previous=transforms.length
   const groups=new Map()
-  if(edit&&edit({rows,put,table,pages,blocks,allocate,store,base,lists:groups,facing})===false)return bytes
+  if(edit&&edit({rows,put,table,pages,blocks,allocate,store,base,lists:groups,facing,color})===false)return bytes
   for(const {i,frame:f,originalPicture} of additions){
    const pg=pages[sheetIndex(i,facing)],page=sheetSpace(publication.pages[i],i,facing),sid=u(pg,2)
    check(!f.chain&&!f.mask&&!f.nonprinting&&!f.layer&&!f.href&&!f.pasteboard&&
@@ -1221,8 +1285,8 @@ const PM = (()=>{
      d(saved,28,l(shape,28))
      shape.set(saved)
     }else writePicture(shape,f,table,put,()=>pos,originalPicture)
-    if(f.metafile&&readWrap(shape)&&!f.wrap){shape[14]=1;shape[15]=8;shape.fill(0,16,24)}
-    writeWrap(shape,f)
+    if(f.metafile&&[2,8].includes(shape[14])&&!f.wrap){shape[14]=1;shape[15]=8;shape.fill(0,16,24);w(shape,26,65535)}
+    writeWrap(shape,f,table.length,put)
    }else writeDrawing(f,page,shape,color,put,table.length,transforms,allocate)
    connectMask(groups.get(sid),f,shape)
    groups.get(sid).push(shape)
@@ -1256,7 +1320,8 @@ const PM = (()=>{
  // text/style streams per story and a pair of type-14 sentinels per group.
  // Adobe Group flattens the selection. Store just the inner memberships
  // outside the active directory, alongside the previous incremental records.
- // Trust only paths whose complete native object IDs still match.
+ // Prefer exact IDs. If Adobe renumbers members, require the same parent,
+ // unique member geometry and an unchanged relative arrangement.
  const nestingTag=new TextEncoder().encode('AksharaGroups1:')
  function readNesting(base){
   for(let at=Math.floor((base.length-20)/64)*64;at>=0;at-=64){
@@ -1279,7 +1344,7 @@ const PM = (()=>{
    // retaining the original frame references for group and story bindings.
    function sheet(pub,i){
     if(!facing)return pub.pages[i]
-    const indices=i?[2*i-1,2*i]:[0]
+    const indices=i&&facing==='paired'?[2*i-1,2*i]:[i]
     const frames=[],spaces=new Map()
     for(const j of indices){
      const page=pub.pages[j]
@@ -1296,6 +1361,14 @@ const PM = (()=>{
    check(new Set(directory.map(dir=>dir.id)).size===directory.length,'Shared spread directory')
    const changed=new Set(),nesting=unpack?readNesting(base):new Map()
    const signature=(id,rows)=>id+'|'+rows.map(sh=>sh[0]+'.'+l(sh,254)).join(',')
+   function relativeGroup(id,rows){
+    const x=Math.min(...rows.map(sh=>view(sh).getInt16(6,true)))
+    const y=Math.min(...rows.map(sh=>view(sh).getInt16(8,true)))
+    const entries=rows.map(sh=>({sh,key:[sh[0],...[6,8,10,12].map((at,j)=>
+     view(sh).getInt16(at,true)-(j%2?y:x))].join('.')})).sort((a,b)=>a.key<b.key?-1:a.key>b.key?1:0)
+    if(entries.some((e,i)=>i&&entries[i-1].key===e.key))return
+    return {key:'layout:'+id+'|'+entries.map(e=>e.key).join(','),rows:entries.map(e=>e.sh)}
+   }
    // Adobe can reorder a group's records. Keep the membership keyed by
    // native IDs, and still accept the ordered signatures from older saves.
    const ordered=rows=>rows.slice().sort((a,b)=>l(a,254)-l(b,254))
@@ -1373,6 +1446,13 @@ const PM = (()=>{
        if(Array.isArray(snapshot)&&snapshot.length===members.length){
         const byRow=new Map(sorted.map((row,j)=>[row,snapshot[j]]))
         saved=members.map(row=>byRow.get(row))
+       }
+      }
+      if(!saved&&nesting.size){
+       const match=relativeGroup(id,members),paths=match&&nesting.get(match.key)
+       if(Array.isArray(paths)&&paths.length===members.length){
+        const byRow=new Map(match.rows.map((sh,i)=>[sh,paths[i]]))
+        saved=members.map(sh=>byRow.get(sh))
        }
       }
       const valid=markers.length===2&&Array.isArray(saved)&&saved.length===members.length&&saved.every(path=>
@@ -1508,6 +1588,8 @@ const PM = (()=>{
       }
       const sorted=ordered(shapes)
       nesting.set(signature(a,sorted),sorted.map(sh=>paths.get(sh)))
+      const match=relativeGroup(a,shapes)
+      if(match)nesting.set(match.key,match.rows.map(sh=>paths.get(sh)))
      }
      const end=marker.slice()
      marker[40]=2;end[40]=1;d(marker,254,a);d(end,254,b)
@@ -1594,7 +1676,8 @@ const PM = (()=>{
   // Repeated labels can live in identical boxes on different pages. Match
   // the native page first, then compare the original (possibly tilted) bounds.
   const pages=entries(5,472)
-  const facing=!!(initial[l(table[0],4)]&2)
+  const global=l(table[0],4)
+  const facing=sheetMode(pages.length,u(initial,global+48),!!(initial[global]&2))
   function pageShapes(i){
    const row=pages[i],r=row==null?null:table[u(initial,row+2)]
    if(!r)return null
@@ -2070,5 +2153,5 @@ const PM = (()=>{
   }
   return bytes
  }
- return {expandCrop,tiffPreview,maskBounds,relativeMask,raster,relationships,restoreUnderlays,frameParts,splitDrawings,appendFrames,resizePages,convertTelugu,anuTelugu,repairRa,repairKsha,portableSeed,create,exportNew,revise,stream,decodeRaster}
+ return {renderSpreads,paintTables,facingPages,expandCrop,tiffPreview,maskBounds,relativeMask,raster,relationships,restoreUnderlays,frameParts,splitDrawings,appendFrames,resizePages,convertTelugu,anuTelugu,repairRa,repairKsha,portableSeed,create,exportNew,revise,stream,decodeRaster}
 })()
