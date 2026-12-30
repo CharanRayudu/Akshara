@@ -502,7 +502,7 @@ async function openNative(url,options){
  }catch(e){dialog('Open publication',e.message)}
 }
 $('openFile').onclick=()=>window.aksharaDesktop?openNative('/open-pmd',{method:'POST'}):pick('.pmd,.pm6,.p65',openPublication)
-async function readPublication(file){
+async function readPublication(file,recoverCells=true){
  const name=file.name.replace(/\.[^.]+$/,'')
  let next
  if(/\.akshara$/i.test(file.name))next=JSON.parse(await file.text())
@@ -531,7 +531,7 @@ async function readPublication(file){
   typeof m?.name==='string'&&m.page?.w>0&&m.page.h>0&&Array.isArray(m.page.frames)&&
   m.page.frames.every(f=>f&&(!f.src||/^data:image\/(png|jpeg|webp);base64,/.test(f.src)))
  )))throw Error('Invalid master pages')
- const repaired=next.pages.map(recoverTable).some(Boolean)
+ const repaired=recoverCells&&next.pages.map(recoverTable).some(Boolean)
  const board=next.pages[0].pasteboard
  if(board){
   delete next.pages[0].pasteboard
@@ -585,6 +585,7 @@ async function decodePublication(file,token=null,expand=true){
   origin.pictures=split.pictures
   origin.unmodified=working
   origin.snapshot=structuredClone(next)
+  PM.restoreSides(new Uint8Array(await openedFile.arrayBuffer()),next.pages)
  }
  if(structure){
   try{structure.apply(next)}catch{return decodePublication(openedFile,token,false)}

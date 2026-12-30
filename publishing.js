@@ -334,8 +334,30 @@ async function encodePublication(doc,sourcePMD,strict){
   return encodePublication(expanded,origin,true)
  }
  const layout=structuredClone(doc)
+ const sided=new Map()
+ const flow=new Map()
+ for(const [i,p] of layout.pages.entries()){
+  const old=sourcePMD?.expanded?.pages[i]
+  if(!p.frames.some(f=>f.wrap)&&!old?.frames.some(f=>f.wrap))continue
+  for(const f of p.frames)if(f.kind==='text'&&f.text&&!f.cell&&!f.pasteboard){
+   const bands=wrapStory(null,f,p)
+   if(bands&&(bands.left.some(Boolean)||bands.right.some(Boolean)))flow.set(f,bands)
+   else if(old?.frames.some(g=>g.wrap)){
+    const prior=wrapStory(null,f,old)
+    if(prior&&(prior.left.some(Boolean)||prior.right.some(Boolean)))flow.set(f,null)
+   }
+  }
+ }
  for(const p of layout.pages)for(const f of p.frames){
   if(f.crop)await PM.expandCrop(f)
+  if(['left','right'].includes(f.wrap?.side)&&['box','contour'].includes(f.wrap.mode)){
+   const points=sidedContour(f,p.w)
+   const key=PM.sideKey(f,points)
+   const old=sided.get(key)
+   if(old&&JSON.stringify(old)!==JSON.stringify(f.wrap))throw Error('Overlapping wrap boundaries have conflicting settings')
+   sided.set(key,f.wrap)
+   f.wrap={...f.wrap,mode:'contour',side:'auto',points}
+  }
   if(f.kind==='text'&&/[!-@\[-\x60{-~]/.test(f.text)&&runsOf(f).some(r=>anu.fonts.has(r.font)&&/[!-@\[-\x60{-~]/.test(r.text)))
    putRuns(f,runsOf(f).map(r=>anu.fonts.has(r.font)?{...r,text:r.text.replace(/[!-@\[-\x60{-~]/g,c=>String.fromCharCode(0xf000+c.charCodeAt(0)))}:r))
  }
@@ -345,7 +367,7 @@ async function encodePublication(doc,sourcePMD,strict){
   delete f.chain;delete f.order;delete f.autoflow;delete f.group;delete f.innerGroups
  }
  const hidden=sourcePMD?.hidden
- const wrap=bytes=>PM.paintTables(PM.relationships(bytes,layout,false,hidden),layout)
+ const wrap=bytes=>PM.paintTables(PM.relationships(bytes,layout,false,hidden,sided,flow),layout)
  if(!sourcePMD)return wrap(await PM.exportNew(layout))
  if(!strict&&!doc.pages.some(p=>p.art||p.frames.some(f=>f.metafile||f.linkName)))return wrap(await PM.exportNew(layout))
  try{return wrap(await reviseSource(sourcePMD,plain))}

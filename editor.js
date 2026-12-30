@@ -518,6 +518,47 @@ function recoverTable(p){
  const xml=new DOMParser().parseFromString(p.art,'image/svg+xml')
  const elements=name=>Array.from(xml.getElementsByTagNameNS('http://www.w3.org/2000/svg',name))
  const lines=elements('line')
+ if(lines.length<2||!p.frames.some(f=>f.kind==='text'&&/[\t\n]/.test(f.text)))return false
+ // Score the borders against actual rule endpoints. A page background,
+ // stamp or inset rectangle can precede the grid in drawing order.
+ const candidates=[]
+ const outlines=[...elements('rect'),...elements('polygon')]
+ for(const node of outlines){
+  if(node.hasAttribute('transform'))continue
+  const polygon=node.localName==='polygon'
+  let [x,y,w,h]=['x','y','width','height'].map(k=>+node.getAttribute(k))
+  if(polygon){
+   const coords=node.getAttribute('points')?.trim().split(/[\s,]+/).map(Number)
+   if(!coords||coords.length<6||coords.length%2||!coords.every(Number.isFinite))continue
+   const xs=coords.filter((_,i)=>!(i%2)),ys=coords.filter((_,i)=>i%2)
+   x=Math.min(...xs);y=Math.min(...ys);w=Math.max(...xs)-x;h=Math.max(...ys)-y
+  }
+  if(!(w>0&&h>0))continue
+  const score=lines.length*outlines.length>2000000?0:lines.reduce((n,line)=>{
+   const [a,b,c,d]=['x1','y1','x2','y2'].map(k=>+line.getAttribute(k))
+   if(Math.min(a,c)<x-2||Math.max(a,c)>x+w+2||Math.min(b,d)<y-2||Math.max(b,d)>y+h+2)return n
+   if(Math.abs(a-c)<2&&a>x+1&&a<x+w-1)return n+Number(Math.abs(Math.min(b,d)-y)<2)+Number(Math.abs(Math.max(b,d)-y-h)<2)
+   if(Math.abs(b-d)<2&&b>y+1&&b<y+h-1)return n+Number(Math.abs(Math.min(a,c)-x)<2)+Number(Math.abs(Math.max(a,c)-x-w)<2)
+   return n
+  },0)
+  candidates.push({node,x,y,w,h,polygon,score})
+ }
+ candidates.sort((a,b)=>b.score-a.score||a.w*a.h-b.w*b.h)
+ // A compound rule may end at the inner stroke, but its fill belongs
+ // to the outer stroke. Only combine uniformly inset outlines.
+ function outer(c){
+  if(!c)return
+  return candidates.find(r=>{
+   const inset=c.x-r.x
+   return r.polygon===c.polygon&&inset>0&&inset<=6&&
+    Math.abs(c.y-r.y-inset)<.11&&Math.abs(r.w-c.w-2*inset)<.11&&Math.abs(r.h-c.h-2*inset)<.11
+  })||c
+ }
+ function tagBorder({node,x,y,w,h,polygon}){
+  node.setAttribute('data-table-border','1')
+  p.tableBounds=[x,y,x+w,y+h]
+  if(polygon)p.tablePolygon=true
+ }
  // Narrow ruled columns can have one story with a hard break per row.
  // Require both ends of every separator to agree with the text column.
  let ruled=false
@@ -547,31 +588,18 @@ function recoverTable(p){
  })
  if(ruled){
   const cells=p.frames.filter(f=>f.cell)
-  const borders=elements('rect').filter(rect=>{
-   const [x,y,w,h]=['x','y','width','height'].map(k=>+rect.getAttribute(k))
-   return !rect.hasAttribute('transform')&&cells.every(f=>
-    f.x>=x-5&&f.x+f.w<=x+w+5&&f.y>=y-5&&f.y+f.h<=y+h+5)
-  })
-  if(borders.length){
-   const rect=borders[0]
-   const [x,y,w,h]=['x','y','width','height'].map(k=>+rect.getAttribute(k))
-   if(borders.every(r=>+r.getAttribute('x')>=x&&+r.getAttribute('y')>=y&&
-      +r.getAttribute('x')+ +r.getAttribute('width')<=x+w+.01&&+r.getAttribute('y')+ +r.getAttribute('height')<=y+h+.01)){
-    rect.setAttribute('data-table-border','1')
-    p.tableBounds=[x,y,x+w,y+h]
-    p.art=new XMLSerializer().serializeToString(xml)
-   }
+  const borders=candidates.filter(({x,y,w,h})=>cells.every(f=>
+    f.x>=x-5&&f.x+f.w<=x+w+5&&f.y>=y-5&&f.y+f.h<=y+h+5))
+  if(borders.length&&(borders[0].score>0||borders.length===1&&!borders[0].polygon)){
+   tagBorder(outer(borders[0]))
+   p.art=new XMLSerializer().serializeToString(xml)
   }
   return true
  }
- const rect=elements('rect')[0]
- const border=rect||elements('polygon').find(n=>n.getAttribute('points')?.trim().split(/[\s,]+/).length===8)
+ const border=outer(candidates.find(c=>!c.polygon||c.score>=3))
  if(!border||lines.length<3)return false
- const [l,t,w,h]=['x','y','width','height'].map(k=>+border.getAttribute(k))
- const coords=rect?[l,t,l+w,t,l+w,t+h,l,t+h]:border.getAttribute('points').trim().split(/[\s,]+/).map(Number)
- if(coords.length!==8)return false
- const [x,y,x2,, ,y2]=coords
- if(!(x2>x&&y2>y))return false
+ const rect=border.polygon?null:border.node
+ const {x,y,w,h}=border,x2=x+w,y2=y+h
  const inner=lines.filter(n=>+n.getAttribute('x1')>=x-2&&+n.getAttribute('y1')>=y-2&&+n.getAttribute('x2')<=x2+2&&+n.getAttribute('y2')<=y2+2)
  const xs=[x,x2],ys=[y,y2]
  for(const line of inner){
@@ -643,10 +671,7 @@ function recoverTable(p){
  if(parts.map(f=>f.text).join('').replace(/\s/g,'')!==f.text.replace(/\s/g,''))return true
  // Keep the original backing, including its opacity. A compound border
  // consists of an outer filled rectangle and an unfilled inset rule.
- if(rect){
-  rect.setAttribute('data-table-border','1')
-  p.tableBounds=[x,y,x2,y2]
- }
+ tagBorder(border)
  // Rounded double rules of the tabular form. Preserve the clear gap.
  if(rect&&elements('rect').length===2){
   const inset=elements('rect')[1]
@@ -1017,7 +1042,7 @@ const menus={
  Utilities:[['Find…',findText,'Ctrl+F'],['Find Next',()=>findText(true),'F3'],['Change All…',replaceAll,'Ctrl+H'],['Word Count',()=>{const t=doc.pages.flatMap(p=>p.frames.map(f=>f.text||'')).join(' ').trim();dialog('Publication statistics',doc.pages.length+' pages · '+(t.match(/\S+/g)||[]).length+' words · '+t.length+' characters')}],['Script Manager',()=>{$('scripts').hidden=false;$('keys').focus();fit()}],['Keyboard Guide','chart'],['Load Font…','loadFont']],
  View:[['Fit in Window',()=>zoomAt(0),'Ctrl+0'],['Actual Size',()=>zoomAt(100),'Ctrl+1'],['Zoom In',()=>zoomStep(1),'Ctrl++'],['Zoom Out',()=>zoomStep(-1),'Ctrl+-'],['Fit Width',()=>{zoomAt(($('desk').clientWidth-48)*75/page().w);$('desk').scrollLeft=boardMetrics.x-24}],['Show / Hide Guides','guides'],['Show / Hide Rulers',()=>$('workspace').classList.toggle('noRules')]],
  Window:[['Dock Control Palette',()=>dockBar()],['Show / Hide Colors',()=>togglePanel('colors')],['Show / Hide Styles',()=>togglePanel('styles')],['Show / Hide Toolbox',()=>togglePanel('tools')],['Show / Hide Control Palette',()=>togglePanel('controlBar')],['Show / Hide Script Manager',()=>togglePanel('scripts')],['Show / Hide Pages',()=>togglePanel('pagePanel')]],
- Help:[['Using Akshara',()=>dialog('Editing a publication','Choose T to edit characters or draw a text frame. Choose the arrow to move objects onto the pasteboard. Shift-click multiple objects to group, align or distribute them. Use Element → Text Wrap on a graphic and File → Color Separations for ink plates. Select characters to format them, or set the font at a caret for new typing. Only artwork inside the page prints.')],['Keyboard Guide','chart'],['Shortcuts',()=>dialog('Keyboard and mouse','Ctrl + plus or minus zooms. Ctrl + 0 fits the page. Ctrl + 1 shows 100%. Pinch or use Ctrl + wheel over the page. Alt-click with the magnifier zooms out. Page Up and Page Down switch pages. Ctrl + G jumps to a page. Ctrl + A selects text in the active frame. Ctrl + X, C and V cut, copy and paste. F3 repeats a search.')],['About Akshara',()=>dialog('About Akshara · '+(window.aksharaVersion||'0.8.10'),'Desktop publishing · Rust and WebView2. Save and Save As write PageMaker PMDs. Check imported artwork, fonts and text wrapping before printing.')]]
+ Help:[['Using Akshara',()=>dialog('Editing a publication','Choose T to edit characters or draw a text frame. Choose the arrow to move objects onto the pasteboard. Shift-click multiple objects to group, align or distribute them. Use Element → Text Wrap on a graphic and File → Color Separations for ink plates. Select characters to format them, or set the font at a caret for new typing. Only artwork inside the page prints.')],['Keyboard Guide','chart'],['Shortcuts',()=>dialog('Keyboard and mouse','Ctrl + plus or minus zooms. Ctrl + 0 fits the page. Ctrl + 1 shows 100%. Pinch or use Ctrl + wheel over the page. Alt-click with the magnifier zooms out. Page Up and Page Down switch pages. Ctrl + G jumps to a page. Ctrl + A selects text in the active frame. Ctrl + X, C and V cut, copy and paste. F3 repeats a search.')],['About Akshara',()=>dialog('About Akshara · '+(window.aksharaVersion||'0.8.11'),'Desktop publishing · Rust and WebView2. Save and Save As write PageMaker PMDs. Check imported artwork, fonts and text wrapping before printing.')]]
 }
 let copied=null,clipText=null
 function copySelection(e,body,cut){

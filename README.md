@@ -177,19 +177,23 @@ Select a graphic and choose Element > Text Wrap. Choose a rectangular boundary,
 a shape contour or a full-width jump. Choose which side holds text and set the
 clearance in points. Uncheck **Same on all sides** to set independent left,
 right, top and bottom clearances in 0.05 pt increments. For a custom boundary,
-choose Shape contour and Larger side. Enter one x,y pair per line in points
+choose Shape contour. Enter one x,y pair per line in points
 from the upper-left corner of the rotated object's bounding box. Include the
-clearance in your coordinates. Use 3 to 512 vertices. Forced wrap sides can
-block PMD saving. Check overset text before printing.
+clearance in your coordinates. Use 3 to 512 vertices. Left and Right close
+the blocked side of the native wrap contour at the page edge. This can
+affect nearby columns. Check overset text and adjacent frames before printing.
+The extended contour must also fit the PMD point count and coordinate limits.
 
 On facing pages, click the continuation of a crossing object to edit it on
 its owning page. Check both halves after moving it. To shade a recognized
 table, select a cell and open Stroke & Fill. The background applies to the
-whole table and requires a uniquely identifiable outer rectangle.
+whole table and requires a uniquely identifiable unrotated rectangle or
+polygon. Rule endpoints help distinguish the grid from unrelated artwork.
 
 PageMaker sees one outer group. Akshara uses additional saved information
-to restore inner groups after reopening. Rewriting the file in another
-application can discard that information. Keep a copy before editing.
+to restore inner groups and wrap-side controls after reopening. Rewriting
+the file in another application can discard that information. The native
+contour remains editable if the side setting is lost. Keep a copy before editing.
 
 Color Separations
 File > Color Separations produces individual grayscale sheets in the print dialog.

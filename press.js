@@ -147,6 +147,40 @@ function contourPoints(f){
   return [g.x+g.w/2-box.x+(r-l)/2+u*c-v*s,g.y+g.h/2-box.y+(b-t)/2+u*s+v*c].map(n=>Math.round(n*20)/20)
  })
 }
+// PM7 wraps on both available sides. Close the blocked side of the
+// silhouette at the page edge so the native contour enforces the choice.
+function sidedContour(f,pageWidth){
+ const box=objectBounds(f),{side,mode,gap,gaps}=f.wrap
+ const [l,r,t,b]=gaps||[gap,gap,gap,gap]
+ const pts=mode==='box'?[[-l,-t],[box.w+r,-t],[box.w+r,box.h+b],[-l,box.h+b]]:contourPoints(f)
+ const sign=side==='left'?1:-1
+ const levels=[...new Set(pts.map(p=>p[1]))].sort((a,b)=>a-b)
+ const round=v=>Math.round(v*20)/20
+ // At each vertex height use the extreme intersection on the text
+ // side. Include both ends of a horizontal step in a concave outline.
+ const out=[]
+ for(let i=1;i<levels.length;i++){
+  const low=levels[i-1],high=levels[i]
+  let best=Infinity,edge
+  for(let j=0;j<pts.length;j++){
+   const [x,y]=pts[j],[x2,y2]=pts[(j+1)%pts.length]
+   if(Math.min(y,y2)>low||Math.max(y,y2)<high)continue
+   const at=v=>x+(x2-x)*(v-y)/(y2-y)
+   const score=sign*at((low+high)/2)
+   if(score<best){best=score;edge=at}
+  }
+  if(!edge)throw Error('Disconnected wrap contour')
+  for(const y of [low,high]){
+   const x=round(edge(y))
+   if(!out.length||out.at(-1)[0]!==x||out.at(-1)[1]!==y)out.push([x,y])
+  }
+ }
+ const far=round(sign*Math.max(1+(side==='left'?pageWidth-box.x:box.x),...pts.map(([x])=>sign*x+1)))
+ if(!out.length||out.length>510||Math.abs(far)>1638.35)throw Error('Side wrap exceeds PageMaker contour limits')
+ const result=[...out,[far,levels.at(-1)],[far,levels[0]]]
+ // Native wrap paths wind clockwise in page coordinates.
+ return sign>0?result.reverse():result
+}
 function wrapDialog(){
  const f=current()
  if(!f||f.kind==='text')return note('Select a graphic to wrap text around it')
@@ -158,7 +192,7 @@ function wrapDialog(){
  <label>Same on all sides<input type="checkbox" name="uniform"></label>
  ${edges.map((name,i)=>'<label>'+name+'<input type="number" step="any" min="0" max="1638.35" name="gap'+i+'" required></label>').join('')}
  </fieldset><label>Custom contour · x,y in pt<textarea name="vertices" rows="4" placeholder="One point per line"></textarea></label>
- <small>For Shape contour, enter points from the top left of the bounding box, including clearance. Leave blank to follow the shape. Use Larger side for PMD.</small>`,v=>{
+ <small>Enter points from the top left of the bounding box, including clearance. Leave blank to follow the shape. Left or Right extends the blocked side to the page edge in PMD.</small>`,v=>{
   let points
   if(v.get('mode')==='contour'&&v.get('vertices').trim()){
    points=v.get('vertices').trim().split(/\n/).map(line=>line.trim().split(/[,\s]+/).map(Number))
@@ -254,6 +288,7 @@ function wrapStory(body,f,p){
    arr[i]=Math.max(arr[i],Math.min(f.w,width))
   }
  }
+ if(!body)return {left,right,count}
  for(const [side,arr] of [['left',left],['right',right]]){
   const w=Math.max(...arr)
   if(w<=0)continue

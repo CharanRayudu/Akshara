@@ -451,21 +451,41 @@ const PM = (()=>{
   const space=Math.max(0,available-width)
   return {available:Math.max(1,available),offset:left+(alignment==='right'?space:alignment==='center'?space/2:0)}
  }
- function layoutLines(f,template){
+ function layoutLines(f,template,bands){
   const ctx=document.createElement('canvas').getContext('2d'),result=[]
   const alignments=paragraphAlignments(f)
   let width=0,em=0,count=0,paragraph=0,first=true
-  let limit=linePosition(f,alignments[0],first,0).available
+  let y=0,skip=0,west=0,east=0,limit
+  const step=Math.max(1,(f.size||runsOf(f)[0].size)*(f.leading||1.2))
+  function measure(){
+   const full=linePosition(f,alignments[paragraph],first,0).available
+   skip=west=east=0
+   limit=full
+   if(!bands)return
+   const {count,left,right}=bands
+   while(y+skip<f.h&&skip+step<1600){
+    west=east=0
+    for(let j=Math.floor((y+skip)*count/f.h);j<=Math.min(count,Math.ceil((y+skip+step)*count/f.h));j++){
+     west=Math.max(west,left[j]);east=Math.max(east,right[j])
+    }
+    limit=full-west-east
+    if(limit>=Math.min(step,full))return
+    skip+=step
+   }
+   west=east=0;limit=full
+  }
+  measure()
   function flush(flags){
    const line=template.slice(),advance=Math.round(20*em*(f.leading||1.2))
-   w(line,0,count);w(line,2,flags);w(line,6,advance);w(line,8,em*16)
-   w(line,12,Math.min(65535,width*20));w(line,14,f.w*20)
-   const {offset}=linePosition(f,alignments[paragraph],first,width)
-   w(line,10,offset*20)
+   w(line,0,count);w(line,2,flags);w(line,6,Math.min(65535,advance+skip*20));w(line,8,em*16)
+   w(line,12,Math.min(65535,width*20));w(line,14,(f.w-west-east)*20)
+   const {offset}=linePosition(f,alignments[paragraph],first,width+west+east)
+   w(line,10,(offset+west)*20)
+   y+=skip+advance/20
    result.push(line);width=em=count=0
    first=flags===82
    if(first)paragraph++
-   limit=linePosition(f,alignments[paragraph],first,0).available
+   measure()
   }
   for(const r of runsOf(f)){
    ctx.font=(r.italic?'italic ':'')+(r.bold?'bold ':'')+(r.size*(r.script ? .65 : 1))+'px '+JSON.stringify(r.font)
@@ -932,7 +952,7 @@ const PM = (()=>{
     const i=additions?.[j-first]?.i??(number(row,10)<=0||!pages[right]?left:right)
     const p=sheetSpace(pages[i],i,facing)
     let frame
-    const grid=tablePage&&(row[0]===3||row[0]===4&&(!pages[i].tableBounds||
+    const grid=tablePage&&(row[0]===3||row[0]===(pages[i].tablePolygon?12:4)&&(!pages[i].tableBounds||
      pages[i].tableBounds.every((v,k)=>Math.abs(number(row,6+k*2)+(k%2?p.h:p.w)/2-v)<.11)))
     if(!grid&&j>=first)try{frame=await decode(row,p)}catch{ /* Keep foreign records intact. */ }
     if(!requested&&targets.has(l(row,254)))frame=null
@@ -1222,7 +1242,7 @@ const PM = (()=>{
     if(!p.tablePaint)continue
     const space=sheetSpace(p,i,facing),id=u(pages[sheetIndex(i,facing)],2)
     const shapes=lists.get(id)||rows(id,25,258)
-    const borders=shapes.filter(sh=>sh[0]===4&&l(sh,28)===free&&p.tableBounds?.every((v,k)=>
+    const borders=shapes.filter(sh=>sh[0]===(p.tablePolygon?12:4)&&l(sh,28)===free&&p.tableBounds?.every((v,k)=>
       Math.abs(view(sh).getInt16(6+2*k,true)/20+(k%2?space.h:space.w)/2-v)<.11))
     check(borders.length===1,'Cannot uniquely identify the native table border')
     const sh=borders[0],clear=p.tablePaint==='none'
@@ -1335,10 +1355,27 @@ const PM = (()=>{
   }
   return new Map()
  }
- function relationships(bytes,publication,unpack=false,hidden=[]){
+ const sideKey=(f,points)=>'side:'+JSON.stringify([f.wrap.gaps||f.wrap.gap,points])
+ function restoreSides(bytes,pages){
+  if(!pages.some(p=>p.frames.some(f=>f.wrap?.points)))return
+  const saved=readNesting(stream(bytes))
+  for(const p of pages)for(const f of p.frames){
+   if(!f.wrap?.points)continue
+   const v=saved.get(sideKey(f,f.wrap.points))
+   if(!v||!['left','right'].includes(v.side)||!['box','contour'].includes(v.mode))continue
+   const pts=v.points
+   if(pts&&(!Array.isArray(pts)||pts.length<3||pts.length>512||!pts.every(pt=>
+    Array.isArray(pt)&&pt.length===2&&pt.every(n=>Number.isFinite(n)&&Math.abs(n)<=1638.35))))continue
+   const wrap={...f.wrap,side:v.side,mode:v.mode}
+   if(pts)wrap.points=pts
+   else delete wrap.points
+   f.wrap=wrap
+  }
+ }
+ function relationships(bytes,publication,unpack=false,hidden=[],sided=new Map(),flow=new Map()){
   const links=new Map(),groups=new Map(),bindings=[]
   const add=(map,id,item)=>{if(!map.has(id))map.set(id,[]);map.get(id).push(item)}
-  if(!unpack&&!publication.pages.some(p=>p.frames.some(f=>f.group||f.chain)))return bytes
+  if(!unpack&&!sided.size&&!flow.size&&!publication.pages.some(p=>p.frames.some(f=>f.group||f.chain||f.wrap?.points)))return bytes
   const result=appendFrames(bytes,publication,[],({rows,put,table,pages,blocks,allocate,store,base,lists,facing})=>{
    // A directory belongs to a sheet. Match in native spine coordinates,
    // retaining the original frame references for group and story bindings.
@@ -1359,7 +1396,7 @@ const PM = (()=>{
    }
    const directory=pages.map((pg,i)=>({i,id:u(pg,2),list:rows(u(pg,2),25,258)}))
    check(new Set(directory.map(dir=>dir.id)).size===directory.length,'Shared spread directory')
-   const changed=new Set(),nesting=unpack?readNesting(base):new Map()
+   const changed=new Set(),nesting=unpack?readNesting(base):new Map(sided)
    const signature=(id,rows)=>id+'|'+rows.map(sh=>sh[0]+'.'+l(sh,254)).join(',')
    function relativeGroup(id,rows){
     const x=Math.min(...rows.map(sh=>view(sh).getInt16(6,true)))
@@ -1373,10 +1410,12 @@ const PM = (()=>{
    // native IDs, and still accept the ordered signatures from older saves.
    const ordered=rows=>rows.slice().sort((a,b)=>l(a,254)-l(b,254))
    const types=[27,9,13,28,11,12],sizes=[24,16,1,30,80,4]
+   const composed=new Map()
    function streams(block){
     return types.map((t,j)=>{
      const id=u(block,j*2)
      check(!blocks.some(b=>b!==block&&u(b,j*2)===id),'Shared story stream')
+     if(j<2&&composed.has(block))return j?composed.get(block).lines:composed.get(block).props
      return rows(id,t,sizes[j])
     })
    }
@@ -1442,7 +1481,11 @@ const PM = (()=>{
       const sorted=ordered(members)
       let saved=nesting.get(signature(id,members))
       if(!saved&&new Set(sorted.map(row=>l(row,254))).size===members.length){
-       const snapshot=nesting.get(signature(id,sorted))
+       // Adobe Group can replace the outer ID even when the member
+       // records survive. Require both member IDs and relative geometry.
+       const layout=relativeGroup(0,sorted)
+       const snapshot=nesting.get(signature(id,sorted))||
+        (layout&&nesting.get(signature(0,sorted)+layout.key))
        if(Array.isArray(snapshot)&&snapshot.length===members.length){
         const byRow=new Map(sorted.map((row,j)=>[row,snapshot[j]]))
         saved=members.map(row=>byRow.get(row))
@@ -1513,10 +1556,27 @@ const PM = (()=>{
     for(const dir of directory){
      const p=sheet(publication,dir.i)
      for(const f of p.frames){
-      if(!f.group&&!f.chain)continue
+      if(!f.group&&!f.chain&&!flow.has(f))continue
       const candidates=dir.list.filter(sh=>{
        try{return locate(sh,p)===f}catch{return false}
       })
+      if(flow.has(f)&&candidates.length===1){
+       const block=blocks.find(b=>l(b,32)===l(candidates[0],32))
+       if(block){
+        const props=rows(u(block,0),27,24),original=rows(u(block,2),9,16)
+        const text=structuredClone(f)
+        convertTelugu(text)
+        const actual=rows(u(block,4),13,1)
+        if(props.length===1&&original.length&&actual.length===text.text.length&&
+           encodeText(text).every((v,i)=>v===actual[i][0])){
+         const lines=layoutLines(text,record('lines'),flow.get(f))
+         const height=Math.min(65535,lines.reduce((n,r)=>n+u(r,6),0))
+         w(props[0],4,lines.length);w(props[0],12,height);w(props[0],14,height)
+         composed.set(block,{props,lines})
+        }
+       }
+      }
+      if(!f.group&&!f.chain)continue
       check(candidates.length===1,'Cannot identify a group member or linked frame on page '+(dir.i+1))
       const sh=candidates[0]
       check(!l(sh,220)&&!u(sh,2)||l(sh,220)===free&&u(sh,2)===1024,'Already grouped or locked frame')
@@ -1531,6 +1591,9 @@ const PM = (()=>{
       if(f.chain)add(links,f.chain,{dir,sh,f})
       changed.add(dir)
      }
+    }
+    for(const [block,{props,lines}] of composed){
+     put(u(block,0),27,1,props[0]);put(u(block,2),9,lines.length,join(lines))
     }
     for(const chain of links.values()){
      if(chain.length<2)continue
@@ -1588,6 +1651,8 @@ const PM = (()=>{
       }
       const sorted=ordered(shapes)
       nesting.set(signature(a,sorted),sorted.map(sh=>paths.get(sh)))
+      const layout=relativeGroup(0,sorted)
+      if(layout)nesting.set(signature(0,sorted)+layout.key,sorted.map(sh=>paths.get(sh)))
       const match=relativeGroup(a,shapes)
       if(match)nesting.set(match.key,match.rows.map(sh=>paths.get(sh)))
      }
@@ -1597,7 +1662,7 @@ const PM = (()=>{
      dir.list=dir.list.flatMap(sh=>sh===shapes.at(-1)?[marker,...shapes,end]:shapes.includes(sh)?[]:[sh])
     }
    }
-   if(!unpack&&nesting.size){
+   if(!unpack&&(nesting.size||readNesting(base).size)){
     const payload=new TextEncoder().encode(JSON.stringify([...nesting])),size=new Uint8Array(4)
     check(payload.length<=1048576,'Group data too large')
     d(size,0,payload.length);store(join([nestingTag,size,payload]))
@@ -2126,7 +2191,9 @@ const PM = (()=>{
   delete publication.masters
   const seed=await portableSeed()
   const bytes=create(publication,seed)
-  const parsed=await readPublication(new File([bytes],'publication.pmd'))
+  // Verify against native stories before the editor splits ruled text
+  // into cell frames, which intentionally changes the frame count.
+  const parsed=await readPublication(new File([bytes],'publication.pmd'),false)
   check(parsed.next.pages.length===publication.pages.length,'Page count did not round trip')
   for(const [i,p] of publication.pages.entries()){
    const page=parsed.next.pages[i]
@@ -2153,5 +2220,5 @@ const PM = (()=>{
   }
   return bytes
  }
- return {renderSpreads,paintTables,facingPages,expandCrop,tiffPreview,maskBounds,relativeMask,raster,relationships,restoreUnderlays,frameParts,splitDrawings,appendFrames,resizePages,convertTelugu,anuTelugu,repairRa,repairKsha,portableSeed,create,exportNew,revise,stream,decodeRaster}
+ return {sideKey,restoreSides,renderSpreads,paintTables,facingPages,expandCrop,tiffPreview,maskBounds,relativeMask,raster,relationships,restoreUnderlays,frameParts,splitDrawings,appendFrames,resizePages,convertTelugu,anuTelugu,repairRa,repairKsha,portableSeed,create,exportNew,revise,stream,decodeRaster}
 })()

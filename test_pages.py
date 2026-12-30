@@ -110,6 +110,72 @@ with sync_playwright() as pw:
       return new Set([hex,triangle,oval,edge()]).size===4&&hex.startsWith('polygon')
     }""")
     print('Different polygon outlines and opposite ellipse rotations passed')
+    assert ev("""async()=>{
+      newTab({name:'Sides',pages:[blank()]})
+      page().frames=['box','circle','polygon'].map((kind,i)=>({
+        ...outlineShape(kind,100+i*120,160,90,110),group:'all',innerGroups:i<2?['pair']:[],
+        wrap:i!==2?{mode:'box',gap:4,side:i?'right':'left'}:
+          {mode:'contour',gap:0,side:'left',points:[[-10,-5],[95,0],[120,60],[95,120],[-5,120]]}
+      }))
+      for(let i=0;i<3;i++){
+        const bytes=await checkedPMD(true)
+        await openPublication(new File([bytes],'Sides.pmd'))
+        const frames=page().frames
+        if(frames.map(f=>f.wrap?.side).join()!=='left,right,left'||
+           frames[2].wrap.points[2][0]!==120+i||
+           !frames[0].innerGroups?.length||frames[0].innerGroups[0]!==frames[1].innerGroups[0])return false
+        for(const f of frames)f.x+=2
+        frames[2].wrap.points[2][0]++
+      }
+      return true
+    }""")
+    print('Left/right wrap contours and nested membership survived three saves')
+    assert ev("""async()=>{
+      newTab({name:'Wrap layout',pages:[blank()]})
+      const text='Read this text around the drawings. '.repeat(32)
+      page().frames=[{...frame('text',60,70,460,420,text,12,'#000000'),font:'Arial'},
+        {...outlineShape('box',200,100,90,80),wrap:{mode:'box',side:'left',gap:4}},
+        {...outlineShape('circle',265,220,90,90),wrap:{mode:'contour',side:'right',gap:4}}]
+      for(let step=0;step<3;step++){
+        const bytes=await checkedPMD(true),data=PM.stream(bytes)
+        const view=new DataView(data.buffer,data.byteOffset),lines=[]
+        const u=i=>view.getUint16(i,true),l=i=>view.getUint32(i,true)
+        function walk(at,count){
+          for(let i=0;i<count;i++){
+            const type=data[at+1],n=u(at+2),start=l(at+4)
+            if(!type&&n){walk(start,n);at+=10;continue}
+            if(type===9)for(let j=start;j<start+16*n;j+=16)lines.push([u(j),u(j+10),u(j+14)])
+            at+=16
+          }
+        }
+        walk(l(48),u(46))
+        if(lines.reduce((n,[chars])=>n+chars,0)!==text.length)return false
+        if(lines.some(([,x,w])=>x===0&&w<3000)!==(step<2)||
+           lines.some(([,x])=>x>5000)!==(step<2))return false
+        await openPublication(new File([bytes],'Layout.pmd'))
+        if(page().frames.find(f=>f.kind==='text')?.text!==text)return false
+        for(const f of page().frames)if(f.wrap){if(step===0)f.x+=2;else delete f.wrap}
+      }
+      return true
+    }""")
+    print('Native line lengths and offsets follow side changes and wrap removal')
+    assert ev(r"""async()=>{
+      newTab({name:'Grid',pages:[blank()]})
+      page().frames=[
+        {...outlineShape('polygon',100,100,180,60),vertices:[[0,0],[94,0],[100,16],[100,100],[0,100]]},
+        ...[120,140].map(y=>outlineShape('line',100,y,180,1)),
+        {...frame('text',100,100,180,60,'Alpha\nBeta\nGamma',14,'#000000'),font:'Arial',leading:20/14}]
+      const load=async()=>openPublication(new File([await checkedPMD(true)],'Grid.pmd'))
+      await load()
+      for(const ink of ['#ddeeff','#ffccaa','none']){
+        page().tablePaint=ink
+        await load()
+        if(!page().tablePolygon||page().frames.filter(f=>f.cell).map(f=>f.text).join()!=='Alpha,Beta,Gamma'||
+           !page().art.includes('fill: '+ink+';'))return false
+      }
+      return true
+    }""")
+    print('Polygon table background, native story verification and three cell reloads passed')
     # Optional local table fixtures are read into memory and never overwritten.
     for fixture in sys.argv[1:]:
         count=ev("""async b=>{
