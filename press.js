@@ -149,7 +149,7 @@ function contourPoints(f){
 }
 // PM7 wraps on both available sides. Close the blocked side of the
 // silhouette at the page edge so the native contour enforces the choice.
-function sidedContour(f,pageWidth){
+function sidedContour(f,page){
  const box=objectBounds(f),{side,mode,gap,gaps}=f.wrap
  const [l,r,t,b]=gaps||[gap,gap,gap,gap]
  const pts=mode==='box'?[[-l,-t],[box.w+r,-t],[box.w+r,box.h+b],[-l,box.h+b]]:contourPoints(f)
@@ -175,7 +175,14 @@ function sidedContour(f,pageWidth){
    if(!out.length||out.at(-1)[0]!==x||out.at(-1)[1]!==y)out.push([x,y])
   }
  }
- const far=round(sign*Math.max(1+(side==='left'?pageWidth-box.x:box.x),...pts.map(([x])=>sign*x+1)))
+ const xs=pts.map(([x])=>x+box.x)
+ const xmin=Math.min(...xs),xmax=Math.max(...xs)
+ const columns=page.frames.filter(t=>t.kind==='text'&&!t.cell&&!t.pasteboard).map(objectBounds)
+  .filter(t=>t.x<xmax&&t.x+t.w>xmin&&t.y<box.y+levels.at(-1)&&t.y+t.h>box.y+levels[0])
+ // Keep the artificial closing edge out of unrelated adjacent columns.
+ const edge=columns.length?(side==='left'?Math.max(...columns.map(t=>t.x+t.w)):Math.min(...columns.map(t=>t.x))):
+  side==='left'?page.w:0
+ const far=round(sign*Math.max(sign*(edge-box.x),...pts.map(([x])=>sign*x+.05)))
  if(!out.length||out.length>510||Math.abs(far)>1638.35)throw Error('Side wrap exceeds PageMaker contour limits')
  const result=[...out,[far,levels.at(-1)],[far,levels[0]]]
  // Native wrap paths wind clockwise in page coordinates.
@@ -192,7 +199,7 @@ function wrapDialog(){
  <label>Same on all sides<input type="checkbox" name="uniform"></label>
  ${edges.map((name,i)=>'<label>'+name+'<input type="number" step="any" min="0" max="1638.35" name="gap'+i+'" required></label>').join('')}
  </fieldset><label>Custom contour · x,y in pt<textarea name="vertices" rows="4" placeholder="One point per line"></textarea></label>
- <small>Enter points from the top left of the bounding box, including clearance. Leave blank to follow the shape. Left or Right extends the blocked side to the page edge in PMD.</small>`,v=>{
+ <small>Enter points from the top left of the bounding box, including clearance. Leave blank to follow the shape. Left or Right extends the blocked side to the affected column edge in PMD.</small>`,v=>{
   let points
   if(v.get('mode')==='contour'&&v.get('vertices').trim()){
    points=v.get('vertices').trim().split(/\n/).map(line=>line.trim().split(/[,\s]+/).map(Number))
@@ -289,6 +296,40 @@ function wrapStory(body,f,p){
   }
  }
  if(!body)return {left,right,count}
+ // Two full-height floats can displace one another even when only their
+ // bounding boxes overlap. Split at changes in the available corridor.
+ const available=Math.max(1,(f.w-(f.leftIndent||0)-(f.rightIndent||0))*100/(f.horizontalScale||100))
+ if(Math.max(...left)+Math.max(...right)>available){
+  const floats=document.createDocumentFragment()
+  let start=0,l=0,r=0
+  function band(end){
+   const height=(end-start)*f.h/count
+   let first=true
+   for(const [side,arr,w] of [['left',left,l],['right',right,r]]){
+    if(!w&&(l||r||!first))continue
+    const span=el('span','wrapContour'),edge=side==='left'?0:w
+    const path=[edge+'px 0']
+    for(let j=start;j<end;j++){
+     const n=Math.min(w,arr[j]),x=side==='left'?n:w-n
+     path.push(x+'px '+(j-start)*f.h/count+'px',x+'px '+(j-start+1)*f.h/count+'px')
+    }
+    path.push(edge+'px 100%')
+    span.contentEditable='false';span.setAttribute('aria-hidden','true')
+    Object.assign(span.style,{float:side,clear:first?'both':'none',width:w+'px',height:height+'px',
+     shapeOutside:'polygon('+path.join(',')+')',pointerEvents:'none'})
+    floats.append(span);first=false
+   }
+  }
+  for(let i=0;i<count;i++){
+   let a=Math.max(left[i],left[i+1]),b=Math.max(right[i],right[i+1])
+   if(a+b>=available){a=available;b=0;left[i]=available;right[i]=0}
+   if(i>start&&Math.max(l,a)+Math.max(r,b)>available){
+    band(i);start=i;l=r=0
+   }
+   l=Math.max(l,a);r=Math.max(r,b)
+  }
+  band(count);body.prepend(floats);return
+ }
  for(const [side,arr] of [['left',left],['right',right]]){
   const w=Math.max(...arr)
   if(w<=0)continue

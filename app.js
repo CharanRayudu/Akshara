@@ -158,7 +158,7 @@ function draw(p,interactive=false,isMaster=false){
    if(f.imported)body.classList.add('importedStory')
    paintStory(body,f,p);body.dir=f.direction||'auto'
    body.style.textAlign=f.align||'start'
-   body.style.lineHeight=f.leading||1.4
+   if(!body.classList.contains('fixedLeading'))body.style.lineHeight=f.leading||1.4
    if(interactive){
     bindText(body,f,i)
    }
@@ -531,6 +531,7 @@ async function readPublication(file,recoverCells=true){
   typeof m?.name==='string'&&m.page?.w>0&&m.page.h>0&&Array.isArray(m.page.frames)&&
   m.page.frames.every(f=>f&&(!f.src||/^data:image\/(png|jpeg|webp);base64,/.test(f.src)))
  )))throw Error('Invalid master pages')
+ if(/\.pmd$/i.test(file.name))try{PM.readType(new Uint8Array(await file.arrayBuffer()),next)}catch{ /* Import-only layouts retain the renderer's typography. */ }
  const repaired=recoverCells&&next.pages.map(recoverTable).some(Boolean)
  const board=next.pages[0].pasteboard
  if(board){
@@ -626,7 +627,9 @@ function fitPrintStories(root){
   for(const body of stories){
    if(!body.clientHeight||!body.clientWidth||!over(body))continue
    // Keep the original type size where slightly closer leading is enough.
-   const leading=parseFloat(body.style.lineHeight)||1.4
+   const leading=body.style.lineHeight.endsWith('px')?
+    parseFloat(body.style.lineHeight)/Math.max(1,parseFloat(getComputedStyle(body).fontSize)):
+    parseFloat(body.style.lineHeight)||1.4
    const min=Math.min(leading,1)
    body.style.lineHeight=min
    if(!over(body)){

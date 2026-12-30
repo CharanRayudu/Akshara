@@ -284,6 +284,9 @@ function comparable(publication,normalizeAlignment=false){
   const runs=runsOf(f).map(r=>{
    const style={...styleOf(r),text:r.text}
    delete style.keyboard
+   if(style.caps==='normal')delete style.caps
+   for(const key of ['tracking','rise'])if(!style[key])delete style[key]
+   if(style.kern==='auto')delete style.kern
    for(const prop of ['bold','italic','underline','strike'])if(!style[prop])delete style[prop]
    return style
   })
@@ -351,7 +354,7 @@ async function encodePublication(doc,sourcePMD,strict){
  for(const p of layout.pages)for(const f of p.frames){
   if(f.crop)await PM.expandCrop(f)
   if(['left','right'].includes(f.wrap?.side)&&['box','contour'].includes(f.wrap.mode)){
-   const points=sidedContour(f,p.w)
+   const points=sidedContour(f,p)
    const key=PM.sideKey(f,points)
    const old=sided.get(key)
    if(old&&JSON.stringify(old)!==JSON.stringify(f.wrap))throw Error('Overlapping wrap boundaries have conflicting settings')
@@ -539,7 +542,8 @@ async function reviseExisting(file,original,wanted){
   // Changing the number of paragraphs, formatting runs or indents needs a
   // coordinated update to all six story records. Keep the byte patch path for
   // simple equal-length corrections, including recovered table cells.
-  const shapeOfRuns=t=>runsOf(t).map(r=>[r.font,r.size,r.color,!!r.bold,!!r.italic,!!r.underline,r.script])
+  const shapeOfRuns=t=>runsOf(t).map(r=>[r.font,r.size,r.color,!!r.bold,!!r.italic,!!r.underline,r.script,!!r.strike,r.caps||'normal'])
+  const leadingEdited=f.leading!==after.leading||!!f.fixedLeading&&f.size!==after.size
   const indents=['leftIndent','firstLine','rightIndent']
   const breaks=t=>t.split('\n').map(s=>s.length)
   // The editor merges adjacent identical runs during typing. Compare
@@ -553,7 +557,7 @@ async function reviseExisting(file,original,wanted){
   const alignmentEdited=paragraphAlignments(f).join()!==paragraphAlignments(after).join()
   // A byte insertion exactly between runs may belong to either side.
   // Preserve the user's actual run boundaries instead of guessing from length.
-  const rebuild=indents.some(k=>(f[k]||0)!==(after[k]||0))||runsChanged||
+  const rebuild=leadingEdited||indents.some(k=>(f[k]||0)!==(after[k]||0))||runsChanged||
     (currentRuns.length>1&&f.text.length!==to?.length)||
     (paragraphEdit&&JSON.stringify(breaks(f.text))!==JSON.stringify(breaks(to||'')))||
     (alignmentEdited&&f.text!==to)
@@ -571,7 +575,11 @@ async function reviseExisting(file,original,wanted){
    continue
   }
   if(rebuild&&!f.cell&&!f.pasteboard&&to&&after.kind==='text'){
-   changes.push({f,before:f.text,to,frame:after,source,rebuild:true})
+   if(leadingEdited){
+    f.leading=after.leading=Math.round(after.size*after.leading*10)/10/after.size
+    f.fixedLeading=after.fixedLeading=true
+   }
+   changes.push({f,before:f.text,to,frame:after,source,rebuild:true,leadingEdited})
    putRuns(f,runsOf(after))
    f.lineAlign=paragraphAlignments(after)
    for(const k of indents){

@@ -85,6 +85,9 @@ function ensureLanguages(text){
 }
 function paintStory(body,f,wrapSource=wrapPage(f)){
  paragraphStyle(body,f)
+ const fixed=f.fixedLeading&&!f.cell
+ body.classList.toggle('fixedLeading',!!fixed)
+ if(fixed)body.style.lineHeight=f.size*f.leading*(f.fitRatio||1)+'px'
  ensureLanguages(f.text)
  const ratio=f.fitRatio||1
  body.classList.toggle('naturalText',!!(f.imported&&!f.cell&&!f.pasteboard&&!f.chain&&ratio===1))

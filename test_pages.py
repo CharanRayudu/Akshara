@@ -176,6 +176,43 @@ with sync_playwright() as pw:
       return true
     }""")
     print('Polygon table background, native story verification and three cell reloads passed')
+    assert ev(r"""async()=>{
+         newTab({name:'Exchange',pages:[blank()]})
+         const story=(x,y,w,h,text,size,lead)=>({...frame('text',x,y,w,h,text,size,'#000000'),font:'Arial',leading:lead/size})
+         const title=story(60,40,450,40,'Transfer Schedule',18,23)
+         title.caps='uppercase'
+         const table=story(60,440,450,120,'Name\tPlot\tAmount\nEast\t137\t800\nWest\t138\t900\nTotal\t1700',13,19)
+         const line=(x,y,X,Y)=>({...outlineShape('line',x,y,1,1),...segment({x,y},{x:X,y:Y})})
+         page().frames=[title,story(60,90,220,320,'Read the first column. '.repeat(13),11,15),
+          story(300,90,210,320,'Read the next column. '.repeat(13),11,15),
+          {...outlineShape('box',145,120,65,55),wrap:{mode:'box',side:'left',gap:5}},
+          {...outlineShape('circle',105,163,90,60),wrap:{mode:'contour',side:'right',gap:5}},
+          outlineShape('box',60,440,450,120),line(60,464,510,464),line(60,492,510,492),line(60,533,510,533),
+          line(200,440,200,533),line(360,440,360,560),table]
+
+         for(let step=0;step<3;step++){
+          const bytes=await checkedPMD(true)
+          await openPublication(new File([bytes],'Schedule.pmd'))
+          const frames=page().frames,head=frames.find(f=>f.text===title.text)
+          const plot=frames.find(f=>f.x===202&&f.y===465)
+          if(!head?.fixedLeading||head.caps!=='uppercase'||head.size!==18||
+             Math.abs(head.size*head.leading-23-step)>.01||plot?.text!==String(137+step)||
+             frames.filter(f=>f.kind==='line').length!==5||
+             frames.filter(f=>f.kind==='text'&&f.y>=440).length!==11||
+             frames.find(f=>f.text==='1700')?.x!==362)return false
+          const columns=frames.filter(f=>f.kind==='text'&&f.y===90)
+          const a=wrapStory(null,columns[0],page()),b=wrapStory(null,columns[1],page())
+          if(!a.left.some(Boolean)||!a.right.some(Boolean)||b.left.some(Boolean)||b.right.some(Boolean))return false
+          const body=document.createElement('div')
+          paintStory(body,columns[0],page())
+          if(body.querySelectorAll('.wrapContour').length<2||parseFloat(body.style.lineHeight)!==15)return false
+          putRuns(plot,[{...styleOf(plot),text:String(138+step)}])
+          head.leading=(24+step)/18
+          frames.find(f=>f.kind==='circle').x+=3
+         }
+         return true
+    }""")
+    print('Unequal rows, merged total, overlapping wraps, adjacent column and explicit leading passed')
     # Optional local table fixtures are read into memory and never overwritten.
     for fixture in sys.argv[1:]:
         count=ev("""async b=>{

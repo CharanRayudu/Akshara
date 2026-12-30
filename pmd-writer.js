@@ -476,8 +476,16 @@ const PM = (()=>{
   }
   measure()
   function flush(flags){
-   const line=template.slice(),advance=Math.round(20*em*(f.leading||1.2))
-   w(line,0,count);w(line,2,flags);w(line,6,Math.min(65535,advance+skip*20));w(line,8,em*16)
+   const line=template.slice(),advance=Math.round(10*(f.size||em)*(f.leading||1.2))*2
+   // PageMaker advances after painting a line. A blocked band must
+   // precede the next baseline, not follow it.
+   if(skip){
+    const spacer=template.slice()
+    w(spacer,0,0);w(spacer,2,result.length?32:64);w(spacer,4,160)
+    w(spacer,6,skip*20);w(spacer,8,0);w(spacer,10,0);w(spacer,12,0);w(spacer,14,f.w*20)
+    result.push(spacer)
+   }
+   w(line,0,count);w(line,2,flags);w(line,6,advance);w(line,8,em*16)
    w(line,12,Math.min(65535,width*20));w(line,14,(f.w-west-east)*20)
    const {offset}=linePosition(f,alignments[paragraph],first,width+west+east)
    w(line,10,(offset+west)*20)
@@ -491,10 +499,11 @@ const PM = (()=>{
    ctx.font=(r.italic?'italic ':'')+(r.bold?'bold ':'')+(r.size*(r.script ? .65 : 1))+'px '+JSON.stringify(r.font)
    for(const [token] of r.text.matchAll(/\n|[^\s]+[ \t]*|[ \t]+|./gu)){
     if(token==='\n'){em=Math.max(em,r.size);count++;flush(82);continue}
-    const extent=ctx.measureText(token).width
+    const measureToken=s=>ctx.measureText(r.caps==='uppercase'?s.toUpperCase():s).width
+    const extent=measureToken(token)
     if(count&&width+extent>limit)flush(50)
     for(const piece of extent<=limit?[token]:token){
-     const advance=piece===token?extent:ctx.measureText(piece).width
+     const advance=piece===token?extent:measureToken(piece)
      if(count&&width+advance>limit)flush(50)
      width+=advance;em=Math.max(em,r.size);count+=piece.length
     }
@@ -549,10 +558,15 @@ const PM = (()=>{
   w(props,4,lineRecords.length);w(props,12,Math.min(height,65535));w(props,14,Math.min(height,65535))
   put(start,27,1,props);put(start+1,9,lineRecords.length,join(lineRecords));put(start+2,13,bytes.length,bytes)
   const chars=runsOf(f).map(r=>{
-   check(!r.tracking&&!r.rise&&!r.strike&&(!r.caps||r.caps==='normal'),'Advanced character formatting cannot be represented in this PMD')
+   check(!r.tracking&&!r.rise&&(!r.caps||['normal','uppercase','small-caps'].includes(r.caps)),'Advanced character formatting cannot be represented in this PMD')
    const ch=record('chars')
+   const leading=Math.round((f.size||r.size)*(f.leading||1.2)*10)
+   check(leading>0&&leading<=32767,'Leading outside PageMaker range')
+   w(ch,6,leading)
    w(ch,0,r.text.length);w(ch,2,font(r.font));w(ch,4,r.size*10);w(ch,8,color(r.color||'#000000'))
-   w(ch,10,(r.bold?1:0)|(r.italic?2:0)|(r.underline?4:0)|(r.script==='super'?0x200:r.script==='sub'?0x400:0));return ch
+   w(ch,10,(r.bold?1:0)|(r.italic?2:0)|(r.underline?4:0)|(r.strike?0x100:0)|
+    (r.caps==='uppercase'?0x800:r.caps==='small-caps'?0x1000:0)|
+    (r.script==='super'?0x200:r.script==='sub'?0x400:0));return ch
   })
   put(start+3,28,chars.length,join(chars))
   const paras=[],styles=[],alignments=paragraphAlignments(f)
@@ -684,7 +698,8 @@ const PM = (()=>{
    const x=a.x-p.w/2,y=a.y-p.h/2,x2=b.x-p.w/2,y2=b.y-p.h/2
    w(sh,38,(x2<x?256:0)+(y2<y?1:0))
    for(const [j,v] of [x,y,x2,y2].entries())coord(sh,40+2*j,v)
-   for(const [j,v] of [Math.min(x,x2),Math.min(y,y2),Math.max(x,x2),Math.max(y,y2)+weight/5].entries())coord(sh,6+2*j,v)
+   const vertical=Math.abs(x-x2)<.025
+   for(const [j,v] of [Math.min(x,x2),Math.min(y,y2),Math.max(x,x2)+(vertical?weight/5:0),Math.max(y,y2)+(vertical?0:weight/5)].entries())coord(sh,6+2*j,v)
    w(sh,48,0);sh[51]=0
    return
   }
@@ -952,7 +967,8 @@ const PM = (()=>{
     const i=additions?.[j-first]?.i??(number(row,10)<=0||!pages[right]?left:right)
     const p=sheetSpace(pages[i],i,facing)
     let frame
-    const grid=tablePage&&(row[0]===3||row[0]===(pages[i].tablePolygon?12:4)&&(!pages[i].tableBounds||
+    // The SVG backend emits simple PMD rectangles as four-point polygons.
+    const grid=tablePage&&(row[0]===3||(row[0]===4||row[0]===12&&pages[i].tablePolygon)&&(!pages[i].tableBounds||
      pages[i].tableBounds.every((v,k)=>Math.abs(number(row,6+k*2)+(k%2?p.h:p.w)/2-v)<.11)))
     if(!grid&&j>=first)try{frame=await decode(row,p)}catch{ /* Keep foreign records intact. */ }
     if(!requested&&targets.has(l(row,254)))frame=null
@@ -1242,7 +1258,7 @@ const PM = (()=>{
     if(!p.tablePaint)continue
     const space=sheetSpace(p,i,facing),id=u(pages[sheetIndex(i,facing)],2)
     const shapes=lists.get(id)||rows(id,25,258)
-    const borders=shapes.filter(sh=>sh[0]===(p.tablePolygon?12:4)&&l(sh,28)===free&&p.tableBounds?.every((v,k)=>
+    const borders=shapes.filter(sh=>(sh[0]===4||sh[0]===12&&p.tablePolygon)&&l(sh,28)===free&&p.tableBounds?.every((v,k)=>
       Math.abs(view(sh).getInt16(6+2*k,true)/20+(k%2?space.h:space.w)/2-v)<.11))
     check(borders.length===1,'Cannot uniquely identify the native table border')
     const sh=borders[0],clear=p.tablePaint==='none'
@@ -1756,7 +1772,7 @@ const PM = (()=>{
    return addresses
   }
   const deleted=new Set()
-  for(const {before,frame,alignOnly,geometry,source,rebuild,remove,cells} of [...changes].sort((a,b)=>Number(!!b.geometry)-Number(!!a.geometry))){
+  for(const {before,frame,alignOnly,geometry,source,rebuild,remove,cells,leadingEdited} of [...changes].sort((a,b)=>Number(!!b.geometry)-Number(!!a.geometry))){
    const sheet=source&&sheetIndex(source.page,facing)
    const space=facing&&source&&!frame.pasteboard
    const shift=space?(source.page%2?-1:1)*source.pageWidth/2:0
@@ -1877,6 +1893,26 @@ const PM = (()=>{
       let total=0
       for(const r of sourceRuns){starts.push(total);total+=u(r,0)}
       check(total===before.length,'Incomplete formatting records')
+      // A single visible run can span multiple PM character records (even
+      // a final return with its own leading). Keep donor boundaries in
+      // unchanged text when rebuilding after an insertion or deletion.
+      if(j===3){
+       const tail=frame.text.length-suffix
+       const cuts=[prefix,tail,...starts.filter(x=>x<prefix),
+        ...starts.filter(x=>x>before.length-suffix).map(x=>x+diff)].sort((a,b)=>a-b)
+       const parts=[]
+       let cursor=0,cut=0
+       for(let k=0;k<n;k++){
+        const run=data.subarray(k*size,(k+1)*size),end=cursor+u(run,0)
+        while(cursor<end){
+         while(cut<cuts.length&&cuts[cut]<=cursor)cut++
+         const next=Math.min(end,cuts[cut]??end),part=run.slice()
+         w(part,0,next-cursor);parts.push(part);cursor=next
+        }
+       }
+       check(parts.length<=65535,'Too many character records')
+       data=join(parts);n=parts.length
+      }
       let pos=0,idx=0
       for(let k=0;k<n;k++){
        const target=data.subarray(k*size,(k+1)*size)
@@ -1886,7 +1922,8 @@ const PM = (()=>{
        w(a,0,u(target,0));pos+=u(target,0)
        if(j===3){
         for(const field of [2,4,8])w(a,field,u(target,field))
-        w(a,10,(u(a,10)&~0x607)|u(target,10))
+        if(leadingEdited)w(a,6,u(target,6))
+        w(a,10,(u(a,10)&~0x1f07)|u(target,10))
        }else if(j===4){
         a[3]=target[3]
         for(const field of [10,12,14])w(a,field,u(target,field))
@@ -2190,10 +2227,28 @@ const PM = (()=>{
   }
   delete publication.masters
   const seed=await portableSeed()
-  const bytes=create(publication,seed)
+  let bytes=create(publication,seed)
   // Verify against native stories before the editor splits ruled text
   // into cell frames, which intentionally changes the frame count.
-  const parsed=await readPublication(new File([bytes],'publication.pmd'),false)
+  let parsed=await readPublication(new File([bytes],'publication.pmd'),false)
+  // For newly drawn grids use independent native text frames. A single
+  // story with default tabs cannot place text in unequal or merged cells.
+  let positioned=false
+  for(const [i,p] of publication.pages.entries()){
+   if(!parsed.next.pages[i]?.art)continue
+   p.frames=p.frames.flatMap(f=>{
+    if(f.kind!=='text'||!f.text.includes('\t')||f.angle||f.chain||f.group||f.pasteboard)return [f]
+    const probe={art:parsed.next.pages[i].art,frames:[{...f,imported:true}]}
+    if(!recoverTable(probe)||!probe.frames.every(c=>c.cell&&c.text)||
+       probe.frames.map(c=>c.text).join('')!==f.text.replace(/[\t\n]/g,''))return [f]
+    positioned=true
+    return probe.frames
+   })
+  }
+  if(positioned){
+   bytes=create(publication,seed)
+   parsed=await readPublication(new File([bytes],'publication.pmd'),false)
+  }
   check(parsed.next.pages.length===publication.pages.length,'Page count did not round trip')
   for(const [i,p] of publication.pages.entries()){
    const page=parsed.next.pages[i]
@@ -2220,5 +2275,52 @@ const PM = (()=>{
   }
   return bytes
  }
- return {sideKey,restoreSides,renderSpreads,paintTables,facingPages,expandCrop,tiffPreview,maskBounds,relativeMask,raster,relationships,restoreUnderlays,frameParts,splitDrawings,appendFrames,resizePages,convertTelugu,anuTelugu,repairRa,repairKsha,portableSeed,create,exportNew,revise,stream,decodeRaster}
+ // The SVG importer omits the native leading and some character flags.
+ // Bind only single-frame stories with matching geometry and text bytes.
+ function readType(bytes,publication){
+  appendFrames(bytes,publication,[],({rows,pages,blocks,facing})=>{
+   const stories=new Map(blocks.map(b=>[l(b,32),b]))
+   for(const [i,page] of publication.pages.entries()){
+    const space=sheetSpace(page,i,facing),sheet=pages[sheetIndex(i,facing)]
+    for(const sh of rows(u(sheet,2),25,258)){
+     if(sh[0]!==1)continue
+     const block=stories.get(l(sh,32))
+     if(!block||rows(u(block,0),27,24).length!==1)continue
+     const left=view(sh).getInt16(6,true)/20+space.w/2,top=view(sh).getInt16(8,true)/20+space.h/2
+     const found=page.frames.filter(f=>{
+      if(f.kind!=='text'||!f.text)return false
+      const b=objectBounds(f)
+      return Math.abs(b.x-left)<.16&&Math.abs(b.y-top)<.16
+     })
+     if(found.length!==1)continue
+     const f=found[0],chars=rows(u(block,6),28,30)
+     if(!chars.length||chars.reduce((n,c)=>n+u(c,0),0)!==f.text.length)continue
+     const data=rows(u(block,4),13,1)
+     let text
+     try{text=raw(f.text)}catch{continue}
+     if(data.length!==text.length||!data.every((v,j)=>v[0]===text[j]))continue
+     const lead=u(chars[0],6)
+     if(lead>0&&lead<32768&&f.size&&chars.every(c=>u(c,6)===lead)){
+      f.leading=lead/10/f.size
+      f.fixedLeading=true
+     }
+     if(!chars.some(c=>u(c,10)&0x1900))continue
+     let start=0
+     const runs=[]
+     for(const ch of chars){
+      const end=start+u(ch,0),flags=u(ch,10)
+      for(const r of sliceRuns(f,start,end)){
+       if(flags&256)r.strike=true
+       if(flags&0x1800)r.caps=flags&0x800?'uppercase':'small-caps'
+       runs.push(r)
+      }
+      start=end
+     }
+     putRuns(f,runs)
+    }
+   }
+   return false
+  })
+ }
+ return {readType,sideKey,restoreSides,renderSpreads,paintTables,facingPages,expandCrop,tiffPreview,maskBounds,relativeMask,raster,relationships,restoreUnderlays,frameParts,splitDrawings,appendFrames,resizePages,convertTelugu,anuTelugu,repairRa,repairKsha,portableSeed,create,exportNew,revise,stream,decodeRaster}
 })()

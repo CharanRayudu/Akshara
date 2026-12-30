@@ -130,7 +130,7 @@ The top menu, two-column toolbox, rulers, page controls, palettes and pasteboard
 
 REA had no original application available. Its PE inspection confirmed the local x64 converter uses librevenge and librevenge-stream. No Adobe or Anu binaries were included.
 
-- The modified libpagemaker collector returns text bytes, geometry and style runs separately from artwork. Import preserves mixed fonts and CR line breaks. Each paragraph has its own alignment. Text may be reduced to fit the source bounds. Select a frame to check its fit percentage. Select characters before applying font, size, color, bold, italic or underline. At a caret those settings apply to new typing. With a frame selected using the arrow they apply to the frame. Leading applies to the frame. Graphics remain an SVG background. Matching ruled tables with five columns and a total can be split into editable cells. Check every cell against the source before relying on an export.
+- The modified libpagemaker collector returns text bytes, geometry and style runs separately from artwork. Import preserves mixed fonts and CR line breaks. Each paragraph has its own alignment. Text may be reduced to fit the source bounds. Select a frame to check its fit percentage. Select characters before applying font, size, color, bold, italic or underline. At a caret those settings apply to new typing. With a frame selected using the arrow they apply to the frame. Leading applies to the frame. Graphics remain an SVG background. Akshara recognizes ruled columns and tabbed grids with unequal row heights and horizontal merges when separators and fields agree. Newly exported matching grids with populated cells become separate native text frames. Existing PMD stories retain their original structure. Check every cell against the source before relying on an export.
 - Verify layout, page order, blank pages, linked graphics and spelling against original prints. PMD creation has limits. PageMaker compatibility and automatic Unicode conversion are incomplete. The importer targets PageMaker 6–7 with a 128 MB and 30 second limit.
 - Run python test_studio.py for the public fixture or python test_legacy.py with the two local test publications, Playwright, PyMuPDF and Chrome installed. Both private documents passed edit, save, reopen and PDF page count checks. The converter now reads split page directories with 17 and 41 pages. Pages 7 and 18 respectively have no page-local content. Treat exports as proofs.
 
@@ -180,9 +180,15 @@ right, top and bottom clearances in 0.05 pt increments. For a custom boundary,
 choose Shape contour. Enter one x,y pair per line in points
 from the upper-left corner of the rotated object's bounding box. Include the
 clearance in your coordinates. Use 3 to 512 vertices. Left and Right close
-the blocked side of the native wrap contour at the page edge. This can
-affect nearby columns. Check overset text and adjacent frames before printing.
+the blocked side of the native wrap contour at the edge of the affected
+columns, or the page edge if no text frame intersects it. Check overset text and adjacent frames before printing.
 The extended contour must also fit the PMD point count and coordinate limits.
+
+For single-frame stories with matching text and geometry, Akshara reads
+uniform explicit leading in tenths of a point, strikethrough, all caps and
+small caps. Automatic and mixed leading can still differ. Printed text that
+overflows its original frame may be fitted. Check line endings, especially
+if the receiving computer substitutes a font.
 
 On facing pages, click the continuation of a crossing object to edit it on
 its owning page. Check both halves after moving it. To shade a recognized

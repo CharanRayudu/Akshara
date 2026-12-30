@@ -567,16 +567,22 @@ function recoverTable(p){
   if(!f.imported||f.kind!=='text'||f.angle||f.text.includes('\t'))return [f]
   const rows=f.text.split('\n')
   if(rows.length<3||rows.some(r=>!r.trim()))return [f]
-  const rules=lines.filter(n=>Math.abs(n.getAttribute('x1')-f.x)<12&&
-    Math.abs(n.getAttribute('x2')-f.x-f.w)<12&&n.getAttribute('y1')===n.getAttribute('y2'))
-   .map(n=>+n.getAttribute('y1')).filter(v=>v>f.y&&v<f.y+f.h).sort((a,b)=>a-b)
+  const rules=lines.filter(n=>{
+   const a=+n.getAttribute('x1'),b=+n.getAttribute('x2')
+   return Math.abs(Math.min(a,b)-f.x)<12&&Math.abs(Math.max(a,b)-f.x-f.w)<12&&
+    Math.abs(n.getAttribute('y1')-n.getAttribute('y2'))<.1
+  }).map(n=>+n.getAttribute('y1')).filter(v=>v>f.y&&v<f.y+f.h).sort((a,b)=>a-b)
+   .filter((v,i,a)=>!i||v-a[i-1]>.15)
   if(rules.length!==rows.length-1)return [f]
   const gap=(rules.at(-1)-rules[0])/(rules.length-1)
-  if(gap<8||rules.some((v,i)=>Math.abs(v-rules[0]-gap*i)>1)||
-     Math.abs(rules[0]-f.y-gap)>gap*.45||Math.abs(f.y+f.h-rules.at(-1)-gap)>gap*.45)return [f]
+  const uneven=rules.some((v,i)=>Math.abs(v-rules[0]-gap*i)>1)||
+     Math.abs(rules[0]-f.y-gap)>gap*.45||Math.abs(f.y+f.h-rules.at(-1)-gap)>gap*.45
+  if(gap<8||uneven&&!candidates.some(c=>c.score>=2&&Math.abs(c.y-f.y)<5&&
+    Math.abs(c.y+c.h-f.y-f.h)<5&&c.x<=f.x+5&&c.x+c.w>=f.x+f.w-5))return [f]
+  const edges=uneven?[f.y,...rules,f.y+f.h]:[Math.max(f.y-3,rules[0]-gap),...rules,rules.at(-1)+gap]
+  if(edges.some((e,i)=>i&&e-edges[i-1]<6))return [f]
   ruled=true
   let pos=0
-  const edges=[Math.max(f.y-3,rules[0]-gap),...rules,rules.at(-1)+gap]
   return rows.map((row,i)=>{
    const cell={...f,tableSource:source(f,pos),cell:true,y:edges[i]+1,h:edges[i+1]-edges[i]-2,leading:1.04,fitRatio:1,
     align:paragraphAlignments(f)[i]||f.align}
@@ -594,6 +600,46 @@ function recoverTable(p){
    tagBorder(outer(borders[0]))
    p.art=new XMLSerializer().serializeToString(xml)
   }
+  return true
+ }
+ // A tabbed story filling a ruled grid can have a different column
+ // count on each row. A partial vertical rule marks a merged cell.
+ for(const candidate of candidates.slice(0,32)){
+  const grid=outer(candidate),{x,y,w,h}=grid
+  if(grid.score<2)continue
+  const stories=p.frames.filter(f=>f.kind==='text'&&!f.angle&&f.text.includes('\t')&&
+   Math.abs(f.x-x)<7&&Math.abs(f.y-y)<7&&Math.abs(f.w-w)<12&&Math.abs(f.h-h)<12)
+  if(stories.length!==1)continue
+  const f=stories[0],rows=f.text.split('\n')
+  if(rows.at(-1)==='')rows.pop()
+  if(rows.length<2||rows.length>512)continue
+  const ys=[y,y+h],vertical=[]
+  for(const rule of lines){
+   const [a,b,c,d]=['x1','y1','x2','y2'].map(k=>+rule.getAttribute(k))
+   if(Math.abs(b-d)<.15&&Math.abs(Math.min(a,c)-x)<3&&Math.abs(Math.max(a,c)-x-w)<3&&b>y+1&&b<y+h-1)ys.push(b)
+   if(Math.abs(a-c)<.15&&a>x+1&&a<x+w-1)vertical.push([a,Math.min(b,d),Math.max(b,d)])
+  }
+  const unique=a=>a.sort((a,b)=>a-b).filter((v,i,list)=>!i||v-list[i-1]>.2)
+  const edges=unique(ys)
+  if(edges.length!==rows.length+1||vertical.length*rows.length>200000)continue
+  let pos=0,valid=true
+  const cells=[],alignments=paragraphAlignments(f)
+  for(const [i,row] of rows.entries()){
+   const top=edges[i],bottom=edges[i+1],fields=row.split('\t')
+   const xs=unique([x,x+w,...vertical.filter(([,a,b])=>a<=top+2&&b>=bottom-2).map(([a])=>a)])
+   if(xs.length!==fields.length+1||bottom-top<6||xs.some((v,j)=>j&&v-xs[j-1]<6)){valid=false;break}
+   fields.forEach((text,j)=>{
+    const cell={...f,tableSource:source(f,pos),cell:true,x:xs[j]+2,w:xs[j+1]-xs[j]-4,
+     y:top+1,h:bottom-top-2,align:alignments[i]||f.align,fitRatio:1}
+    delete cell.paragraphs;delete cell.lineAlign
+    putRuns(cell,sliceRuns(f,pos,pos+text.length))
+    cells.push(cell);pos+=text.length+1
+   })
+  }
+  if(!valid)continue
+  tagBorder(grid)
+  p.art=new XMLSerializer().serializeToString(xml)
+  p.frames.splice(p.frames.indexOf(f),1,...cells)
   return true
  }
  const border=outer(candidates.find(c=>!c.polygon||c.score>=3))
@@ -1042,7 +1088,7 @@ const menus={
  Utilities:[['Find…',findText,'Ctrl+F'],['Find Next',()=>findText(true),'F3'],['Change All…',replaceAll,'Ctrl+H'],['Word Count',()=>{const t=doc.pages.flatMap(p=>p.frames.map(f=>f.text||'')).join(' ').trim();dialog('Publication statistics',doc.pages.length+' pages · '+(t.match(/\S+/g)||[]).length+' words · '+t.length+' characters')}],['Script Manager',()=>{$('scripts').hidden=false;$('keys').focus();fit()}],['Keyboard Guide','chart'],['Load Font…','loadFont']],
  View:[['Fit in Window',()=>zoomAt(0),'Ctrl+0'],['Actual Size',()=>zoomAt(100),'Ctrl+1'],['Zoom In',()=>zoomStep(1),'Ctrl++'],['Zoom Out',()=>zoomStep(-1),'Ctrl+-'],['Fit Width',()=>{zoomAt(($('desk').clientWidth-48)*75/page().w);$('desk').scrollLeft=boardMetrics.x-24}],['Show / Hide Guides','guides'],['Show / Hide Rulers',()=>$('workspace').classList.toggle('noRules')]],
  Window:[['Dock Control Palette',()=>dockBar()],['Show / Hide Colors',()=>togglePanel('colors')],['Show / Hide Styles',()=>togglePanel('styles')],['Show / Hide Toolbox',()=>togglePanel('tools')],['Show / Hide Control Palette',()=>togglePanel('controlBar')],['Show / Hide Script Manager',()=>togglePanel('scripts')],['Show / Hide Pages',()=>togglePanel('pagePanel')]],
- Help:[['Using Akshara',()=>dialog('Editing a publication','Choose T to edit characters or draw a text frame. Choose the arrow to move objects onto the pasteboard. Shift-click multiple objects to group, align or distribute them. Use Element → Text Wrap on a graphic and File → Color Separations for ink plates. Select characters to format them, or set the font at a caret for new typing. Only artwork inside the page prints.')],['Keyboard Guide','chart'],['Shortcuts',()=>dialog('Keyboard and mouse','Ctrl + plus or minus zooms. Ctrl + 0 fits the page. Ctrl + 1 shows 100%. Pinch or use Ctrl + wheel over the page. Alt-click with the magnifier zooms out. Page Up and Page Down switch pages. Ctrl + G jumps to a page. Ctrl + A selects text in the active frame. Ctrl + X, C and V cut, copy and paste. F3 repeats a search.')],['About Akshara',()=>dialog('About Akshara · '+(window.aksharaVersion||'0.8.11'),'Desktop publishing · Rust and WebView2. Save and Save As write PageMaker PMDs. Check imported artwork, fonts and text wrapping before printing.')]]
+ Help:[['Using Akshara',()=>dialog('Editing a publication','Choose T to edit characters or draw a text frame. Choose the arrow to move objects onto the pasteboard. Shift-click multiple objects to group, align or distribute them. Use Element → Text Wrap on a graphic and File → Color Separations for ink plates. Select characters to format them, or set the font at a caret for new typing. Only artwork inside the page prints.')],['Keyboard Guide','chart'],['Shortcuts',()=>dialog('Keyboard and mouse','Ctrl + plus or minus zooms. Ctrl + 0 fits the page. Ctrl + 1 shows 100%. Pinch or use Ctrl + wheel over the page. Alt-click with the magnifier zooms out. Page Up and Page Down switch pages. Ctrl + G jumps to a page. Ctrl + A selects text in the active frame. Ctrl + X, C and V cut, copy and paste. F3 repeats a search.')],['About Akshara',()=>dialog('About Akshara · '+(window.aksharaVersion||'0.8.12'),'Desktop publishing · Rust and WebView2. Save and Save As write PageMaker PMDs. Check imported artwork, fonts and text wrapping before printing.')]]
 }
 let copied=null,clipText=null
 function copySelection(e,body,cut){
