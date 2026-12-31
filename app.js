@@ -27,7 +27,13 @@ function remember(typing=false){
  dirty=true
  const now=Date.now()
  if(!typing || now-lastEdit>750){
-  past.push([structuredClone(doc),index,sel]);if(past.length>45)past.shift()
+  const copy=structuredClone(doc)
+  doc.pages.forEach((p,i)=>p.frames.forEach((f,j)=>{
+   for(const cache of [savedComposition,cellMetrics]){
+    if(cache.has(f))cache.set(copy.pages[i].frames[j],cache.get(f))
+   }
+  }))
+  past.push([copy,index,sel]);if(past.length>45)past.shift()
  }
  lastEdit=typing?now:0; future=[]
 }
@@ -146,6 +152,8 @@ function draw(p,interactive=false,isMaster=false){
   }
   img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(art);img.style.position='absolute';root.append(img)
  }
+ const editArt=interactive&&view.editArt&&p.frames.some(f=>f.kind!=='text')
+ if(editArt)root.classList.add('backgroundEdit')
  let foreground
  p.frames.concat(spreadArtwork(p)).forEach((f,i)=>{
   if((f.pasteboard||f.nonprinting||hiddenLayer(f))&&!interactive)return
@@ -159,7 +167,6 @@ function draw(p,interactive=false,isMaster=false){
    if(f.imported)body.classList.add('importedStory')
    paintStory(body,f,p);body.dir=f.direction||'auto'
    body.style.textAlign=f.align||'start'
-   if(!body.classList.contains('fixedLeading'))body.style.lineHeight=f.leading||1.4
    if(interactive){
     bindText(body,f,i)
    }
@@ -192,6 +199,7 @@ function draw(p,interactive=false,isMaster=false){
   }
   if(interactive){
    if(f.nonprinting&&!view.nonprinting||hiddenLayer(f))node.hidden=true
+   if(editArt&&f.kind!=='text')node.classList.add('artTarget')
    node.dataset.i=i
    if(f.kind==='text')node.ondblclick=()=>{setTool('text');body.focus()}
    if(f.kind==='image')node.ondblclick=()=>$('photo').click()

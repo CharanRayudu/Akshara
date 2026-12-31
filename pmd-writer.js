@@ -2422,10 +2422,10 @@ const PM = (()=>{
      }
      const mixed=!f.fixedLeading&&chars.every(c=>u(c,6)>0&&u(c,6)<32768)
      const rememberLines=()=>{
-      if(!f.autoLeading&&!f.fixedLeading&&!mixed)return
+      if(!chars.every(c=>u(c,6)===65535||u(c,6)>0&&u(c,6)<32768))return
       const lines=rows(u(block,2),9,16)
       if(lines.every(c=>Math.abs(u(c,14)/20-f.w)<.2))
-       rememberComposition(f,lines.map(c=>[u(c,0),u(c,6)/20,u(c,10)/20,u(c,12)/20]))
+       rememberComposition(f,lines.map(c=>[u(c,0),u(c,6)/20,u(c,10)/20,u(c,12)/20,u(c,8)/20]))
      }
      if(!mixed&&!chars.some(c=>u(c,10)&0x1900)){rememberLines();continue}
      let start=0

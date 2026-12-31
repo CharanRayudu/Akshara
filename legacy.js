@@ -86,27 +86,29 @@ function ensureLanguages(text){
 // Saved composition is a display cache, never additional story characters.
 // Let the live compositor take over when the text or geometry changes.
 const savedComposition=new WeakMap()
+const cellMetrics=new WeakMap()
 function compositionKey(f){
  return JSON.stringify([f.w,f.h,f.leading,f.autoLeading,f.firstLine,f.leftIndent,f.rightIndent,
   f.horizontalScale,f.align,f.lineAlign,f.paragraphs,f.headingAlign,f.forceJustify,f.tabStop,runsOf(f)])
 }
 function rememberComposition(f,lines){
- if(lines.length<2||lines.length>1024||f.text.length>65535)return
- let pos=0,height=0,soft=false
+ if(!lines.length||lines.length>1024||f.text.length>65535)return
+ let pos=0,height=0
  for(const [length,advance,left,width] of lines){
   if(!advance&&(!pos||f.text[pos-1]!=='\t')||left+width>f.w+1)return
   const end=pos+length
   if(!length||advance<0||end>f.text.length||f.text.slice(pos,end-1).includes('\n'))return
-  if(end<f.text.length&&f.text[end-1]!=='\n')soft=true
   pos=end;height+=advance
  }
- if((soft||f.text.includes("\t"))&&pos===f.text.length&&height<=f.h+1)
+ if(pos===f.text.length&&height<=f.h+1)
   savedComposition.set(f,{key:compositionKey(f),lines})
 }
 function paintStory(body,f,wrapSource=wrapPage(f)){
+ body.classList.remove('nativeComposition')
  paragraphStyle(body,f)
  const fixed=(f.fixedLeading||f.leadPt)&&!f.cell
  body.classList.toggle('fixedLeading',!!fixed)
+ if(!fixed)body.style.lineHeight=f.leading||1.4
  if(fixed){
   const height=f.leadPt?Math.min(...runsOf(f).map(r=>r.leadPt||f.size*f.leading)):f.size*f.leading
   body.style.lineHeight=height*(f.fitRatio||1)+'px'
@@ -125,8 +127,13 @@ function paintStory(body,f,wrapSource=wrapPage(f)){
    parent.append(span)
   }
  }
+ const cell=f.cell&&cellMetrics.get(f)
+ if(cell&&cell.key===compositionKey(f)&&ratio===1){
+  // Preserve nominal type size and baseline in compact recovered fields.
+  body.style.lineHeight=cell.height+'px'
+ }
  const saved=savedComposition.get(f)
- if(saved&&!f.cell&&!f.chain&&!f.headingAlign&&!f.hyphenate&&saved.key===compositionKey(f)&&
+ if(saved&&!f.cell&&!f.hyphenate&&saved.key===compositionKey(f)&&
     !wrapSource?.frames.some(g=>g.wrap)&&!wrapSource?.spreadWith){
   // PageMaker stores tab fields as separate fragments with zero vertical advance.
   // Measure the complete set before applying widths, independent of canvas zoom.
@@ -135,18 +142,23 @@ function paintStory(body,f,wrapSource=wrapPage(f)){
   probe.append(holder)
   let pos=0,row
   const fields=[]
-  for(const [length,advance,left,width] of saved.lines){
+  for(const [length,advance,left,width,baseline] of saved.lines){
    const end=pos+length,hard=f.text[end-1]==='\n'
    if(advance){
     row=el('span','nativeLine')
     const h=advance*ratio+'px'
     Object.assign(row.style,{display:'block',position:'relative',height:h,lineHeight:h,
      textIndent:'0',textAlign:'left',textAlignLast:'auto',whiteSpace:'pre',tabSize:'0'})
+    row.style.setProperty('--baseline',Math.min(advance,baseline||advance*.8)*ratio+'px')
     holder.append(row)
    }
    const field=el('span','nativeField')
    Object.assign(field.style,{position:'absolute',top:'0',left:left*ratio+'px',width:'max-content',transformOrigin:'left top'})
    append(field,sliceRuns(f,pos,end-Number(hard)))
+   // PMD advances already include leading. Avoid adding another line box
+   // for a font whose ascent extends beyond its nominal em.
+   for(const span of field.children)span.style.lineHeight='0'
+   field.style.fontSize='0';field.style.lineHeight='0'
    if(hard){
     const sep=el('span','paragraphBreak')
     sep.textContent='\n';field.append(sep)
@@ -159,6 +171,7 @@ function paintStory(body,f,wrapSource=wrapPage(f)){
   const scales=fields.map(([field,width])=>width/field.getBoundingClientRect().width)
   probe.remove()
   body.style.paddingLeft=body.style.paddingRight='0'
+  body.classList.add('nativeComposition')
   fields.forEach(([field],i)=>{
    if(scales[i]>=.65&&scales[i]<=1.4){
     // Transforms alone leave the unscaled box in scrollWidth.
@@ -209,6 +222,10 @@ function paintStory(body,f,wrapSource=wrapPage(f)){
  }else if(f.runs?.length)append(body,f.runs)
  else if(f.rise||f.script)append(body,[f])
  else body.textContent=f.text
+ if(cell?.tracking&&cell.key===compositionKey(f)&&ratio===1){
+  if(body.children.length)for(const span of body.children)span.style.letterSpacing=cell.tracking+'px'
+  else body.style.letterSpacing=cell.tracking+'px'
+ }
  wrapStory(body,f,wrapSource)
  if(!f.tabStop&&f.imported&&f.text.includes('\t')){
   body.style.tabSize='1.35em'
@@ -269,7 +286,26 @@ async function fitStories(publication,importing){
    }
    delete measured.fitRatio
    paintStory(body,measured)
-   const over=()=>body.scrollHeight>body.clientHeight||body.scrollWidth>body.clientWidth||!!(f.cell&&body.scrollHeight>body.clientHeight)
+   const over=()=>{
+    if(body.scrollWidth>body.clientWidth)return true
+    if(!body.classList.contains('nativeComposition'))return body.scrollHeight>body.clientHeight
+    return Array.from(body.children).reduce((h,row)=>h+parseFloat(row.style.height),0)>f.h+.05
+   }
+   // Recovered cells have two points of inset on each edge. Keep a
+   // single line at the specified size when modest tracking will suffice.
+   if(over()&&f.cell&&f.tableSource&&f.text.length>1&&!/[\n\t]/.test(f.text)&&
+      f.h>=.95*f.size&&runsOf(f).every(r=>r.size===f.size&&!r.tracking&&anu.fonts.has(r.font))){
+    const width=body.style.width,space=body.style.whiteSpace
+    body.style.whiteSpace='pre';body.style.width='max-content'
+    const natural=body.getBoundingClientRect().width
+    body.style.width=width;body.style.whiteSpace=space
+    const tracking=Math.min(0,(f.w-natural-.4)/f.text.length)
+    if(tracking>=-.04*f.size){
+     cellMetrics.set(f,{key:compositionKey(f),height:Math.min(f.h,f.leading*f.size),tracking})
+     paintStory(body,f)
+     if(over()){cellMetrics.delete(f);body.style.lineHeight=f.leading;paintStory(body,f)}
+    }
+   }
    // A short headline can still exceed the available width or height.
    if(!over())continue
    let lo=.25,hi=1

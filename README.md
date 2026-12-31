@@ -192,9 +192,11 @@ available. Changing leading in the palette replaces the spacing for the
 entire frame. For eligible unchanged stories, Akshara uses saved line breaks
 and advances without inserting hard returns. Tab fields can share a baseline.
 Akshara uses the saved offsets and adjusts horizontal scale for comparable
-field widths. Edited text reflows locally.
-Linked stories, alternating automatic and fixed spacing, and table cells
-can still differ. Printed text that
+field widths. This includes matched single-line labels, centered headings,
+and mixed automatic and fixed leading. Compact single-line Anu cells may
+use slightly tighter display spacing (up to 0.04 em) to preserve point
+size. The original font and tracking records stay intact. Edited text
+reflows locally. Linked stories and table cells can still differ. Printed text that
 overflows its original frame may be fitted. Check line endings, especially
 if the receiving computer substitutes a font.
 
@@ -270,6 +272,10 @@ checks added drawings, text, formatting and placement before writing. Matching
 native drawings can reopen with editable handles even between stories.
 On single-sided layouts, matching compound table borders and rules can
 be selected and recolored. Move dividers without crossing cell text.
+Use **View → Select Background Artwork** to reach these objects through
+overlapping text. **View → Artwork on This Page** selects individual
+drawings by type, position and size, including covered ones. Select the
+Text tool to resume normal editing.
 On a single-page document a matching isolated pasteboard ellipse can be
 moved and rotated. Akshara checks geometry and table text on reload.
 Deleting these structural objects or grouping them is unsupported.

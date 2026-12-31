@@ -111,7 +111,11 @@ footer{justify-content:end}#status{overflow:hidden;text-overflow:ellipsis;max-wi
 }
 @media print{#menus{display:none!important}}
 .body{font-variant-ligatures:none}
-.body.naturalText{overflow:visible}
+.nativeField::before{content:"";display:inline-block;height:var(--baseline);width:0}
+.working.backgroundEdit .frame:not(.artTarget),.working.backgroundEdit .frame:not(.artTarget) *{pointer-events:none!important}
+.working.backgroundEdit .artTarget .hitStroke{stroke:#2057cb33}
+.working.backgroundEdit .artTarget.selected{z-index:2}
+.body.naturalText,.body.nativeComposition{overflow:visible}
 
 .placeholder{background:linear-gradient(to top right,transparent 49.6%,#9294d8 50%,transparent 50.4%),linear-gradient(to top left,transparent 49.6%,#9294d8 50%,transparent 50.4%)}
 #colors button{width:18px;height:18px;padding:0;margin:2px}

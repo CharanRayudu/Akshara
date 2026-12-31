@@ -43,11 +43,54 @@ with sync_playwright() as pw:
         print(tab.inner_text('#status'))
         count=tab.locator('#pages button').count()
         assert count in (17,41)
+        assert tab.evaluate('doc.pages.every(p=>p.frames.every(f=>!f.fitRatio||f.fitRatio===1))')
+        assert tab.evaluate("""()=>{
+          const story=doc.pages.flatMap(p=>p.frames).find(f=>f.headingAlign&&savedComposition.has(f))
+          if(!story)return false
+          const body=document.createElement('div')
+          paintStory(body,story)
+          return !!body.querySelector('.nativeLine')&&body.textContent===story.text
+        }""")
         if count==17:
             assert tab.evaluate('doc.pages[5].frames.filter(f=>f.cell).length')==28
+            assert tab.evaluate("""()=>{
+              view.editArt=true
+              setTool('pointer')
+              go(5)
+              const rules=document.querySelectorAll('#sheet .backgroundEdit .artTarget')
+              const cells=Array.from(document.querySelectorAll('#sheet .frame[data-i]')).filter(
+                node=>page().frames[Number(node.dataset.i)]?.cell)
+              const ok=rules.length===7&&cells.length===28&&cells.every(node=>{
+                const body=node.querySelector('.body')
+                return body.scrollHeight<=body.clientHeight&&body.scrollWidth<=body.clientWidth&&
+                  getComputedStyle(body).pointerEvents==='none'
+              })
+              setTool('text')
+              go(0)
+              return ok&&!view.editArt
+            }""")
         assert tab.evaluate("doc.pages.flatMap(p=>p.frames).filter(f=>!f.pasteboard).length")>=(61 if count==17 else 139)
         assert tab.evaluate("doc.pages.every(p=>p.frames.some(f=>f.pasteboard))")
         assert tab.evaluate("doc.pages.every(p=>p.frames.every(f=>!f.runs||f.runs.map(r=>r.text).join('')===f.text))")
+        selected=tab.evaluate("""()=>{
+          let total=0
+          for(const [i,p] of doc.pages.entries()){
+            if(!p.frames.some(f=>f.kind!=='text'))continue
+            go(i)
+            for(const [j,f] of p.frames.entries()){
+              if(f.kind==='text')continue
+              artworkPalette()
+              document.querySelector('[data-artwork="'+j+'"]').click()
+              if(current()!==f||!document.querySelector('#sheet .selected.artTarget[data-i="'+j+'"]'))
+                throw Error('Artwork selection failed on page '+(i+1)+' frame '+j)
+              total++
+            }
+          }
+          setTool('text')
+          go(0)
+          return total
+        }""")
+        print(selected,'drawings selected through the artwork palette')
         tab.evaluate('prepare()')
         assert tab.evaluate('JSON.stringify(doc)===JSON.stringify(lastSaved)')
         tab.emulate_media(media='print')

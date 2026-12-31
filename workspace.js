@@ -235,6 +235,27 @@ function imagePanel(){
  if(f?.kind!=='image')return note('Select a placed image first')
  values('Image Control',[['brightness','Brightness (%)',f.brightness??100,0,300],['contrast','Contrast (%)',f.contrast??100,0,300],['gray','Grayscale (%)',f.gray??0,0,100]],obj=>{modify(obj)})
 }
+function artworkPalette(){
+ const items=page().frames.flatMap((f,i)=>f.kind==='text'||hiddenLayer(f)||f.nonprinting&&!view.nonprinting?[]:[{f,i}])
+ dialog('Artwork · Page '+(index+1),items.length?'Choose a drawing, even when another object covers it. Coordinates are in points.':'No visible drawings on this page.')
+ for(const {f,i} of items){
+  const b=objectBounds(f)
+  const name=({circle:'Ellipse',box:'Rectangle',line:'Line',polygon:'Polygon',image:'Image'})[f.kind]||f.kind
+  const label=(i+1)+' · '+name+(f.backgroundId!=null||f.behindText?' · Background':'')+
+   ' · X '+b.x.toFixed(2)+'  Y '+b.y.toFixed(2)+' · '+b.w.toFixed(2)+' × '+b.h.toFixed(2)
+  const entry=button(label,()=>{
+   $('popup').close()
+   setTool('pointer')
+   view.editArt=true
+   render()
+   pickFrame(i,false)
+   $('sheet').querySelector('[data-i="'+i+'"]')?.scrollIntoView({block:'center',inline:'center'})
+  })
+  entry.style.display='block'
+  entry.dataset.artwork=i
+  $('contents').append(entry)
+ }
+}
 function pictures(){
  const external=doc.pages.some(p=>p.frames.some(f=>f.linkName))
  dialog('Picture Palette','Click a picture to locate its frame.'+(external?' Akshara checks the PMD folder, Links and Images for a matching TIFF. Locate missing originals manually for this session. The PMD keeps its existing link.':''))
@@ -387,7 +408,11 @@ function configureMenus(m){
  m.Utilities=[branch('Plug-ins',[['Bullets and Numbering…',listDialog],['Picture Palette…',pictures],html]),['Check PMD Folder…',checkPMDFolder],...old.Utilities.slice(0,3),
  ['Spelling…',()=>storyEditor(true)],['Index Entry…',()=>{const f=current();if(!f)return note('Choose a frame');const term=prompt('Index term')?.trim();if(term)change(()=>{(f.indexTerms??=[]).push(term)})}],
  ['Show Index…',()=>outline('Index')],['Create Index…',()=>outline('Index')],['Create TOC…',()=>outline('Table of Contents')],['Define Colors…',defineColor],...old.Utilities.slice(3)]
- m.View=[toggle('masters','Display Master Items',render),toggle('nonprinting','Display Non-Printing Items',()=>{sel=-1;render()}),old.View[2],old.View[3],old.View[1],old.View[0],
+ m.View=[['Artwork on This Page…',artworkPalette],toggle('editArt','Select Background Artwork',()=>{
+  sel=-1;picked.clear()
+  if(view.editArt)setTool('pointer')
+  render()
+ }),toggle('masters','Display Master Items',render),toggle('nonprinting','Display Non-Printing Items',()=>{sel=-1;render()}),old.View[2],old.View[3],old.View[1],old.View[0],
  ['Entire Pasteboard',entireBoard,'Ctrl+Shift+0'],branch('Zoom To',levels.map(n=>[n+'%',()=>zoomAt(n)])),old.View[4],old.View[6],
  branch('Ruler Units',[['Inches','in'],['Centimeters','cm'],['Points','pt']].map(([name,u])=>[name,()=>{rulerUnit=u;rulers();note($('hRule').title)}])),
  toggle('snapRulers','Snap to Rulers'),toggle('zeroLock','Zero Lock'),old.View[5],toggle('snapGuides','Snap to Guides'),toggle('lockGuides','Lock Guides'),

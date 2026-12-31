@@ -825,6 +825,10 @@ function rulers(){
 $('desk').onscroll=rulers
 function setTool(name){
  cancelSegment()
+ if(name!=='pointer'&&name!=='rotate'&&view.editArt){
+  view.editArt=false
+  $('workspace').querySelector('.backgroundEdit')?.classList.remove('backgroundEdit')
+ }
  tool=name
  if(tool!=='pointer')picked.clear()
  markGroup()
@@ -1468,6 +1472,8 @@ function prepareLayouts(publication){
    const earlier=!head&&pos>0&&pos<60&&f.runs?.[0].text.length===pos&&f.text.length>500&&f.text.includes('\t')
    if(split||earlier){
     f.headingAlign='center';f.align=body?.align||'justify'
+    const saved=savedComposition.get(f)
+    if(saved)saved.key=compositionKey(f)
     f.fitRatio=1;changed=true
    }
   }
