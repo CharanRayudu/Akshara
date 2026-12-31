@@ -235,6 +235,136 @@ function imagePanel(){
  if(f?.kind!=='image')return note('Select a placed image first')
  values('Image Control',[['brightness','Brightness (%)',f.brightness??100,0,300],['contrast','Contrast (%)',f.contrast??100,0,300],['gray','Grayscale (%)',f.gray??0,0,100]],obj=>{modify(obj)})
 }
+// Conversion is explicit and isolated. Keep the source tab and destination
+// unchanged until the native writer and a fresh import agree on the contents.
+async function independentTable(publication,origin,at){
+ const bytes=await encodePublication(publication,origin,true)
+ const file=new File([bytes],'Table.pmd')
+ const {next}=await decodePublication(file)
+ const out=PM.separateTable(bytes,next,at)
+ const result=await decodePublication(new File([out],'Table frames.pmd'))
+ if(result.next.pages.length!==next.pages.length)throw Error('Table conversion changed the page count')
+ for(const [i,p] of next.pages.entries()){
+  const remaining=result.next.pages[i].frames.slice()
+  if(i===at&&remaining.some(f=>f.tableSource||f.backgroundId!=null&&!f.pasteboard))
+   throw Error('A table object is still attached to its source')
+  for(const f of p.frames){
+   const j=remaining.findIndex(g=>g.kind===f.kind&&g.text===f.text&&
+    ['x','y','w','h','angle'].every(k=>Math.abs((f[k]||0)-(g[k]||0))<.12))
+   if(j<0)throw Error('Page '+(i+1)+' changed during table conversion ('+f.kind+')')
+   const [g]=remaining.splice(j,1)
+   if(f.tableSource){
+    const style=r=>[r.font,r.size,r.color,!!r.bold,!!r.italic,!!r.underline,r.script]
+    if(JSON.stringify(runsOf(f).map(style))!==JSON.stringify(runsOf(g).map(style)))
+     throw Error('Cell formatting changed on page '+(i+1))
+   }
+  }
+  if(remaining.length)throw Error('Unexpected extra frame on page '+(i+1))
+ }
+ return result
+}
+async function separateTableCopy(){
+ if(!sourcePMD||!page().tableBounds||savingPMD)return note('Choose a recovered PMD table page first')
+ const at=index,original=doc
+ try{
+  note('Checking independent table frames…')
+  const {next,origin}=await independentTable(structuredClone(doc),sourcePMD,at)
+  if(doc!==original)return
+  next.name=original.name+' - Table frames'
+  origin.newCopy=true
+  newTab(next)
+  sourcePMD=origin;destination=null;dirty=true
+  go(at);setTool('pointer');paintTabs()
+  note('Independent cells and rules · Save this copy under a new name')
+ }catch(e){dialog('Convert table',e.message)}
+}
+// Infer the grid afresh so it also works after a PageMaker save changes IDs.
+function reflowTableRow(duplicate){
+ const cell=current(),frames=page().frames
+ const fail=()=>note('Choose a regular body cell in an independent ruled table with matching adjacent rows')
+ if(!cell||cell.kind!=='text'||cell.tableSource)return fail()
+ const inside=(f,b)=>f.x>=b.x-.2&&f.y>=b.y-.2&&f.x+f.w<=b.x+b.w+.2&&f.y+f.h<=b.y+b.h+.2
+ const boxes=frames.filter(b=>b.kind==='box'&&!b.angle&&inside(cell,b))
+ if(boxes.length!==1)return fail()
+ const box=boxes[0],cells=frames.filter(f=>f.kind==='text'&&inside(f,box))
+ const rows=[]
+ for(const f of cells.sort((a,b)=>a.y-b.y)){
+  if(!rows.length||Math.abs(rows.at(-1)[0].y-f.y)>.15)rows.push([])
+  rows.at(-1).push(f)
+ }
+ for(const r of rows)r.sort((a,b)=>a.x-b.x)
+ const i=rows.findIndex(r=>r.includes(cell)),row=rows[i]
+ if(!row||row.length<2)return fail()
+ const matches=r=>r?.length===row.length&&r.every((f,j)=>['x','w','h'].every(k=>Math.abs(f[k]-row[j][k])<.2))
+ const top=row[0].y,steps=[rows[i-1],rows[i+1]].filter(matches).map(r=>Math.abs(top-r[0].y))
+ const pitch=Math.min(...steps),delta=duplicate?pitch:-pitch
+ if(!Number.isFinite(pitch)||row.some(f=>f.h>pitch+.15)||top+pitch>box.y+box.h+.2||
+    i===0||i===rows.length-1||rows[i+1][0].y<top+pitch-.15)return fail()
+ const cut=top+Math.max(...row.map(f=>f.h))-.15,updates=[],clones=[],horizontal=[]
+ const move=y=>y>=cut?y+delta:y
+ let vertical=0
+ for(const f of frames){
+  const b=objectBounds(f)
+  if(b.x+b.w<box.x-1||b.x>box.x+box.w+1||b.y+b.h<box.y-.2||b.y>box.y+box.h+.2)continue
+  if(f.angle&&f.kind!=='line'||f.locked||f.group||f.chain||f.backgroundId!=null||f.wrap||f.mask||f.nonprinting)return fail()
+  if(f===box)updates.push([f,{h:f.h+delta}])
+  else if(cells.includes(f)){
+   if(f.y>=cut)updates.push([f,{y:f.y+delta}])
+   else if(f.y>top+.15)return fail()
+  }else if(f.kind==='line'){
+   const [a,b]=lineEnds(f)
+   if(Math.abs(a.x-b.x)<.1){
+    if(Math.min(a.y,b.y)<box.y-2||Math.max(a.y,b.y)>box.y+box.h+2)return fail()
+    if(Math.min(a.y,b.y)<=top&&Math.max(a.y,b.y)>=cut)vertical++
+    if(Math.abs(move(a.y)-move(b.y))<1)return fail()
+    updates.push([f,segment({...a,y:move(a.y)},{...b,y:move(b.y)})])
+   }else if(Math.abs(a.y-b.y)<.1&&Math.min(a.x,b.x)>=box.x-1&&Math.max(a.x,b.x)<=box.x+box.w+1){
+    if(a.y>top+.15&&a.y<cut)return fail()
+    horizontal.push(f)
+   }else return fail()
+  }else return fail()
+ }
+ if(!vertical)return fail()
+ // If every body row has a rule, remove or duplicate its lower rule too.
+ // A shared header or total rule simply follows the cells beneath it.
+ const upper=horizontal.filter(f=>f.y<=top&&f.y>top-pitch/2)
+ const lower=horizontal.filter(f=>f.y>=cut&&f.y<=top+pitch+.2)
+ if(upper.length>1||lower.length>1)return fail()
+ const separator=upper.length&&lower.length?lower[0]:null
+ if(separator&&(Math.abs(separator.y-upper[0].y-pitch)>.5||
+    Math.abs(separator.w-upper[0].w)>.5||Math.abs(separator.x-upper[0].x)>.5))return fail()
+ for(const f of horizontal){
+  if(f===separator){
+   if(duplicate)clones.push({...separateCopy(f),y:f.y+pitch})
+  }else if(f.y>=cut)updates.push([f,{y:f.y+delta}])
+ }
+ if(duplicate){
+  const bottom=box.y+box.h
+  if(bottom+pitch>page().h||frames.some(f=>{
+   const b=objectBounds(f)
+   return b.y>bottom+1&&b.y<bottom+pitch&&b.x<box.x+box.w&&b.x+b.w>box.x
+  }))return note('Make space below the table before adding a row')
+  for(const f of row)clones.push({...separateCopy(f),y:f.y+pitch})
+ }
+ change(()=>{
+  for(const [f,edit] of updates)Object.assign(f,edit)
+  page().frames=duplicate?[...frames,...clones]:frames.filter(f=>!row.includes(f)&&f!==separator)
+  picked.clear();sel=-1
+ })
+ note(duplicate?'Row duplicated · edit the copied values':'Row removed · check the totals')
+ return true
+}
+function selectCellBand(axis){
+ const f=current()
+ if(!f||f.kind!=='text'||f.tableSource)return note('Select a text cell after converting the table to frames')
+ const edge=axis==='x'?'w':'h'
+ const aligned=page().frames.filter(g=>g.kind==='text'&&!g.tableSource&&!g.pasteboard&&!g.locked&&!g.angle&&
+  Math.abs(g[axis]-f[axis])<=.15&&Math.abs(g[edge]-f[edge])<=.15)
+ if(!aligned.includes(f))return note('Choose an unlocked, unrotated cell')
+ setTool('pointer')
+ pickedPage=page();picked=new Set(aligned);select(sel);markGroup()
+ note(aligned.length+' aligned frames selected · check the selection before editing')
+}
 function artworkPalette(){
  const items=page().frames.flatMap((f,i)=>f.kind==='text'||hiddenLayer(f)||f.nonprinting&&!view.nonprinting?[]:[{f,i}])
  dialog('Artwork · Page '+(index+1),items.length?'Choose a drawing, even when another object covers it. Coordinates are in points.':'No visible drawings on this page.')
@@ -394,7 +524,9 @@ function configureMenus(m){
  branch('Horizontal Scale',preset('horizontalScale',[70,80,90,100,110,120,130])),old.Type[0],['Paragraph…',paragraphDialog],['Indents/Tabs…',paragraphDialog],
  ['Hyphenation',()=>modify({hyphenate:!current()?.hyphenate},true)],branch('Alignment',align),
  branch('Style',()=>[...Array.from(presets.children,b=>[b.textContent,()=>b.click()]),...(doc.namedStyles||[]).map(({name,style})=>[name,()=>{for(const [key,value] of Object.entries(style))if(value!==undefined)formatText(key,value)}])]),['Define Styles…',customStyle]]
- m.Element=[branch('Fill',[['None',()=>modify({fill:'transparent'})],['Paper',()=>modify({fill:'#ffffff'})],['Solid',()=>modify({fill:'#000000'})],old.Element[4]]),
+ m.Element=[branch('Table',[['Convert to Independent Frames (New Copy)…',separateTableCopy],
+ ['Select Aligned Row',()=>selectCellBand('y')],['Select Aligned Column',()=>selectCellBand('x')],
+ ['Delete Row and Reflow',()=>reflowTableRow(false)],['Duplicate Row and Reflow',()=>reflowTableRow(true)]]),branch('Fill',[['None',()=>modify({fill:'transparent'})],['Paper',()=>modify({fill:'#ffffff'})],['Solid',()=>modify({fill:'#000000'})],old.Element[4]]),
  branch('Stroke',[...[0,.25,.5,1,2,4,6,8,12].map(w=>[w?w+' pt':'None',()=>modify({strokeWidth:w})]),old.Element[3]]),
  ['Fill and Stroke…',()=>paintDialog('fill')],branch('Frame',[old.Element[5],old.Element[6],['Frame Options…',frameOptions]]),
  branch('Arrange',arrangeMenu),old.Element[7],old.Element[2],...old.Element.slice(0,2),

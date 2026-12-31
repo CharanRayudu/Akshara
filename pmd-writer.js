@@ -486,6 +486,10 @@ const PM = (()=>{
     result.push(spacer)
    }
    w(line,0,count);w(line,2,flags);w(line,6,advance);w(line,8,em*16)
+   if(f.compactCell){
+    check(width<=f.w*1.15,'Cell text exceeds the available width')
+    width=Math.min(width,f.w)
+   }
    w(line,12,Math.min(65535,width*20));w(line,14,(f.w-west-east)*20)
    const {offset}=linePosition(f,alignments[paragraph],first,width+west+east)
    w(line,10,(offset+west)*20)
@@ -501,10 +505,10 @@ const PM = (()=>{
     if(token==='\n'){lineLead=Math.max(lineLead,r.leadPt||0);em=Math.max(em,r.size);count++;flush(82);continue}
     const measureToken=s=>ctx.measureText(r.caps==='uppercase'?s.toUpperCase():s).width
     const extent=measureToken(token)
-    if(count&&width+extent>limit)flush(50)
-    for(const piece of extent<=limit?[token]:token){
+    if(!f.compactCell&&count&&width+extent>limit)flush(50)
+    for(const piece of f.compactCell||extent<=limit?[token]:token){
      const advance=piece===token?extent:measureToken(piece)
-     if(count&&width+advance>limit)flush(50)
+     if(!f.compactCell&&count&&width+advance>limit)flush(50)
      width+=advance;lineLead=Math.max(lineLead,r.leadPt||0);em=Math.max(em,r.size);count+=piece.length
     }
    }
@@ -1278,13 +1282,22 @@ const PM = (()=>{
    for(const [i,p] of publication.pages.entries()){
     if(facing)continue
     for(const board of [false,true]){
-     if(board?(!p.boardArt||publication.pages.length!==1):(!p.tableBounds||p.tablePolygon))continue
+     if(board?(!p.boardArt||publication.pages.length!==1):(!p.art||p.tablePolygon))continue
      try{
       const xml=new DOMParser().parseFromString(board?p.boardArt:p.art,'image/svg+xml')
-      const shapes=rows(board?6:u(pages[i],2),25,258).filter(s=>![1,14].includes(s[0]))
+      const records=rows(board?6:u(pages[i],2),25,258)
+      const shapes=records.filter(s=>![1,14].includes(s[0]))
       const nodes=xml.querySelectorAll('rect,line,polygon,ellipse,path,image,polyline')
-      if(board){
-       if(shapes.length!==1||shapes[0][0]!==5||nodes.length!==1)continue
+      const loose=board||!p.tableBounds
+      if(loose){
+       // Foreign padding may prevent a byte-identical reconstruction.
+       // Keep the native records, including their opaque fields, in place.
+       if(!shapes.length||records.some(s=>s[0]===14)||shapes.length!==nodes.length||
+          xml.querySelector('image,clipPath,mask')||
+          xml.querySelectorAll('path,ellipse').length!==shapes.filter(s=>s[0]===5).length||
+          shapes.some(s=>![3,4,5,12].includes(s[0])||s[218]===9||l(s,226)||
+           ![0,1].includes(s[14])||s[32]===1||s[32]===2||s[32]===3))continue
+       if(shapes.filter(s=>s[0]===3).length!==xml.querySelectorAll('line').length)continue
       }else{
        if(!shapes.length||shapes[0][0]!==4||![1,2,3].includes(shapes[0][32])||
           shapes.slice(1).some(s=>s[0]!==3)||nodes.length!==shapes.length+1||
@@ -1295,7 +1308,8 @@ const PM = (()=>{
        const line=s[0]===3,id=l(s,254),key=l(s,28)
        const x=point(s,6)+p.w/2,y=point(s,8)+p.h/2
        const w=point(s,10)-point(s,6),h=point(s,12)-point(s,8)
-       const f=outlineShape(line?'line':board?'circle':'box',x,y,w,h)
+       const f=outlineShape(line?'line':s[0]===5?'circle':s[0]===12?'polygon':'box',x,y,w,h)
+       if(board)f.pasteboard=true
        f.backgroundId=id;f.behindText=true
        f.stroke=paint(s[line?4:40]);f.strokeWidth=u(s,35)/5
        f.strokeType=Object.keys(pens).find(k=>pens[k]===s[32])
@@ -1307,13 +1321,22 @@ const PM = (()=>{
        }else{
         check([0,2].includes(s[38]))
         if(s[38])f.fill=paint(s[4])
-        if(board)f.pasteboard=true
         if(key!==free){
          const tr=transforms.find(t=>l(t,22)===key)
-         check(board&&tr&&!l(tr,4))
+         check(loose&&tr&&!l(tr,4))
          f.angle=-view(tr).getInt32(0,true)/1000
          f.w=point(tr,14)-point(tr,10);f.h=point(tr,16)-point(tr,12)
          f.x+=(w-f.w)/2;f.y+=(h-f.h)/2
+        }
+        if(s[0]===12){
+         const pts=rows(u(s,46),17,4),open=s[56]===1
+         check(f.w>0&&f.h>0&&[1,3].includes(s[56])&&pts.length===u(s,64)+1&&pts.length>=4&&pts.length<=201)
+         check(pts.at(-1).every((v,k)=>v===pts[open?pts.length-2:0][k]))
+         const ox=f.angle?-f.w/2:f.x-p.w/2,oy=f.angle?-f.h/2:f.y-p.h/2
+         f.vertices=pts.slice(0,-1).map(pt=>[(point(pt,0)-ox)*100/f.w,(point(pt,2)-oy)*100/f.h])
+         check(f.vertices.flat().every(v=>v>=-.2&&v<=100.2))
+         if(open)f.openPath=true
+         f.polygonDescriptor=Array.from(s.slice(48,64))
         }
        }
        f.color=f.fill==='transparent'?f.stroke:f.fill
@@ -1327,15 +1350,83 @@ const PM = (()=>{
   })
   for(const {p,frames} of found)p.frames.push(...frames)
  }
+ // Replace only whole stories whose non-spacing bytes are accounted for.
+ // The output is an independent publication with ordinary PageMaker objects.
+ function separateTable(bytes,publication,i){
+  const p=publication.pages[i],parts=p.frames.filter(f=>f.tableSource)
+  const grid=p.frames.filter(f=>f.backgroundId!=null&&!f.pasteboard)
+  check(p.tableBounds&&parts.some(f=>f.cell)&&grid.length,'Select a recovered ruled table page')
+  const sources=new Map()
+  for(const f of parts){
+   const t=f.tableSource,key=JSON.stringify([t.x,t.y,t.w,t.h])
+   if(!sources.has(key))sources.set(key,{...t,parts:[]})
+   const story=sources.get(key)
+   check(story.text===t.text&&t.text.slice(t.start,t.start+f.text.length)===f.text,'Inconsistent table story')
+   story.parts.push(f)
+  }
+  const additions=[...grid,...parts].map(frame=>({i,frame:frame.cell&&!frame.text.includes('\n')&&frame.h<frame.size*1.5?
+   {...frame,compactCell:true,leading:Math.min(frame.leading,frame.h/frame.size)}:frame}))
+  return appendFrames(bytes,publication,additions,({rows,pages,lists,blocks,table,facing})=>{
+   check(!facing,'Table spans a facing layout')
+   const sid=u(pages[i],2),list=rows(sid,25,258),retire=new Set()
+   for(const f of grid){
+    const hit=list.filter(s=>s[0]===shapeCodes[f.kind]&&l(s,254)===f.backgroundId)
+    check(hit.length===1,'Missing table rule')
+    retire.add(hit[0])
+   }
+   for(const t of sources.values()){
+    let end=0
+    for(const f of t.parts.sort((a,b)=>a.tableSource.start-b.tableSource.start)){
+     const start=f.tableSource.start
+     check(start>=end&&!/\S/.test(t.text.slice(end,start)),'Table has unassigned content')
+     end=start+f.text.length
+    }
+    check(!/\S/.test(t.text.slice(end)),'Table has unassigned footer text')
+    const match=list.filter(s=>s[0]===1&&Math.abs(view(s).getInt16(6,true)/20+p.w/2-t.x)<.1&&
+     Math.abs(view(s).getInt16(8,true)/20+p.h/2-t.y)<.1)
+    check(match.length===1&&!retire.has(match[0]),'Ambiguous table story')
+    const sh=match[0],group=blocks.filter(b=>l(b,32)===l(sh,32))
+    check(group.length===1&&rows(u(group[0],0),27,24).length===1,'Linked table story')
+    const b=group[0],data=rows(u(b,4),13,1),text=raw(t.text)
+    check(data.length===text.length&&data.every((c,j)=>c[0]===text[j]),'Table bytes changed')
+    retire.add(sh)
+    blocks.splice(blocks.indexOf(b),1)
+    for(let j=0;j<6;j++){
+     const id=u(b,j*2)
+     if(id>=20&&!blocks.some(other=>u(other,j*2)===id))table[id]=new Uint8Array(16)
+    }
+   }
+   // A double border and its first rule can be one native group.
+   // Remove paired markers only if the entire group belongs to this grid.
+   const stack=[]
+   for(const sh of list){
+    if(sh[0]!==14)continue
+    if(sh[40]===2){stack.push(sh);continue}
+    const first=stack.pop()
+    check(first&&sh[40]===1&&l(first,32)===l(sh,254),'Unpaired table group')
+    const members=list.slice(list.indexOf(first)+1,list.indexOf(sh))
+    if(!members.some(s=>retire.has(s)))continue
+    check(members.every(s=>retire.has(s)),'Table shares a group with other content')
+    retire.add(first);retire.add(sh)
+   }
+   check(!stack.length,'Incomplete group')
+   lists.set(sid,list.filter(s=>!retire.has(s)))
+  })
+ }
  function updateBackgrounds(bytes,publication,changes){
   if(!changes.length)return bytes
-  return appendFrames(bytes,publication,[],({rows,pages,lists,color,transforms,allocate})=>{
-   for(const {i,f} of changes){
+  return appendFrames(bytes,publication,[],({rows,pages,lists,color,transforms,allocate,table,put})=>{
+   for(const {i,f,remove} of changes){
     const sid=f.pasteboard?6:u(pages[i],2),objects=lists.get(sid)||rows(sid,25,258)
     const matches=objects.filter(s=>l(s,254)===f.backgroundId&&s[0]===shapeCodes[f.kind])
     check(matches.length===1,'Background object identity changed')
     const s=matches[0],p=publication.pages[i],line=f.kind==='line'
-    check(!f.wrap&&!f.group&&!f.nonprinting&&!f.mask&&!f.diagonalHatch&&(!f.angle||line||f.pasteboard),'Unsupported background transformation')
+    if(remove){
+     check((f.pasteboard||!p.tableBounds)&&!objects.some(r=>r[0]===14||l(r,226)===f.backgroundId),'Shared or structural artwork')
+     lists.set(sid,objects.filter(r=>r!==s))
+     continue
+    }
+    check(!f.wrap&&!f.group&&!f.nonprinting&&!f.mask&&!f.diagonalHatch&&(!f.angle||line||f.pasteboard||!p.tableBounds),'Unsupported background transformation')
     check(Object.hasOwn(pens,f.strokeType)&&f.strokeWidth>=0&&f.strokeWidth<=100,'Invalid background stroke')
     s[32]=pens[f.strokeType];w(s,35,Math.round(f.strokeWidth*5))
     s[line?4:40]=color(f.stroke)
@@ -1347,6 +1438,19 @@ const PM = (()=>{
      for(const [j,v] of [Math.min(x,X),Math.min(y,Y),Math.max(x,X)+(vertical?f.strokeWidth:0),Math.max(y,Y)+(vertical?0:f.strokeWidth)].entries())coord(s,6+j*2,v)
     }else{
      writeBounds(s,f,p,transforms,allocate)
+     if(f.kind==='polygon'){
+      const points=polygonPoints(f)
+      check(points.length>=3&&points.length<=200&&!!f.openPath===(s[56]===1),'Unsupported path change')
+      const path=[...points,f.openPath?points.at(-1):points[0]],data=new Uint8Array(path.length*4)
+      const ox=f.angle?-f.w/2:f.x-p.w/2,oy=f.angle?-f.h/2:f.y-p.h/2
+      path.forEach(([x,y],j)=>{
+       coord(data,4*j,ox+x*f.w/100)
+       coord(data,4*j+2,oy+y*f.h/100)
+      })
+      // Copy on write. Another native object may share this point list.
+      w(s,46,table.length);w(s,64,points.length)
+      put(table.length,17,path.length,data)
+     }
      s[38]=f.fill==='transparent'?0:2;s[4]=s[38]?color(f.fill):0
     }
     lists.set(sid,objects)
@@ -1873,7 +1977,16 @@ const PM = (()=>{
    }else add(r)
    return addresses
   }
-  const deleted=new Set()
+  const deleted=new Set(),affected=new Map()
+  function leaves(index,type){
+   const r=table[index]
+   if(r[1]===type)return [offsets[index]]
+   const start=l(r,4),n=u(r,2)
+   check(r[1]===1&&n&&start+10*n<=initial.length,'Invalid frame directory')
+   const parts=Array.from({length:n},(_,j)=>start+j*10)
+   check(parts.every(at=>initial[at+1]===type),'Mixed frame directory')
+   return parts
+  }
   for(const {before,frame,alignOnly,geometry,source,rebuild,remove,cells,leadingEdited} of [...changes].sort((a,b)=>Number(!!b.geometry)-Number(!!a.geometry))){
    const sheet=source&&sheetIndex(source.page,facing)
    const space=facing&&source&&!frame.pasteboard
@@ -1932,10 +2045,13 @@ const PM = (()=>{
     check(matches.length===1&&!deleted.has(block),'Cannot remove a shared or linked story')
     const shape=matches[0],slot=frame.pasteboard?6:u(initial,pages[sheet]+2)
     const belongs=(index,type,size,at)=>{
-     const row=table[index],offset=l(row,4)
-     return row[1]===type&&at>=offset&&at<offset+size*u(row,2)&&(at-offset)%size===0
+     affected.set(index,type)
+     return leaves(index,type).filter(part=>{
+      const offset=l(initial,part+4)
+      return at>=offset&&at<offset+size*u(initial,part+2)&&(at-offset)%size===0
+     }).length===1
     }
-    check(belongs(slot,25,258,shape)&&belongs(2,26,36,block),'Split or shared frame directory')
+    check(belongs(slot,25,258,shape)&&belongs(2,26,36,block),'Shared frame directory')
     const types=[27,9,13,28,11,12]
     for(const [j,type] of types.entries()){
      const idx=u(initial,block+2*j)
@@ -2115,20 +2231,26 @@ const PM = (()=>{
   }
   // Compact after all matches are resolved. Surviving records retain their
   // IDs, so later stories and pasteboard items still reference the same data.
-  if(deleted.size)for(const [i,r] of table.entries()){
-   const size=r[1]===25?258:r[1]===26?36:0
-   if(!size)continue
-   const start=l(r,4),n=u(r,2)
-   let count=0
-   for(let j=0;j<n;j++){
-    const at=start+j*size
-    if(deleted.has(at))continue
-    if(j!==count)base.copyWithin(start+count*size,at,at+size)
-    count++
+  for(const [i,type] of affected){
+   const size=type===25?258:36,parts=leaves(i,type)
+   let live=0
+   for(const part of parts){
+    const start=l(initial,part+4),n=u(initial,part+2)
+    check(start+n*size<=initial.length,'Invalid frame block')
+    let count=0
+    for(let j=0;j<n;j++){
+     const at=start+j*size
+     if(deleted.has(at))continue
+     if(j!==count)base.copyWithin(start+count*size,at,at+size)
+     count++
+    }
+    w(base,part+2,count)
+    if(count<n)base.fill(0,start+count*size,start+n*size)
+    if(count&&table[i][1]===1)base.copyWithin(parts[live++],part,part+10)
    }
-   if(count<n){
-    w(base,offsets[i]+2,count)
-    base.fill(0,start+count*size,start+n*size)
+   if(table[i][1]===1){
+    if(!live)base[offsets[i]+1]=type
+    w(base,offsets[i]+2,live)
    }
   }
   resources?.commit((slot,type,count,data)=>{
@@ -2447,5 +2569,5 @@ const PM = (()=>{
    return false
   })
  }
- return {backgroundFrames,updateBackgrounds,readType,sideKey,restoreSides,renderSpreads,paintTables,facingPages,expandCrop,tiffPreview,maskBounds,relativeMask,raster,relationships,restoreUnderlays,frameParts,splitDrawings,appendFrames,resizePages,convertTelugu,anuTelugu,repairRa,repairKsha,portableSeed,create,exportNew,revise,stream,decodeRaster}
+ return {separateTable,backgroundFrames,updateBackgrounds,readType,sideKey,restoreSides,renderSpreads,paintTables,facingPages,expandCrop,tiffPreview,maskBounds,relativeMask,raster,relationships,restoreUnderlays,frameParts,splitDrawings,appendFrames,resizePages,convertTelugu,anuTelugu,repairRa,repairKsha,portableSeed,create,exportNew,revise,stream,decodeRaster}
 })()

@@ -615,7 +615,7 @@ async function decodePublication(file,token=null,expand=true){
    next.pages[i].spreadWith=i+1
    next.pages[i+1].spreadWith=i
   }
-  if(next.pages.some(p=>p.boardArt||p.tableBounds)){
+  if(next.pages.some(p=>p.boardArt||p.tableBounds||p.art&&/<(?:svg:)?(?:line|rect|polygon|ellipse)\b/.test(p.art))){
    try{PM.backgroundFrames(new Uint8Array(await file.arrayBuffer()),next)}catch{ /* Retain SVG on unsupported directories. */ }
   }
   origin.expanded=structuredClone(next)

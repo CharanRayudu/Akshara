@@ -353,9 +353,14 @@ async function encodePublication(doc,sourcePMD,strict){
   const old=sourcePMD?.expanded?.pages[i]?.frames.filter(f=>f.backgroundId!=null)||[]
   const current=p.frames.filter(f=>f.backgroundId!=null)
   if(!old.length&&!current.length)continue
-  if(current.length!==old.length)throw Error('A structural table or pasteboard object was removed. Undo the removal before saving.')
+  if(current.some(f=>!old.some(g=>g.backgroundId===f.backgroundId)))throw Error('Unknown artwork identity')
   for(const before of old){
    const matches=current.filter(f=>f.backgroundId===before.backgroundId)
+   if(!matches.length){
+    if(p.tableBounds&&!before.pasteboard)throw Error('Choose Element → Table → Convert to Independent Frames before removing table rules.')
+    backgroundChanges.push({i,f:before,remove:true})
+    continue
+   }
    if(matches.length!==1)throw Error('Ambiguous background object')
    const f=matches[0]
    if(JSON.stringify(before)!==JSON.stringify(f))backgroundChanges.push({i,f})
@@ -399,9 +404,15 @@ async function encodePublication(doc,sourcePMD,strict){
   const out=PM.paintTables(PM.updateBackgrounds(PM.relationships(bytes,layout,false,hidden,sided,flow),layout,backgroundChanges),layout)
   if(backgroundChanges.length){
    const {next}=await decodePublication(new File([out],'Verify.pmd'))
-   for(const {i,f} of backgroundChanges){
+   for(const {i,f,remove} of backgroundChanges){
     const p=next.pages[i],actual=p.frames.find(g=>g.backgroundId===f.backgroundId)
+    if(remove){
+     if(actual||p.frames.length!==doc.pages[i].frames.length)throw Error('Artwork deletion failed verification')
+     continue
+    }
     if(!actual||actual.kind!==f.kind||actual.stroke!==f.stroke||actual.strokeType!==f.strokeType||
+       f.kind==='polygon'&&(!!actual.openPath!==!!f.openPath||actual.vertices?.length!==polygonPoints(f).length||
+        polygonPoints(f).some((pt,j)=>pt.some((v,k)=>Math.abs(v-actual.vertices[j][k])*(k?f.h:f.w)/100>.11)))||
        !layout.pages[i].tablePaint&&actual.fill!==f.fill||
        ['x','y','w','h','angle','strokeWidth'].some(k=>Math.abs((actual[k]||0)-(f[k]||0))>.11)||
        JSON.stringify(p.frames.filter(g=>g.cell).map(g=>g.text))!==JSON.stringify(layout.pages[i].frames.filter(g=>g.cell).map(g=>g.text)))

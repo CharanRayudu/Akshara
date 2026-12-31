@@ -11,6 +11,64 @@ with sync_playwright() as pw:
     tab.goto(http.origin)
     ev=tab.evaluate
     ev("async()=>await resources")
+    assert ev("""async()=>{
+      newTab({name:'Foreign vectors',pages:[blank()]})
+      page().frames=[outlineShape('box',54,70,80,55),outlineShape('circle',150,100,75,70),outlineShape('line',120,225,100,1),
+        outlineShape('polygon',50,300,100,80),{...outlineShape('polygon',200,300,100,80),openPath:true,vertices:[[0,0],[50,100],[100,30]]}]
+      const bytes=PM.appendFrames(await checkedPMD(true),doc,[],({rows,lists,pages})=>{
+        const sid=new DataView(pages[0].buffer).getUint16(2,true),objects=rows(sid,25,258)
+        // Sentinel in reserved padding forces the conservative native-record path.
+        for(const s of objects)s[200]=77
+        lists.set(sid,objects)
+      })
+      const load=b=>openPublication(new File([b],'Artwork.pmd'))
+      await load(bytes)
+      for(let i=0;i<2;i++){
+        if(page().frames.filter(f=>f.backgroundId!=null).length!==5)throw Error('Artwork count '+page().frames.length+' '+page().art?.slice(0,300))
+        for(const f of page().frames){f.x+=2;if(f.kind==="polygon")f.angle=(f.angle||0)+7}
+        await load(await checkedPMD(true))
+      }
+      page().frames=page().frames.filter(f=>f.kind!=='circle')
+      const last=await checkedPMD(true)
+      await load(last)
+      PM.appendFrames(last,doc,[],({rows,pages})=>{
+        const sid=new DataView(pages[0].buffer).getUint16(2,true)
+        if(rows(sid,25,258).some(s=>s[200]!==77))throw Error('Lost native padding')
+      })
+      const paths=page().frames.filter(f=>f.kind==='polygon')
+      if(paths.length!==2||paths.some(f=>f.angle!==14)||paths.find(f=>f.openPath)?.vertices.length!==3)throw Error('Path mismatch')
+      return page().frames.length===4&&page().frames.some(f=>f.kind==='box'&&Math.abs(f.x-58)<.1)
+    }""")
+    print('Foreign vector edits, deletion and preserved native padding passed')
+    assert ev("""async()=>{
+      newTab({name:'Split directory',pages:[blank()]})
+      page().frames=['one','two','three'].map((text,i)=>({
+        ...frame('text',76,100+i*60,290,48,text,18,'#000000'),font:'Arial'
+      }))
+      const bytes=PM.appendFrames(await checkedPMD(true),doc,[],({pages,rows,table,store})=>{
+        const id=new DataView(pages[0].buffer).getUint16(2,true)
+        const list=rows(id,25,258),leaves=new Uint8Array(10*list.length)
+        const v=new DataView(leaves.buffer)
+        list.forEach((rec,i)=>{
+          leaves[i*10+1]=25
+          v.setUint16(i*10+2,1,true)
+          v.setUint32(i*10+4,store(rec),true)
+          v.setUint16(i*10+8,65535,true)
+        })
+        const root=table[id],r=new DataView(root.buffer,root.byteOffset)
+        root[1]=1;root[11]=25
+        r.setUint16(2,list.length,true);r.setUint32(4,store(leaves),true)
+      })
+      const load=b=>openPublication(new File([b],'Split.pmd'))
+      await load(bytes)
+      for(const label of ['two','one']){
+        page().frames=page().frames.filter(f=>f.text!==label)
+        await load(await checkedPMD(true))
+        if(page().frames.some(f=>f.text===label))throw Error('Deleted frame reappeared')
+      }
+      return page().frames.length===1&&page().frames[0].text==='three'
+    }""")
+    print('Repeated deletion from segmented native directories passed')
     result=ev("""async()=>{
       const pages=[blank(),blank(),blank(),blank()]
       for(const [i,p] of pages.entries()){

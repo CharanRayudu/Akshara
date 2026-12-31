@@ -278,7 +278,29 @@ drawings by type, position and size, including covered ones. Select the
 Text tool to resume normal editing.
 On a single-page document a matching isolated pasteboard ellipse can be
 moved and rotated. Akshara checks geometry and table text on reload.
-Deleting these structural objects or grouping them is unsupported.
+For structural changes on a recovered table page, choose **Element → Table →
+Convert to Independent Frames (New Copy)**. This creates a separate tab
+after checking the converted PMD. Save it under a new name. The source
+remains open. Conversion separates the page's recovered cells, rules and
+other text in the same story, so they no longer flow as one story.
+
+Select a converted text cell and choose **Select Aligned Row** or
+**Select Aligned Column** under **Element → Table**. Check the selected
+frames before moving, duplicating or deleting them. Selection matches
+position and size, so unrelated aligned text may also match.
+
+For a regular body row, click a cell and choose **Delete Row and Reflow**
+or **Duplicate Row and Reflow**. These commands infer spacing from matching
+neighbors, shift the rows below and adjust the enclosing border and rules.
+Duplication copies values. Edit them and check any totals manually.
+Keep enough clear space beneath the table. The commands do not move
+surrounding paragraphs or flow a table onto another page. For irregular
+grids, use individual frame edits. Ordinary Delete leaves a gap.
+Unconverted table rules remain protected.
+
+Akshara can also edit or delete additional background lines, rectangles,
+ellipses, closed polygons and open paths when the native records match.
+Unmatched artwork stays in the source PMD and may remain unselectable.
 Other artwork stays in the background. Supported empty picture frames
 retain their frame markers. An outlined text frame may reopen as separate text and border.
 Filled text backgrounds, some placed images on imported pages and some layered
