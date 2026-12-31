@@ -130,7 +130,7 @@ The top menu, two-column toolbox, rulers, page controls, palettes and pasteboard
 
 REA had no original application available. Its PE inspection confirmed the local x64 converter uses librevenge and librevenge-stream. No Adobe or Anu binaries were included.
 
-- The modified libpagemaker collector returns text bytes, geometry and style runs separately from artwork. Import preserves mixed fonts and CR line breaks. Each paragraph has its own alignment. Text may be reduced to fit the source bounds. Select a frame to check its fit percentage. Select characters before applying font, size, color, bold, italic or underline. At a caret those settings apply to new typing. With a frame selected using the arrow they apply to the frame. Leading applies to the frame. Graphics remain an SVG background. Akshara recognizes ruled columns and tabbed grids with unequal row heights and horizontal merges when separators and fields agree. Newly exported matching grids with populated cells become separate native text frames. Existing PMD stories retain their original structure. Check every cell against the source before relying on an export.
+- The modified libpagemaker collector returns text bytes, geometry and style runs separately from artwork. Import preserves mixed fonts and CR line breaks. Each paragraph has its own alignment. Text may be reduced to fit the source bounds. Select a frame to check its fit percentage. Select characters before applying font, size, color, bold, italic or underline. At a caret those settings apply to new typing. With a frame selected using the arrow they apply to the frame. Leading applies to the frame. Recognized independent graphics can be edited, including lines outside a detected table. Unrecognized graphics and table rules remain in the background. Akshara recognizes ruled columns and tabbed grids with unequal row heights, touching rule segments and horizontal merges when separators and fields agree. Newly exported matching grids with populated cells become separate native text frames. Existing PMD stories retain their original structure. Check every cell against the source before relying on an export.
 - Verify layout, page order, blank pages, linked graphics and spelling against original prints. PMD creation has limits. PageMaker compatibility and automatic Unicode conversion are incomplete. The importer targets PageMaker 6–7 with a 128 MB and 30 second limit.
 - Run python test_studio.py for the public fixture or python test_legacy.py with the two local test publications, Playwright, PyMuPDF and Chrome installed. Both private documents passed edit, save, reopen and PDF page count checks. The converter now reads split page directories with 17 and 41 pages. Pages 7 and 18 respectively have no page-local content. Treat exports as proofs.
 
@@ -185,10 +185,22 @@ columns, or the page edge if no text frame intersects it. Check overset text and
 The extended contour must also fit the PMD point count and coordinate limits.
 
 For single-frame stories with matching text and geometry, Akshara reads
-uniform explicit leading in tenths of a point, strikethrough, all caps and
-small caps. Automatic and mixed leading can still differ. Printed text that
+uniform and mixed explicit leading in tenths of a point, strikethrough, all caps and
+small caps. Type → Automatic Leading sets 120% of the type size. Imported
+automatic spacing uses the dominant ratio from saved line records when
+available. Changing leading in the palette replaces the spacing for the
+entire frame. For eligible unchanged stories, Akshara uses saved line breaks
+and advances without inserting hard returns. Tab fields can share a baseline.
+Akshara uses the saved offsets and adjusts horizontal scale for comparable
+field widths. Edited text reflows locally.
+Linked stories, alternating automatic and fixed spacing, and table cells
+can still differ. Printed text that
 overflows its original frame may be fitted. Check line endings, especially
 if the receiving computer substitutes a font.
+
+For a hatched parcel on a route map, select a rectangle and choose
+Element → Stroke and Fill → Diagonal hatch. This uses native PageMaker
+fill 7. Check other patterns and background art before printing.
 
 On facing pages, click the continuation of a crossing object to edit it on
 its owning page. Check both halves after moving it. To shade a recognized
@@ -256,6 +268,11 @@ depend on local font metrics and may change after PageMaker recomposes text.
 On existing pages, add text, lines, rectangles, ellipses or polygons. Akshara
 checks added drawings, text, formatting and placement before writing. Matching
 native drawings can reopen with editable handles even between stories.
+On single-sided layouts, matching compound table borders and rules can
+be selected and recolored. Move dividers without crossing cell text.
+On a single-page document a matching isolated pasteboard ellipse can be
+moved and rotated. Akshara checks geometry and table text on reload.
+Deleting these structural objects or grouping them is unsupported.
 Other artwork stays in the background. Supported empty picture frames
 retain their frame markers. An outlined text frame may reopen as separate text and border.
 Filled text backgrounds, some placed images on imported pages and some layered

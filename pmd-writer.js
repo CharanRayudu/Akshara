@@ -454,7 +454,7 @@ const PM = (()=>{
  function layoutLines(f,template,bands){
   const ctx=document.createElement('canvas').getContext('2d'),result=[]
   const alignments=paragraphAlignments(f)
-  let width=0,em=0,count=0,paragraph=0,first=true
+  let width=0,em=0,count=0,paragraph=0,first=true,lineLead=0
   let y=0,skip=0,west=0,east=0,limit
   const step=Math.max(1,(f.size||runsOf(f)[0].size)*(f.leading||1.2))
   function measure(){
@@ -476,7 +476,7 @@ const PM = (()=>{
   }
   measure()
   function flush(flags){
-   const line=template.slice(),advance=Math.round(10*(f.size||em)*(f.leading||1.2))*2
+   const line=template.slice(),advance=Math.round(10*(lineLead||(f.autoLeading?em:f.size||em)*(f.leading||1.2)))*2
    // PageMaker advances after painting a line. A blocked band must
    // precede the next baseline, not follow it.
    if(skip){
@@ -490,7 +490,7 @@ const PM = (()=>{
    const {offset}=linePosition(f,alignments[paragraph],first,width+west+east)
    w(line,10,(offset+west)*20)
    y+=skip+advance/20
-   result.push(line);width=em=count=0
+   result.push(line);width=em=count=lineLead=0
    first=flags===82
    if(first)paragraph++
    measure()
@@ -498,14 +498,14 @@ const PM = (()=>{
   for(const r of runsOf(f)){
    ctx.font=(r.italic?'italic ':'')+(r.bold?'bold ':'')+(r.size*(r.script ? .65 : 1))+'px '+JSON.stringify(r.font)
    for(const [token] of r.text.matchAll(/\n|[^\s]+[ \t]*|[ \t]+|./gu)){
-    if(token==='\n'){em=Math.max(em,r.size);count++;flush(82);continue}
+    if(token==='\n'){lineLead=Math.max(lineLead,r.leadPt||0);em=Math.max(em,r.size);count++;flush(82);continue}
     const measureToken=s=>ctx.measureText(r.caps==='uppercase'?s.toUpperCase():s).width
     const extent=measureToken(token)
     if(count&&width+extent>limit)flush(50)
     for(const piece of extent<=limit?[token]:token){
      const advance=piece===token?extent:measureToken(piece)
      if(count&&width+advance>limit)flush(50)
-     width+=advance;em=Math.max(em,r.size);count+=piece.length
+     width+=advance;lineLead=Math.max(lineLead,r.leadPt||0);em=Math.max(em,r.size);count+=piece.length
     }
    }
   }
@@ -560,9 +560,9 @@ const PM = (()=>{
   const chars=runsOf(f).map(r=>{
    check(!r.tracking&&!r.rise&&(!r.caps||['normal','uppercase','small-caps'].includes(r.caps)),'Advanced character formatting cannot be represented in this PMD')
    const ch=record('chars')
-   const leading=Math.round((f.size||r.size)*(f.leading||1.2)*10)
+   const leading=Math.round((r.leadPt||(f.size||r.size)*(f.leading||1.2))*10)
    check(leading>0&&leading<=32767,'Leading outside PageMaker range')
-   w(ch,6,leading)
+   w(ch,6,f.autoLeading?65535:leading)
    w(ch,0,r.text.length);w(ch,2,font(r.font));w(ch,4,r.size*10);w(ch,8,color(r.color||'#000000'))
    w(ch,10,(r.bold?1:0)|(r.italic?2:0)|(r.underline?4:0)|(r.strike?0x100:0)|
     (r.caps==='uppercase'?0x800:r.caps==='small-caps'?0x1000:0)|
@@ -705,7 +705,7 @@ const PM = (()=>{
   }
   writeBounds(sh,f,p,transforms,allocate)
   sh[4]=f.fill==='transparent'?0:color(f.fill||f.color)
-  sh[38]=f.fill==='transparent'?0:2;sh[224]=100
+  sh[38]=f.fill==='transparent'?0:f.diagonalHatch?7:2;sh[224]=100
   sh[40]=color(f.stroke||'#000000');sh[44]=100
   // PageMaker 7 empty content frame, with four 12 pt insets. Polygons
   // carry an additional 20-byte vertex descriptor before the frame data.
@@ -878,6 +878,7 @@ const PM = (()=>{
    const line=kind==='line',stroke=paint(sh[line?4:40])
    const fill=line||sh[38]===0?'transparent':paint(sh[4])
    const f={...outlineShape(kind,0,0,1,1),fill,stroke,strokeType,strokeWidth:u(sh,35)/5,color:fill==='transparent'?stroke:fill}
+   if(kind==='box'&&sh[38]===7)f.diagonalHatch=true
    const key=l(sh,28),tr=transforms.get(key)
    if(wrap)f.wrap=wrap
    if(line){
@@ -927,7 +928,10 @@ const PM = (()=>{
      const axis=(k,a,b)=>Math.abs(number(sh,k)-Math.min(a,b))<.11&&Math.abs(number(sh,k+4)-Math.max(a,b))<.11
      const pen=(k,a)=>Math.abs(number(sh,k+4)-number(sh,k)-f.strokeWidth)<.11&&
       [k,k+4].some(j=>Math.abs(number(sh,j)-a)<.11)
-     if(vertical&&axis(8,y,y2)&&pen(6,x)||horizontal&&axis(6,x,x2)&&pen(8,y))copy.set(sh.slice(6,14),6)
+     // Older vertical rules can store zero width and include the nib
+     // in the lower bound. The two endpoint records are authoritative.
+     const extended=vertical&&axis(6,x,x2)&&axis(8,Math.min(y,y2),Math.max(y,y2)+f.strokeWidth)
+     if(extended||vertical&&axis(8,y,y2)&&pen(6,x)||horizontal&&axis(6,x,x2)&&pen(8,y))copy.set(sh.slice(6,14),6)
      copy.set(sh.slice(38,40),38)
     }
     for(let i=162;i<190;i++)if(sh[i]===0&&copy[i]===255)copy[i]=0
@@ -968,7 +972,15 @@ const PM = (()=>{
     const p=sheetSpace(pages[i],i,facing)
     let frame
     // The SVG backend emits simple PMD rectangles as four-point polygons.
-    const grid=tablePage&&(row[0]===3||(row[0]===4||row[0]===12&&pages[i].tablePolygon)&&(!pages[i].tableBounds||
+    // A table must not freeze unrelated map lines elsewhere on the sheet.
+    const bounds=pages[i].tableBounds
+    const rule=row[0]===3&&(!bounds||(
+     (Math.abs(number(row,40)-number(row,44))<.15||Math.abs(number(row,42)-number(row,46))<.15)&&
+     [40,44].every(k=>{
+      const x=number(row,k)+p.w/2,y=number(row,k+2)+p.h/2
+      return x>=bounds[0]-3&&x<=bounds[2]+3&&y>=bounds[1]-3&&y<=bounds[3]+3
+     })))
+    const grid=tablePage&&(rule||(row[0]===4||row[0]===12&&pages[i].tablePolygon)&&(!pages[i].tableBounds||
      pages[i].tableBounds.every((v,k)=>Math.abs(number(row,6+k*2)+(k%2?p.h:p.w)/2-v)<.11)))
     if(!grid&&j>=first)try{frame=await decode(row,p)}catch{ /* Keep foreign records intact. */ }
     if(!requested&&targets.has(l(row,254)))frame=null
@@ -1026,7 +1038,7 @@ const PM = (()=>{
      const ends=lineEnds(expected)
      check(lineEnds(f).every((pt,k)=>Math.hypot(pt.x-ends[k].x,pt.y-ends[k].y)<.16),'Line endpoints changed')
     }else{
-     check(f.fill===(expected.fill??expected.color).toLowerCase()&&['x','y','w','h','angle'].every(k=>Math.abs((f[k]||0)-(expected[k]||0))<.16),'Drawing geometry or fill changed')
+     check(!!f.diagonalHatch===!!expected.diagonalHatch&&f.fill===(expected.fill??expected.color).toLowerCase()&&['x','y','w','h','angle'].every(k=>Math.abs((f[k]||0)-(expected[k]||0))<.16),'Drawing geometry or fill changed')
     }
    }
   }
@@ -1251,6 +1263,96 @@ const PM = (()=>{
    put(1,5,expanded.length,join(expanded))
   })
  }
+ // Table recognition needs the native dividers in place. Bind the visible
+ // objects to their existing record IDs after recovery, without detaching
+ // group members or turning a shared pasteboard into printable page art.
+ function backgroundFrames(bytes,publication){
+  const found=[]
+  appendFrames(bytes,publication,[],({pages,rows,colors,transforms,facing})=>{
+   const point=(s,k)=>view(s).getInt16(k,true)/20
+   function paint(id){
+    const c=colors[id]
+    const name=new TextDecoder().decode(c.subarray(0,c.indexOf(0)))
+    return ink(({Black:'#000000',Paper:'#ffffff',Red:'#ff0000',Green:'#00ff00',Blue:'#0000ff'})[name]||name)
+   }
+   for(const [i,p] of publication.pages.entries()){
+    if(facing)continue
+    for(const board of [false,true]){
+     if(board?(!p.boardArt||publication.pages.length!==1):(!p.tableBounds||p.tablePolygon))continue
+     try{
+      const xml=new DOMParser().parseFromString(board?p.boardArt:p.art,'image/svg+xml')
+      const shapes=rows(board?6:u(pages[i],2),25,258).filter(s=>![1,14].includes(s[0]))
+      const nodes=xml.querySelectorAll('rect,line,polygon,ellipse,path,image,polyline')
+      if(board){
+       if(shapes.length!==1||shapes[0][0]!==5||nodes.length!==1)continue
+      }else{
+       if(!shapes.length||shapes[0][0]!==4||![1,2,3].includes(shapes[0][32])||
+          shapes.slice(1).some(s=>s[0]!==3)||nodes.length!==shapes.length+1||
+          xml.querySelectorAll('line').length!==shapes.length-1||
+          !p.tableBounds.every((v,k)=>Math.abs(point(shapes[0],6+2*k)+(k%2?p.h:p.w)/2-v)<.11))continue
+      }
+      const frames=shapes.map(s=>{
+       const line=s[0]===3,id=l(s,254),key=l(s,28)
+       const x=point(s,6)+p.w/2,y=point(s,8)+p.h/2
+       const w=point(s,10)-point(s,6),h=point(s,12)-point(s,8)
+       const f=outlineShape(line?'line':board?'circle':'box',x,y,w,h)
+       f.backgroundId=id;f.behindText=true
+       f.stroke=paint(s[line?4:40]);f.strokeWidth=u(s,35)/5
+       f.strokeType=Object.keys(pens).find(k=>pens[k]===s[32])
+       check(f.strokeType&&id!==free)
+       if(line){
+        check(key===free)
+        const end=k=>({x:point(s,k)+p.w/2,y:point(s,k+2)+p.h/2})
+        Object.assign(f,segment(end(40),end(44)),{h:1})
+       }else{
+        check([0,2].includes(s[38]))
+        if(s[38])f.fill=paint(s[4])
+        if(board)f.pasteboard=true
+        if(key!==free){
+         const tr=transforms.find(t=>l(t,22)===key)
+         check(board&&tr&&!l(tr,4))
+         f.angle=-view(tr).getInt32(0,true)/1000
+         f.w=point(tr,14)-point(tr,10);f.h=point(tr,16)-point(tr,12)
+         f.x+=(w-f.w)/2;f.y+=(h-f.h)/2
+        }
+       }
+       f.color=f.fill==='transparent'?f.stroke:f.fill
+       return f
+      })
+      if(new Set(frames.map(f=>f.backgroundId)).size===frames.length)found.push({p,frames})
+     }catch{ /* Leave unrecognized artwork in its original SVG. */ }
+    }
+   }
+   return false
+  })
+  for(const {p,frames} of found)p.frames.push(...frames)
+ }
+ function updateBackgrounds(bytes,publication,changes){
+  if(!changes.length)return bytes
+  return appendFrames(bytes,publication,[],({rows,pages,lists,color,transforms,allocate})=>{
+   for(const {i,f} of changes){
+    const sid=f.pasteboard?6:u(pages[i],2),objects=lists.get(sid)||rows(sid,25,258)
+    const matches=objects.filter(s=>l(s,254)===f.backgroundId&&s[0]===shapeCodes[f.kind])
+    check(matches.length===1,'Background object identity changed')
+    const s=matches[0],p=publication.pages[i],line=f.kind==='line'
+    check(!f.wrap&&!f.group&&!f.nonprinting&&!f.mask&&!f.diagonalHatch&&(!f.angle||line||f.pasteboard),'Unsupported background transformation')
+    check(Object.hasOwn(pens,f.strokeType)&&f.strokeWidth>=0&&f.strokeWidth<=100,'Invalid background stroke')
+    s[32]=pens[f.strokeType];w(s,35,Math.round(f.strokeWidth*5))
+    s[line?4:40]=color(f.stroke)
+    if(line){
+     const [a,b]=lineEnds(f),x=a.x-p.w/2,y=a.y-p.h/2,X=b.x-p.w/2,Y=b.y-p.h/2
+     for(const [j,v] of [x,y,X,Y].entries())coord(s,40+2*j,v)
+     w(s,38,(X<x?256:0)+(Y<y?1:0))
+     const vertical=Math.abs(X-x)<.025
+     for(const [j,v] of [Math.min(x,X),Math.min(y,Y),Math.max(x,X)+(vertical?f.strokeWidth:0),Math.max(y,Y)+(vertical?0:f.strokeWidth)].entries())coord(s,6+j*2,v)
+    }else{
+     writeBounds(s,f,p,transforms,allocate)
+     s[38]=f.fill==='transparent'?0:2;s[4]=s[38]?color(f.fill):0
+    }
+    lists.set(sid,objects)
+   }
+  })
+ }
  function paintTables(bytes,publication){
   if(!publication.pages.some(p=>p.tablePaint))return bytes
   return appendFrames(bytes,publication,[],({rows,pages,lists,facing,color})=>{
@@ -1301,7 +1403,7 @@ const PM = (()=>{
   const slot=table.findIndex(r=>r[1]===40||r[1]===1&&r[11]===40)
   const transforms=slot<0?[]:rows(slot,40,26),previous=transforms.length
   const groups=new Map()
-  if(edit&&edit({rows,put,table,pages,blocks,allocate,store,base,lists:groups,facing,color})===false)return bytes
+  if(edit&&edit({rows,put,table,pages,blocks,allocate,store,base,lists:groups,facing,color,colors,transforms})===false)return bytes
   for(const {i,frame:f,originalPicture} of additions){
    const pg=pages[sheetIndex(i,facing)],page=sheetSpace(publication.pages[i],i,facing),sid=u(pg,2)
    check(!f.chain&&!f.mask&&!f.nonprinting&&!f.layer&&!f.href&&!f.pasteboard&&
@@ -1922,7 +2024,7 @@ const PM = (()=>{
        w(a,0,u(target,0));pos+=u(target,0)
        if(j===3){
         for(const field of [2,4,8])w(a,field,u(target,field))
-        if(leadingEdited)w(a,6,u(target,6))
+        if(leadingEdited||frame.leadPt)w(a,6,u(target,6))
         w(a,10,(u(a,10)&~0x1f07)|u(target,10))
        }else if(j===4){
         a[3]=target[3]
@@ -2282,12 +2384,14 @@ const PM = (()=>{
    const stories=new Map(blocks.map(b=>[l(b,32),b]))
    for(const [i,page] of publication.pages.entries()){
     const space=sheetSpace(page,i,facing),sheet=pages[sheetIndex(i,facing)]
-    for(const sh of rows(u(sheet,2),25,258)){
+     const board=i===0&&!facing?page.pasteboard:null
+     const shared=board?rows(6,25,258):[]
+     for(const sh of [...rows(u(sheet,2),25,258),...shared]){
      if(sh[0]!==1)continue
      const block=stories.get(l(sh,32))
      if(!block||rows(u(block,0),27,24).length!==1)continue
      const left=view(sh).getInt16(6,true)/20+space.w/2,top=view(sh).getInt16(8,true)/20+space.h/2
-     const found=page.frames.filter(f=>{
+     const found=(shared.includes(sh)?board:page).frames.filter(f=>{
       if(f.kind!=='text'||!f.text)return false
       const b=objectBounds(f)
       return Math.abs(b.x-left)<.16&&Math.abs(b.y-top)<.16
@@ -2300,16 +2404,36 @@ const PM = (()=>{
      try{text=raw(f.text)}catch{continue}
      if(data.length!==text.length||!data.every((v,j)=>v[0]===text[j]))continue
      const lead=u(chars[0],6)
+     if(lead===65535&&chars.every(c=>u(c,6)===65535)){
+      // Native lines store the advance and 80% em in twips. Ignore
+      // spacers and use the dominant ratio to avoid paragraph gaps.
+      const votes=new Map()
+      for(const line of rows(u(block,2),9,16)){
+       if(!u(line,0)||!u(line,8))continue
+       const percent=Math.round(80*u(line,6)/u(line,8))
+       if(percent>=80&&percent<=300)votes.set(percent,(votes.get(percent)||0)+1)
+      }
+      f.leading=([...votes].sort((a,b)=>b[1]-a[1])[0]?.[0]??120)/100
+      f.autoLeading=true
+     }
      if(lead>0&&lead<32768&&f.size&&chars.every(c=>u(c,6)===lead)){
       f.leading=lead/10/f.size
       f.fixedLeading=true
      }
-     if(!chars.some(c=>u(c,10)&0x1900))continue
+     const mixed=!f.fixedLeading&&chars.every(c=>u(c,6)>0&&u(c,6)<32768)
+     const rememberLines=()=>{
+      if(!f.autoLeading&&!f.fixedLeading&&!mixed)return
+      const lines=rows(u(block,2),9,16)
+      if(lines.every(c=>Math.abs(u(c,14)/20-f.w)<.2))
+       rememberComposition(f,lines.map(c=>[u(c,0),u(c,6)/20,u(c,10)/20,u(c,12)/20]))
+     }
+     if(!mixed&&!chars.some(c=>u(c,10)&0x1900)){rememberLines();continue}
      let start=0
      const runs=[]
      for(const ch of chars){
       const end=start+u(ch,0),flags=u(ch,10)
       for(const r of sliceRuns(f,start,end)){
+       if(mixed)r.leadPt=u(ch,6)/10
        if(flags&256)r.strike=true
        if(flags&0x1800)r.caps=flags&0x800?'uppercase':'small-caps'
        runs.push(r)
@@ -2317,10 +2441,11 @@ const PM = (()=>{
       start=end
      }
      putRuns(f,runs)
+     rememberLines()
     }
    }
    return false
   })
  }
- return {readType,sideKey,restoreSides,renderSpreads,paintTables,facingPages,expandCrop,tiffPreview,maskBounds,relativeMask,raster,relationships,restoreUnderlays,frameParts,splitDrawings,appendFrames,resizePages,convertTelugu,anuTelugu,repairRa,repairKsha,portableSeed,create,exportNew,revise,stream,decodeRaster}
+ return {backgroundFrames,updateBackgrounds,readType,sideKey,restoreSides,renderSpreads,paintTables,facingPages,expandCrop,tiffPreview,maskBounds,relativeMask,raster,relationships,restoreUnderlays,frameParts,splitDrawings,appendFrames,resizePages,convertTelugu,anuTelugu,repairRa,repairKsha,portableSeed,create,exportNew,revise,stream,decodeRaster}
 })()

@@ -118,14 +118,15 @@ function draw(p,interactive=false,isMaster=false){
  if(interactive)root.classList.add('working')
  root.style.width=p.w+'px';root.style.height=p.h+'px'
  if(p.master&&!isMaster&&(!interactive||view.masters))drawMaster(root,p)
- if(interactive&&p.boardArt){
+ const background=p.frames.some(f=>f.backgroundId!=null&&!f.pasteboard)
+ if(interactive&&p.boardArt&&!p.frames.some(f=>f.backgroundId!=null&&f.pasteboard)){
   const img=el('img','boardArt')
   const expanded=p.boardArt.replace(/viewBox="[^"]*"/,'viewBox="'+[-3*p.w,-3*p.h,7*p.w,7*p.h].join(' ')+'"')
   img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(expanded)
   Object.assign(img.style,{position:'absolute',width:'700%',height:'700%',left:'-300%',top:'-300%',pointerEvents:'none'})
   root.append(img)
  }
- if(p.art){
+ if(p.art&&!background){
   const img=el('img','')
   // Expand the SVG viewport together with its image so off-sheet paths
   // stay at the same scale and origin. Printing still clips to the sheet.
@@ -178,7 +179,7 @@ function draw(p,interactive=false,isMaster=false){
    }
    if(f.kind==='circle')body.style.borderRadius='50%'
   }
-  framePaint(node,body,f,interactive);decorateFrame(node,body,f)
+  framePaint(node,body,f.backgroundId!=null&&f.kind==='box'&&p.tablePaint?{...f,fill:p.tablePaint==='none'?'transparent':p.tablePaint}:f,interactive);decorateFrame(node,body,f)
   if(f.spreadIndex!=null){
    node.classList.add('spreadContinuation')
    if(interactive){
@@ -327,7 +328,8 @@ function controls(){
  $('barAngle').value=f?.angle||0
  $('barTrack').value=f?.tracking||0;$('barRise').value=f?.rise||0
  $('barScale').value=f?.horizontalScale||100
- $('barLeading').value=f?.size?+(f.size*(f.leading||1.4)).toFixed(2):''
+ $('barLeading').title=f?.autoLeading?'Automatic leading · '+Math.round(f.leading*100)+'%':'Leading in points'
+ $('barLeading').value=f?.leadPt??(f?.size?+(f.size*(f.leading||1.4)).toFixed(2):'')
  $('barFont').value=f?.font||'';$('barSize').value=f?.size||''
  $('type').textContent=f?f.kind+' frame · pt'+(f.chain?' · Linked '+(f.order+1):''):'Select a frame'
  $('typography').hidden=f?.kind!=='text'
@@ -349,8 +351,10 @@ function thumbs(){
   const ratio=Math.min(86/p.w,125/p.h)
   small.style.transform='scale('+ratio+')';wrap.style.width=p.w*ratio+'px';wrap.style.height=p.h*ratio+'px'
   wrap.append(small);btn.append(wrap,String(i+1))
-  if(p.emptyImport&&!p.frames.some(f=>!f.pasteboard)){
-   btn.classList.add('emptyImport');btn.title=p.frames.some(f=>f.pasteboard)?'No on-page frames. Check the pasteboard.':'No on-page frames detected'
+  if(p.emptyImport&&!p.frames.some(f=>!f.pasteboard)&&p.frames.length){
+   btn.title='Pasteboard only · '+p.frames.length+' off-page frames'
+  }else if(p.emptyImport&&!p.frames.length){
+   btn.classList.add('emptyImport');btn.title='No on-page frames detected'
   }
   btn.onclick=()=>{trackVisit(i);index=i;sel=-1;render();note(btn.title||'Page '+(i+1))};$('pages').append(btn)
  })
@@ -388,6 +392,7 @@ for(const k of ['x','y','w','h','font','size','leading','align','direction','col
   if(current().kind==='text'&&['font','size','color'].includes(k))return
   if(k==='color'&&current().kind==='line')current().stroke=v
   if(k==='color')delete current().fill
+  if(k==='leading')clearRunLeading(current())
   const old=current()[k]
   current()[k]=$(k).type==='number'?Math.max('xy'.includes(k)?-10000:.5,Number(v)):v
   if(k==='x'||k==='y')for(const other of selectedFrames())if(other!==current())other[k]+=current()[k]-old
@@ -602,6 +607,9 @@ async function decodePublication(file,token=null,expand=true){
    next.pages[i].spreadWith=i+1
    next.pages[i+1].spreadWith=i
   }
+  if(next.pages.some(p=>p.boardArt||p.tableBounds)){
+   try{PM.backgroundFrames(new Uint8Array(await file.arrayBuffer()),next)}catch{ /* Retain SVG on unsupported directories. */ }
+  }
   origin.expanded=structuredClone(next)
  }
  return {next,origin,openedFile,fitted}
@@ -611,9 +619,10 @@ async function openPublication(file,token=null,expand=true){
  newTab(next,true);sourcePMD=origin;destination=token;openedFile.nativeToken=token
  rememberFile(openedFile);lastSaved=structuredClone(next);savedOwner=doc
  dirty=false;paintTabs()
- const empty=doc.pages.flatMap((p,i)=>p.emptyImport&&!p.frames.some(f=>!f.pasteboard)?[i+1]:[])
+ const empty=doc.pages.flatMap((p,i)=>p.emptyImport&&!p.frames.length?[i+1]:[])
+ const boardOnly=doc.pages.flatMap((p,i)=>p.emptyImport&&p.frames.length&&p.frames.every(f=>f.pasteboard)?[i+1]:[])
  const summary=/\.akshara$/i.test(file.name)?'Publication opened':'PMD imported · '+fitted+' frames resized to fit'
- note(summary+(empty.length?' · Check page and pasteboard '+empty.join(', '):' · Check layout'))
+ note(summary+(boardOnly.length?' · Pasteboard only '+boardOnly.join(', '):'')+(empty.length?' · Check page and pasteboard '+empty.join(', '):' · Check layout'))
 }
 $('save').onclick=()=>savePmdCopy(false)
 // Measure the actual print tree. Print styles and page transforms can change
@@ -630,9 +639,10 @@ function fitPrintStories(root){
    const leading=body.style.lineHeight.endsWith('px')?
     parseFloat(body.style.lineHeight)/Math.max(1,parseFloat(getComputedStyle(body).fontSize)):
     parseFloat(body.style.lineHeight)||1.4
+   const explicit=body.classList.contains('fixedLeading')
    const min=Math.min(leading,1)
-   body.style.lineHeight=min
-   if(!over(body)){
+   if(!explicit)body.style.lineHeight=min
+   if(!explicit&&!over(body)){
     let lo=min,hi=leading
     for(let i=0;i<8;i++){
      const mid=(lo+hi)/2
@@ -643,9 +653,13 @@ function fitPrintStories(root){
     body.style.lineHeight=lo
     continue
    }
-   body.style.lineHeight=leading
+   if(!explicit)body.style.lineHeight=leading
    const sizes=[body,...body.querySelectorAll('span')].filter(n=>n.style.fontSize.endsWith('px')).map(n=>[n,parseFloat(n.style.fontSize)])
-   const resize=ratio=>{for(const [node,size] of sizes)node.style.fontSize=size*ratio+'px'}
+   const heights=explicit?[body,...body.querySelectorAll('span')].filter(n=>n.style.lineHeight.endsWith('px')).map(n=>[n,parseFloat(n.style.lineHeight)]):[]
+   const resize=ratio=>{
+    for(const [node,size] of sizes)node.style.fontSize=size*ratio+'px'
+    for(const [node,height] of heights)node.style.lineHeight=height*ratio+'px'
+   }
    let lo=.25,hi=1
    resize(lo)
    if(over(body)){resize(1);continue}

@@ -6,6 +6,11 @@ function framePaint(node,body,f,interactive=false){
  const width=f.strokeWidth??(line?f.h:0)
  if(f.fill==='transparent'&&['circle','box','polygon'].includes(shape)&&f.kind!=='image')node.classList.add('hollow')
  if(!line&&f.fill!==undefined)body.style.backgroundColor=f.fill
+ if(f.diagonalHatch&&f.fill!=='transparent'){
+  const ink=f.fill||f.color
+  body.style.backgroundColor='transparent'
+  body.style.backgroundImage='repeating-linear-gradient(135deg,'+ink+' 0 .5px, transparent .5px 4.243px)'
+ }
  if(line)body.style.backgroundColor='transparent'
  if(!width&&!interactive)return
  const svgName='http://www.w3.org/2000/svg'
@@ -85,12 +90,15 @@ function paintDialog(first){
   <label>Color<input name="ink" type="color"></label></fieldset>
   <fieldset id="fillSettings"><legend>Fill</legend>
   <label>Color<input name="paint" type="color"></label>
-  <label>Transparent<input type="checkbox" name="clear"></label></fieldset>`,v=>{
+  <label>Transparent<input type="checkbox" name="clear"></label>
+  <label id="hatchRow">Diagonal hatch<input type="checkbox" name="hatch"></label></fieldset>`,v=>{
    change(()=>{
     f.strokeWidth=+v.get('weight');f.strokeType=v.get('pattern');f.stroke=v.get('ink')
     if(line)f.color=f.stroke
     else {
      f.fill=v.has('clear')?'transparent':v.get('paint')
+     if(f.kind==='box'&&v.has('hatch')&&f.fill!=='transparent')f.diagonalHatch=true
+     else delete f.diagonalHatch
      if(shape&&f.fill!=='transparent')f.color=f.fill
     }
    })
@@ -103,6 +111,9 @@ function paintDialog(first){
  c.ink.value=f.stroke||(line?f.color:'#000000')
  c.paint.value=f.fill&&f.fill!=='transparent'?f.fill:shape?f.color:'#ffffff'
  c.clear.checked=f.fill==='transparent'||(!shape&&!f.fill)
+ $('hatchRow').hidden=f.kind!=='box'
+ c.hatch.checked=!!f.diagonalHatch
+ c.hatch.onchange=()=>{if(c.hatch.checked)c.clear.checked=false}
  c.paint.oninput=()=>c.clear.checked=false
  $('fillSettings').hidden=line
  ;(first==='fill'&&!line?c.paint:c.weight).focus()
@@ -133,7 +144,7 @@ function characterDialog(){
 function separateCopy(f){
  const copy=structuredClone(f)
  delete copy.linkName;delete copy.linkSize;delete copy.linkWidth;delete copy.linkHeight
- delete copy.pictureId;delete copy.tableSource;delete copy.sourceSlot;delete copy.imported;delete copy.cell;delete copy.fitRatio;delete copy.nativeDepth
+ delete copy.backgroundId;delete copy.pictureId;delete copy.tableSource;delete copy.sourceSlot;delete copy.imported;delete copy.cell;delete copy.fitRatio;delete copy.nativeDepth
  delete copy.pasteboard;delete copy.chain;delete copy.order;delete copy.autoflow
  return copy
 }
@@ -337,6 +348,20 @@ async function encodePublication(doc,sourcePMD,strict){
   return encodePublication(expanded,origin,true)
  }
  const layout=structuredClone(doc)
+ const backgroundChanges=[]
+ for(const [i,p] of layout.pages.entries()){
+  const old=sourcePMD?.expanded?.pages[i]?.frames.filter(f=>f.backgroundId!=null)||[]
+  const current=p.frames.filter(f=>f.backgroundId!=null)
+  if(!old.length&&!current.length)continue
+  if(current.length!==old.length)throw Error('A structural table or pasteboard object was removed. Undo the removal before saving.')
+  for(const before of old){
+   const matches=current.filter(f=>f.backgroundId===before.backgroundId)
+   if(matches.length!==1)throw Error('Ambiguous background object')
+   const f=matches[0]
+   if(JSON.stringify(before)!==JSON.stringify(f))backgroundChanges.push({i,f})
+  }
+  p.frames=p.frames.filter(f=>f.backgroundId==null)
+ }
  const sided=new Map()
  const flow=new Map()
  for(const [i,p] of layout.pages.entries()){
@@ -370,7 +395,21 @@ async function encodePublication(doc,sourcePMD,strict){
   delete f.chain;delete f.order;delete f.autoflow;delete f.group;delete f.innerGroups
  }
  const hidden=sourcePMD?.hidden
- const wrap=bytes=>PM.paintTables(PM.relationships(bytes,layout,false,hidden,sided,flow),layout)
+ const wrap=async bytes=>{
+  const out=PM.paintTables(PM.updateBackgrounds(PM.relationships(bytes,layout,false,hidden,sided,flow),layout,backgroundChanges),layout)
+  if(backgroundChanges.length){
+   const {next}=await decodePublication(new File([out],'Verify.pmd'))
+   for(const {i,f} of backgroundChanges){
+    const p=next.pages[i],actual=p.frames.find(g=>g.backgroundId===f.backgroundId)
+    if(!actual||actual.kind!==f.kind||actual.stroke!==f.stroke||actual.strokeType!==f.strokeType||
+       !layout.pages[i].tablePaint&&actual.fill!==f.fill||
+       ['x','y','w','h','angle','strokeWidth'].some(k=>Math.abs((actual[k]||0)-(f[k]||0))>.11)||
+       JSON.stringify(p.frames.filter(g=>g.cell).map(g=>g.text))!==JSON.stringify(layout.pages[i].frames.filter(g=>g.cell).map(g=>g.text)))
+     throw Error('Page '+(i+1)+': background edit would change table structure or geometry. Original preserved.')
+   }
+  }
+  return out
+ }
  if(!sourcePMD)return wrap(await PM.exportNew(layout))
  if(!strict&&!doc.pages.some(p=>p.art||p.frames.some(f=>f.metafile||f.linkName)))return wrap(await PM.exportNew(layout))
  try{return wrap(await reviseSource(sourcePMD,plain))}
@@ -542,8 +581,13 @@ async function reviseExisting(file,original,wanted){
   // Changing the number of paragraphs, formatting runs or indents needs a
   // coordinated update to all six story records. Keep the byte patch path for
   // simple equal-length corrections, including recovered table cells.
-  const shapeOfRuns=t=>runsOf(t).map(r=>[r.font,r.size,r.color,!!r.bold,!!r.italic,!!r.underline,r.script,!!r.strike,r.caps||'normal'])
-  const leadingEdited=f.leading!==after.leading||!!f.fixedLeading&&f.size!==after.size
+  const shapeOfRuns=t=>runsOf(t).map(r=>[r.font,r.size,r.color,!!r.bold,!!r.italic,!!r.underline,r.script,!!r.strike,r.caps||'normal',r.leadPt])
+  if(f.leadPt&&after.leadPt&&f.leading===after.leading&&runsOf(after).every(r=>r.leadPt===after.leadPt)){
+   after.leading=after.leadPt/after.size
+   clearRunLeading(after)
+  }
+  const leadingEdited=!!f.autoLeading!==!!after.autoLeading||f.leading!==after.leading||!!f.fixedLeading&&f.size!==after.size||!!f.leadPt&&!after.leadPt
+  if(leadingEdited&&after.leadPt)clearRunLeading(after)
   const indents=['leftIndent','firstLine','rightIndent']
   const breaks=t=>t.split('\n').map(s=>s.length)
   // The editor merges adjacent identical runs during typing. Compare
@@ -576,8 +620,16 @@ async function reviseExisting(file,original,wanted){
   }
   if(rebuild&&!f.cell&&!f.pasteboard&&to&&after.kind==='text'){
    if(leadingEdited){
-    f.leading=after.leading=Math.round(after.size*after.leading*10)/10/after.size
-    f.fixedLeading=after.fixedLeading=true
+    if(after.autoLeading){
+     delete f.fixedLeading
+     f.autoLeading=true
+     f.leading=after.leading
+    }else{
+     delete f.autoLeading
+     f.size=after.size
+     f.leading=after.leading=Math.round(after.size*after.leading*10)/10/after.size
+     f.fixedLeading=after.fixedLeading=true
+    }
    }
    changes.push({f,before:f.text,to,frame:after,source,rebuild:true,leadingEdited})
    putRuns(f,runsOf(after))

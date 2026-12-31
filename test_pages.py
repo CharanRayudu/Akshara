@@ -164,12 +164,16 @@ with sync_playwright() as pw:
       page().frames=[
         {...outlineShape('polygon',100,100,180,60),vertices:[[0,0],[94,0],[100,16],[100,100],[0,100]]},
         ...[120,140].map(y=>outlineShape('line',100,y,180,1)),
+          outlineShape('line',310,200,80,1),
         {...frame('text',100,100,180,60,'Alpha\nBeta\nGamma',14,'#000000'),font:'Arial',leading:20/14}]
       const load=async()=>openPublication(new File([await checkedPMD(true)],'Grid.pmd'))
       await load()
       for(const ink of ['#ddeeff','#ffccaa','none']){
+          const mapLine=page().frames.find(f=>f.kind==='line'&&f.x>=310)
+          const x=mapLine.x+=4
         page().tablePaint=ink
         await load()
+          if(!page().frames.some(f=>f.kind==='line'&&f.x===x))return false
         if(!page().tablePolygon||page().frames.filter(f=>f.cell).map(f=>f.text).join()!=='Alpha,Beta,Gamma'||
            !page().art.includes('fill: '+ink+';'))return false
       }
@@ -187,7 +191,7 @@ with sync_playwright() as pw:
           story(300,90,210,320,'Read the next column. '.repeat(13),11,15),
           {...outlineShape('box',145,120,65,55),wrap:{mode:'box',side:'left',gap:5}},
           {...outlineShape('circle',105,163,90,60),wrap:{mode:'contour',side:'right',gap:5}},
-          outlineShape('box',60,440,450,120),line(60,464,510,464),line(60,492,510,492),line(60,533,510,533),
+          outlineShape('box',60,440,450,120),line(60,464,200,464),line(510,464,200,464),line(60,492,510,492),line(60,533,510,533),
           line(200,440,200,533),line(360,440,360,560),table]
 
          for(let step=0;step<3;step++){
@@ -197,7 +201,7 @@ with sync_playwright() as pw:
           const plot=frames.find(f=>f.x===202&&f.y===465)
           if(!head?.fixedLeading||head.caps!=='uppercase'||head.size!==18||
              Math.abs(head.size*head.leading-23-step)>.01||plot?.text!==String(137+step)||
-             frames.filter(f=>f.kind==='line').length!==5||
+             frames.filter(f=>f.kind==='line').length!==6||
              frames.filter(f=>f.kind==='text'&&f.y>=440).length!==11||
              frames.find(f=>f.text==='1700')?.x!==362)return false
           const columns=frames.filter(f=>f.kind==='text'&&f.y===90)
@@ -213,6 +217,67 @@ with sync_playwright() as pw:
          return true
     }""")
     print('Unequal rows, merged total, overlapping wraps, adjacent column and explicit leading passed')
+    assert ev(r"""async()=>{
+       newTab({name:'Leading',pages:[blank()]})
+       const f={...frame('text',50,60,310,120,'',16,'#000000'),font:'Arial'}
+       putRuns(f,[{...styleOf(f),leadPt:19,text:'One\n'},{...styleOf(f),leadPt:28,text:'Two'}])
+       page().frames=[f]
+       for(let i=0;i<3;i++){
+        await openPublication(new File([await checkedPMD(true)],'Leading.pmd'))
+        const story=page().frames[0],runs=runsOf(story)
+        if(runs.map(r=>r.leadPt).join()!=='19,28'||story.text!=='One\nTwo'+'!'.repeat(i))throw Error(JSON.stringify(story))
+        runs[1].text+='!'
+        putRuns(story,runs)
+       }
+       const last=page().frames[0]
+       putRuns(last,[runsOf(last)[1]])
+       await openPublication(new File([await checkedPMD(true)],'Leading.pmd'))
+       const remaining=page().frames[0]
+       if(!remaining.fixedLeading||remaining.leading*remaining.size!==28)throw Error('Lost remaining leading')
+       const big={...frame('text',20,20,180,32,'Oversize',48,'#000000'),font:'Arial',imported:true},
+             label={...big,size:14,text:'Label\n\n\n'}
+       await fitStories({pages:[{frames:[big,label]}]},true)
+       return big.size===48&&big.fitRatio<1&&(label.fitRatio||1)===1
+    }""")
+    print('Mixed leading, oversized heading and trailing blank lines passed')
+    assert ev(r"""async()=>{
+      newTab({name:'Route',pages:[blank()]})
+      const text='Route plan and boundaries. '.repeat(4)
+      const tabbed={...frame('text',0,0,215,48,'No\tText\nNext',16,'#000000'),font:'Arial'}
+      rememberComposition(tabbed,[[3,20,0,20],[5,0,36,32],[4,22,0,33]])
+      const sample=document.createElement('div')
+      paintStory(sample,tabbed,page())
+      if(sample.textContent!==tabbed.text||sample.children.length!==2||
+         sample.firstChild.children[1].style.left!=='36px'||sample.lastChild.style.height!=='22px')
+       throw Error('Tab and mixed leading lost')
+      tabbed.tabStop=60
+      paintStory(sample,tabbed,page())
+      if(sample.querySelector('.nativeField'))throw Error('Stale tab positions')
+      page().frames=[{...frame('text',60,70,215,340,text,18,'#000000'),font:'Arial',leading:1.2,autoLeading:true},
+        {...outlineShape('box',75,500,121,60),fill:'#000000',color:'#000000',diagonalHatch:true}]
+      const load=async()=>openPublication(new File([await checkedPMD(true)],'Route.pmd'))
+      for(let i=0;i<3;i++){
+       await load()
+       const t=page().frames.find(f=>f.kind==='text'),box=page().frames.find(f=>f.diagonalHatch)
+       if(!t.autoLeading||t.leading!==1.2||t.size!==18+i||box.x!==75+i)throw Error('Native style changed')
+       const body=document.createElement('div')
+       paintStory(body,t,page())
+       if(body.textContent!==text||body.querySelectorAll('.nativeLine').length<2)throw Error('Lost composition')
+       putRuns(t,[{...styleOf(t),size:t.size+1,text}])
+       paintStory(body,t,page())
+       if(body.querySelector('.nativeLine'))throw Error('Stale breaks')
+       box.x++
+      }
+      const t=page().frames.find(f=>f.kind==='text')
+      clearRunLeading(t);t.leading=26/t.size
+      await load()
+      const fixed=page().frames.find(f=>f.kind==='text')
+      putRuns(fixed,[{...styleOf(fixed),size:19,text}])
+      await load()
+      const result=page().frames.find(f=>f.kind==='text')
+      return result.fixedLeading&&result.size===19&&Math.abs(result.size*result.leading-26)<.01
+    }""")
+    print('Native soft breaks, automatic and fixed spacing, size changes and diagonal hatch passed')
     # Optional local table fixtures are read into memory and never overwritten.
     for fixture in sys.argv[1:]:
         count=ev("""async b=>{

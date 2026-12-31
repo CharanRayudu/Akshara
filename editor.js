@@ -1,7 +1,7 @@
 'use strict'
 // Formatting and keyboard state use UTF-16 offsets, independent of DOM span boundaries.
 let tool='text',selectionState=null,preferredAnu='anu-apple',preferredUnicode='system'
-const styles=['font','size','color','bold','italic','underline','keyboard','tracking','rise','kern','caps','strike','script']
+const styles=['font','size','color','bold','italic','underline','keyboard','tracking','rise','kern','caps','strike','script','leadPt']
 const bindings=new Map()
 try{for(const [font,layout] of Object.entries(JSON.parse(localStorage.getItem('anuBindings')||'{}')))bindings.set(font,layout)}catch{}
 function matchingKeyboard(style){
@@ -11,6 +11,22 @@ function matchingKeyboard(style){
 }
 const styleOf=r=>Object.fromEntries(styles.map(k=>[k,r[k]]))
 const runsOf=f=>f.runs?.length?f.runs:[{...styleOf(f),text:f.text}]
+function automaticLeading(){
+ const f=current()
+ if(f?.kind!=='text'||f.cell)return note('Select a text frame')
+ change(()=>{
+  clearRunLeading(f)
+  delete f.fixedLeading
+  f.autoLeading=true
+  f.leading=1.2
+  reflowAll()
+ })
+}
+function clearRunLeading(f){
+ delete f.autoLeading
+ delete f.leadPt
+ if(f.runs)putRuns(f,f.runs.map(({leadPt,...r})=>r))
+}
 function sliceRuns(f,from,to){
  let offset=0,out=[]
  for(const r of runsOf(f)){
@@ -21,6 +37,7 @@ function sliceRuns(f,from,to){
  return out
 }
 function putRuns(f,runs){
+ const fixedPoints=f.fixedLeading&&f.size*f.leading
  const list=[]
  for(const r of runs){
   if(!r.text)continue
@@ -31,6 +48,7 @@ function putRuns(f,runs){
  f.text=list.map(r=>r.text).join('')
  // Keep the frame's summary typeface in sync when a run is deleted.
  if(list.length)Object.assign(f,styleOf(list.reduce((best,r)=>r.text.length>best.text.length?r:best)))
+ if(fixedPoints&&f.size&&Math.abs(f.size*f.leading-fixedPoints)>.001)f.leading=fixedPoints/f.size
  if(list.length>1)f.runs=list
  else delete f.runs
 }
@@ -126,6 +144,7 @@ function fontForKeyboard(){
 }
 function syncControls(state){
  const {style,start,end}=state
+ if(style.leadPt||state.f.autoLeading)$('barLeading').value=style.leadPt??+(style.size*state.f.leading).toFixed(2)
  $('barTrack').value=style.tracking||0;$('barRise').value=style.rise||0
  for(const mode of ['super','sub'])$(mode).classList.toggle('on',style.script===mode)
  const aligned=paragraphAlignments(state.f)[paragraphIndex(state.f,start)]
@@ -613,12 +632,33 @@ function recoverTable(p){
   const f=stories[0],rows=f.text.split('\n')
   if(rows.at(-1)==='')rows.pop()
   if(rows.length<2||rows.length>512)continue
-  const ys=[y,y+h],vertical=[]
+  const ys=[y,y+h],vertical=[],horizontal=[]
   for(const rule of lines){
+   if(rule.hasAttribute('transform'))continue
    const [a,b,c,d]=['x1','y1','x2','y2'].map(k=>+rule.getAttribute(k))
-   if(Math.abs(b-d)<.15&&Math.abs(Math.min(a,c)-x)<3&&Math.abs(Math.max(a,c)-x-w)<3&&b>y+1&&b<y+h-1)ys.push(b)
+   if(Math.abs(b-d)<.15&&Math.min(a,c)>=x-3&&Math.max(a,c)<=x+w+3&&b>y+1&&b<y+h-1)
+    horizontal.push([b,Math.min(a,c),Math.max(a,c)])
    if(Math.abs(a-c)<.15&&a>x+1&&a<x+w-1)vertical.push([a,Math.min(b,d),Math.max(b,d)])
   }
+  // Some tables have a separate rule per cell. Join touching segments
+  // only, leaving real gaps intact for partially merged rows.
+  function joined(segments){
+   const groups=[],out=[]
+   for(const s of segments.sort((a,b)=>a[0]-b[0])){
+    if(!groups.length||s[0]-groups.at(-1)[0][0]>.15)groups.push([])
+    groups.at(-1).push(s)
+   }
+   for(const group of groups){
+    let last
+    for(const s of group.sort((a,b)=>a[1]-b[1])){
+     if(last&&s[1]<=last[2]+.25)last[2]=Math.max(last[2],s[2])
+     else out.push(last=s)
+    }
+   }
+   return out
+  }
+  for(const [v,a,b] of joined(horizontal))if(a<x+3&&b>x+w-3)ys.push(v)
+  const dividers=joined(vertical)
   const unique=a=>a.sort((a,b)=>a-b).filter((v,i,list)=>!i||v-list[i-1]>.2)
   const edges=unique(ys)
   if(edges.length!==rows.length+1||vertical.length*rows.length>200000)continue
@@ -626,7 +666,7 @@ function recoverTable(p){
   const cells=[],alignments=paragraphAlignments(f)
   for(const [i,row] of rows.entries()){
    const top=edges[i],bottom=edges[i+1],fields=row.split('\t')
-   const xs=unique([x,x+w,...vertical.filter(([,a,b])=>a<=top+2&&b>=bottom-2).map(([a])=>a)])
+   const xs=unique([x,x+w,...dividers.filter(([,a,b])=>a<=top+2&&b>=bottom-2).map(([a])=>a)])
    if(xs.length!==fields.length+1||bottom-top<6||xs.some((v,j)=>j&&v-xs[j-1]<6)){valid=false;break}
    fields.forEach((text,j)=>{
     const cell={...f,tableSource:source(f,pos),cell:true,x:xs[j]+2,w:xs[j+1]-xs[j]-4,
@@ -1083,12 +1123,12 @@ const menus={
  File:[['New…','fresh','Ctrl+N'],['Open…','openFile','Ctrl+O'],['Save As…','save','Ctrl+S'],['Save as PMD…',savePmdCopy],['Place…','photo','Ctrl+D'],['Document Setup…',()=>focusControl('paper')],['Open sample cover',()=>change(()=>{doc={name:'Godavari',pages:[structuredClone(demo)]};index=0;sel=-1})],['Color Separations…',separationsDialog],['Print…','printDoc','Ctrl+P']],
  Edit:[['Undo','undo','Ctrl+Z'],['Redo','redo','Ctrl+Y'],['Cut',()=>clipboard('cut'),'Ctrl+X'],['Copy',()=>clipboard('copy'),'Ctrl+C'],['Paste',pasteObject,'Ctrl+V'],['Clear',clearSelection],['Select All',selectStory,'Ctrl+A'],['Duplicate','clone']],
  Layout:[['Autoflow…',()=>textFlowDialog(true)],['Save Page as Master…',saveMaster],['Apply Master Pages…',masterDialog],['Copy Master Guides',copyMasterGuides],['Margin Guides…',marginDialog],['Column Guides…',columnGuides],['Clear Ruler Guides',()=>change(()=>page().guides=[])],['Go to Page…',goDialog,'Ctrl+G'],['First Page',()=>go(0),'Ctrl+Home'],['Previous Page',()=>go(index-1),'PgUp'],['Next Page',()=>go(index+1),'PgDn'],['Last Page',()=>go(doc.pages.length-1),'Ctrl+End'],['Insert Pages…',()=>{const count=Number(prompt('Blank pages to insert',1));if(Number.isInteger(count)&&count>0&&count<=100)change(()=>{const p=page();doc.pages.splice(++index,0,...Array.from({length:count},()=>blank(p.w,p.h,p.margins)));sel=-1})}],['Sort Pages…',sortPages],['Duplicate Page','copyPage'],['Remove Page','removePage']],
- Type:[['Character…',characterDialog],['Font…',()=>focusControl('barFont')],['Size…',()=>focusControl('barSize')],['Leading…',()=>focusControl('leading')],['Bold','bold','Ctrl+B'],['Italic','italic','Ctrl+I'],['Underline','underline','Ctrl+U'],...['left','center','right','justify'].map(a=>['Align '+a,()=>alignParagraphs(a)])],
+ Type:[['Character…',characterDialog],['Font…',()=>focusControl('barFont')],['Size…',()=>focusControl('barSize')],['Leading…',()=>focusControl('leading')],['Automatic Leading',automaticLeading],['Bold','bold','Ctrl+B'],['Italic','italic','Ctrl+I'],['Underline','underline','Ctrl+U'],...['left','center','right','justify'].map(a=>['Align '+a,()=>alignParagraphs(a)])],
  Element:[['Group',()=>groupSelection(),'Ctrl+Alt+G'],['Ungroup',()=>groupSelection(true),'Ctrl+Alt+Shift+G'],['Convert Shape / Empty Frame',toggleEmptyFrame],['Text Wrap…',wrapDialog],['Stroke…',()=>paintDialog('stroke')],['Fill…',()=>paintDialog('fill')],['Link Text Frames…',()=>textFlowDialog()],['Unlink Story',unlinkFrames],['Align Objects…',alignObjects],['Rotate…',rotateSelection],['Reset crop',()=>{if(current()?.kind==='image')change(()=>delete current().crop)}],['Bring to Front','front'],['Bring Forward',()=>arrange('up')],['Send Backward',()=>arrange('down')],['Send to Back','back'],['Fill / Text Color…',()=>$('color').click()],['Duplicate','clone'],['Remove','remove']],
  Utilities:[['Find…',findText,'Ctrl+F'],['Find Next',()=>findText(true),'F3'],['Change All…',replaceAll,'Ctrl+H'],['Word Count',()=>{const t=doc.pages.flatMap(p=>p.frames.map(f=>f.text||'')).join(' ').trim();dialog('Publication statistics',doc.pages.length+' pages · '+(t.match(/\S+/g)||[]).length+' words · '+t.length+' characters')}],['Script Manager',()=>{$('scripts').hidden=false;$('keys').focus();fit()}],['Keyboard Guide','chart'],['Load Font…','loadFont']],
  View:[['Fit in Window',()=>zoomAt(0),'Ctrl+0'],['Actual Size',()=>zoomAt(100),'Ctrl+1'],['Zoom In',()=>zoomStep(1),'Ctrl++'],['Zoom Out',()=>zoomStep(-1),'Ctrl+-'],['Fit Width',()=>{zoomAt(($('desk').clientWidth-48)*75/page().w);$('desk').scrollLeft=boardMetrics.x-24}],['Show / Hide Guides','guides'],['Show / Hide Rulers',()=>$('workspace').classList.toggle('noRules')]],
  Window:[['Dock Control Palette',()=>dockBar()],['Show / Hide Colors',()=>togglePanel('colors')],['Show / Hide Styles',()=>togglePanel('styles')],['Show / Hide Toolbox',()=>togglePanel('tools')],['Show / Hide Control Palette',()=>togglePanel('controlBar')],['Show / Hide Script Manager',()=>togglePanel('scripts')],['Show / Hide Pages',()=>togglePanel('pagePanel')]],
- Help:[['Using Akshara',()=>dialog('Editing a publication','Choose T to edit characters or draw a text frame. Choose the arrow to move objects onto the pasteboard. Shift-click multiple objects to group, align or distribute them. Use Element → Text Wrap on a graphic and File → Color Separations for ink plates. Select characters to format them, or set the font at a caret for new typing. Only artwork inside the page prints.')],['Keyboard Guide','chart'],['Shortcuts',()=>dialog('Keyboard and mouse','Ctrl + plus or minus zooms. Ctrl + 0 fits the page. Ctrl + 1 shows 100%. Pinch or use Ctrl + wheel over the page. Alt-click with the magnifier zooms out. Page Up and Page Down switch pages. Ctrl + G jumps to a page. Ctrl + A selects text in the active frame. Ctrl + X, C and V cut, copy and paste. F3 repeats a search.')],['About Akshara',()=>dialog('About Akshara · '+(window.aksharaVersion||'0.8.12'),'Desktop publishing · Rust and WebView2. Save and Save As write PageMaker PMDs. Check imported artwork, fonts and text wrapping before printing.')]]
+ Help:[['Using Akshara',()=>dialog('Editing a publication','Choose T to edit characters or draw a text frame. Choose the arrow to move objects onto the pasteboard. Shift-click multiple objects to group, align or distribute them. Use Element → Text Wrap on a graphic and File → Color Separations for ink plates. Select characters to format them, or set the font at a caret for new typing. Only artwork inside the page prints.')],['Keyboard Guide','chart'],['Shortcuts',()=>dialog('Keyboard and mouse','Ctrl + plus or minus zooms. Ctrl + 0 fits the page. Ctrl + 1 shows 100%. Pinch or use Ctrl + wheel over the page. Alt-click with the magnifier zooms out. Page Up and Page Down switch pages. Ctrl + G jumps to a page. Ctrl + A selects text in the active frame. Ctrl + X, C and V cut, copy and paste. F3 repeats a search.')],['About Akshara',()=>dialog('About Akshara · '+(window.aksharaVersion||'0.8.15'),'Desktop publishing · Rust and WebView2. Save and Save As write PageMaker PMDs. Check imported artwork, fonts and text wrapping before printing.')]]
 }
 let copied=null,clipText=null
 function copySelection(e,body,cut){
@@ -1347,7 +1387,7 @@ paletteField($('geometry'),'barAngle','↻°','Rotation in degrees',-360,360,v=>
  if(current().locked)return note('Position locked')
  if(v)current().angle=v;else delete current().angle
 }))
-paletteField(bar,'barLeading','↕','Leading in points',1,1000,v=>change(()=>{current().leading=v/current().size;reflowAll()}))
+paletteField(bar,'barLeading','↕','Leading in points',1,1000,v=>change(()=>{clearRunLeading(current());current().leading=v/current().size;reflowAll()}))
 paletteField(bar,'barTrack','AV','Tracking in thousandths of an em',-500,2000,v=>formatText('tracking',v))
 paletteField(bar,'barScale','↔%','Horizontal scale',25,400,v=>change(()=>{current().horizontalScale=v}))
 paletteField(bar,'barRise','↑','Baseline shift in points',-500,500,v=>formatText('rise',v))

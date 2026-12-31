@@ -83,11 +83,34 @@ function ensureLanguages(text){
   languageJobs.set(name,job)
  }
 }
+// Saved composition is a display cache, never additional story characters.
+// Let the live compositor take over when the text or geometry changes.
+const savedComposition=new WeakMap()
+function compositionKey(f){
+ return JSON.stringify([f.w,f.h,f.leading,f.autoLeading,f.firstLine,f.leftIndent,f.rightIndent,
+  f.horizontalScale,f.align,f.lineAlign,f.paragraphs,f.headingAlign,f.forceJustify,f.tabStop,runsOf(f)])
+}
+function rememberComposition(f,lines){
+ if(lines.length<2||lines.length>1024||f.text.length>65535)return
+ let pos=0,height=0,soft=false
+ for(const [length,advance,left,width] of lines){
+  if(!advance&&(!pos||f.text[pos-1]!=='\t')||left+width>f.w+1)return
+  const end=pos+length
+  if(!length||advance<0||end>f.text.length||f.text.slice(pos,end-1).includes('\n'))return
+  if(end<f.text.length&&f.text[end-1]!=='\n')soft=true
+  pos=end;height+=advance
+ }
+ if((soft||f.text.includes("\t"))&&pos===f.text.length&&height<=f.h+1)
+  savedComposition.set(f,{key:compositionKey(f),lines})
+}
 function paintStory(body,f,wrapSource=wrapPage(f)){
  paragraphStyle(body,f)
- const fixed=f.fixedLeading&&!f.cell
+ const fixed=(f.fixedLeading||f.leadPt)&&!f.cell
  body.classList.toggle('fixedLeading',!!fixed)
- if(fixed)body.style.lineHeight=f.size*f.leading*(f.fitRatio||1)+'px'
+ if(fixed){
+  const height=f.leadPt?Math.min(...runsOf(f).map(r=>r.leadPt||f.size*f.leading)):f.size*f.leading
+  body.style.lineHeight=height*(f.fitRatio||1)+'px'
+ }
  ensureLanguages(f.text)
  const ratio=f.fitRatio||1
  body.classList.toggle('naturalText',!!(f.imported&&!f.cell&&!f.pasteboard&&!f.chain&&ratio===1))
@@ -97,8 +120,54 @@ function paintStory(body,f,wrapSource=wrapPage(f)){
   for(const r of runs){
    const span=document.createElement('span')
    span.textContent=r.text;span.dataset.font=r.font
-   textStyle(span,r,ratio);parent.append(span)
+   textStyle(span,r,ratio)
+   if(r.leadPt&&!f.cell)span.style.lineHeight=r.leadPt*ratio+'px'
+   parent.append(span)
   }
+ }
+ const saved=savedComposition.get(f)
+ if(saved&&!f.cell&&!f.chain&&!f.headingAlign&&!f.hyphenate&&saved.key===compositionKey(f)&&
+    !wrapSource?.frames.some(g=>g.wrap)&&!wrapSource?.spreadWith){
+  // PageMaker stores tab fields as separate fragments with zero vertical advance.
+  // Measure the complete set before applying widths, independent of canvas zoom.
+  const probe=el('div','frame'),holder=el('div','body')
+  probe.style.cssText='position:fixed;visibility:hidden;left:-25000px;top:0'
+  probe.append(holder)
+  let pos=0,row
+  const fields=[]
+  for(const [length,advance,left,width] of saved.lines){
+   const end=pos+length,hard=f.text[end-1]==='\n'
+   if(advance){
+    row=el('span','nativeLine')
+    const h=advance*ratio+'px'
+    Object.assign(row.style,{display:'block',position:'relative',height:h,lineHeight:h,
+     textIndent:'0',textAlign:'left',textAlignLast:'auto',whiteSpace:'pre',tabSize:'0'})
+    holder.append(row)
+   }
+   const field=el('span','nativeField')
+   Object.assign(field.style,{position:'absolute',top:'0',left:left*ratio+'px',width:'max-content',transformOrigin:'left top'})
+   append(field,sliceRuns(f,pos,end-Number(hard)))
+   if(hard){
+    const sep=el('span','paragraphBreak')
+    sep.textContent='\n';field.append(sep)
+   }
+   row.append(field)
+   fields.push([field,width*ratio])
+   pos=end
+  }
+  document.body.append(probe)
+  const scales=fields.map(([field,width])=>width/field.getBoundingClientRect().width)
+  probe.remove()
+  body.style.paddingLeft=body.style.paddingRight='0'
+  fields.forEach(([field],i)=>{
+   if(scales[i]>=.65&&scales[i]<=1.4){
+    // Transforms alone leave the unscaled box in scrollWidth.
+    field.style.width='0'
+    field.style.transform='scaleX('+scales[i]+')'
+   }
+  })
+  body.append(...holder.children)
+  return
  }
  // A tab-delimited label followed by a colon uses a hanging value column.
  // Keep the original tabs in the DOM for selection, editing and PMD byte offsets.
@@ -190,15 +259,23 @@ async function fitStories(publication,importing){
    probe.style.width=f.w+'px';probe.style.height=f.h+'px'
    body.style.lineHeight=f.leading;body.style.textAlign=f.align
    probe.replaceChildren(body)
-   paintStory(body,f)
+   // Measure visible content only. Preserve trailing returns in the story.
+   let measured=f
+   const end=f.text.trimEnd().length
+   if(!end)continue
+   if(end<f.text.length&&!f.chain&&!savedComposition.has(f)){
+    measured={...f}
+    putRuns(measured,sliceRuns(f,0,end))
+   }
+   delete measured.fitRatio
+   paintStory(body,measured)
    const over=()=>body.scrollHeight>body.clientHeight||body.scrollWidth>body.clientWidth||!!(f.cell&&body.scrollHeight>body.clientHeight)
-   // Overset blank paragraphs must not shrink a visible label or headline.
-   if(!f.cell&&!f.pasteboard&&!f.chain&&f.text.trimEnd().split('\n').length<=2)continue
+   // A short headline can still exceed the available width or height.
    if(!over())continue
    let lo=.25,hi=1
    for(let i=0;i<8;i++){
-    f.fitRatio=(lo+hi)/2;paintStory(body,f)
-    if(over())hi=f.fitRatio;else lo=f.fitRatio
+    measured.fitRatio=(lo+hi)/2;paintStory(body,measured)
+    if(over())hi=measured.fitRatio;else lo=measured.fitRatio
    }
    f.fitRatio=lo;fitted++
   }
