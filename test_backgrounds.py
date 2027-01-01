@@ -120,13 +120,18 @@ with server() as http, sync_playwright() as pw:
                 refreshTotals(amount)
                 await loadTable(await checkedPMD(true));go(6)
                 if(expected<=0n||tableAmount(total().text)?.paise!==expected)throw Error('Total changed on reload')
+                if(!total().sumColumn)throw Error('Lost automatic total on continuation')
+                const removed=page().frames.filter(f=>f.kind==='text'&&f.x>435&&f.x<450&&f!==total())
+                  .map(f=>tableAmount(f.text)?.paise).filter(v=>v!==undefined)
+                if(removed.length!==1||!removed[0])throw Error('Expected one nonzero continuation amount')
                 pickFrame(page().frames.findIndex(f=>f.kind==='text'&&f.x>75&&f.x<81&&f.y>70&&f.y<89),false)
                 try{
                   window.confirm=()=>true
                   if(!reflowTableRow(false)||doc.pages.length!==17)throw Error('Continuation did not consolidate')
                 }finally{window.confirm=confirmBefore}
                 await loadTable(await checkedPMD(true))
-                if(doc.pages.length!==17||tableAmount(total().text)?.paise!==expected)throw Error('Lost footer after join')
+                if(doc.pages.length!==17||!total().sumColumn||tableAmount(total().text)?.paise!==expected-removed[0])
+                  throw Error('Joined footer mismatch '+tableAmount(total().text)?.paise+' expected '+(expected-removed[0]))
                 await loadTable(saved)
                 setTool('text')
                 select(page().frames.findIndex(f=>f.kind==='text'&&f.x>75&&f.x<81&&f.y>455&&f.y<475))

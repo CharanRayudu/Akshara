@@ -16,10 +16,13 @@ const PM = (()=>{
  }
  const pad=(n,k)=>Math.ceil(n/k)*k
  const end=0xfffffffe,free=0xffffffff
- // Single-stream CFB v3 with regular FAT sectors and an inline DIFAT.
- function compound(data){
-  const n=pad(Math.max(4096,data.length),512)/512,F=Math.ceil((n+1)/127)
-  check(F<=109,'Publication exceeds the 6.7 MiB single-stream writer limit')
+ // CFB v3. Keep the optional formula directory separate from PageMaker's
+ // native bytes and above the mini-stream threshold.
+ function compound(data,links=null){
+  const main=pad(Math.max(4096,data.length),512)/512
+  const extra=links?pad(Math.max(4096,links.length),512)/512:0
+  const n=main+extra,F=Math.ceil((n+1)/127)
+  check(F<=109,'Publication exceeds the 6.7 MiB writer limit')
   const b=new Uint8Array((n+F+2)*512)
   b.set([208,207,17,224,161,177,26,225])
   w(b,24,62);w(b,26,3);w(b,28,65534);w(b,30,9);w(b,32,6)
@@ -27,17 +30,24 @@ const PM = (()=>{
   const fat=(n+2)*512
   b.fill(255,fat)
   d(b,fat,end)
-  for(let i=1;i<=n;i++)d(b,fat+4*i,i===n?end:i+1)
+  for(let i=1;i<=n;i++)d(b,fat+4*i,i===n||i===main?end:i+1)
   for(let i=0;i<F;i++){d(b,76+i*4,n+1+i);d(b,fat+4*(n+1+i),0xfffffffd)}
-  for(const [off,name,root] of [[512,'Root Entry',true],[640,'PageMaker',false]]){
+  const directory=[[512,'Root Entry',true],[640,'PageMaker',false]]
+  if(links)directory.push([768,'AksharaTotals',false])
+  for(const [off,name,root] of directory){
    for(let i=0;i<name.length;i++)w(b,off+2*i,name.charCodeAt(i))
    w(b,off+64,2*name.length+2);b[off+66]=root?5:2;b[off+67]=1
    d(b,off+68,free);d(b,off+72,free);d(b,off+76,root?1:free)
-   d(b,off+116,root?end:1);d(b,off+120,root?0:n*512)
+   d(b,off+116,root?end:off===640?1:main+1)
+   d(b,off+120,root?0:(off===640?main:extra)*512)
+  }
+  if(links){
+   d(b,640+72,2);b[768+67]=0
+   b.set(links,1024+main*512)
   }
   b.set(data,1024);return b
  }
- function stream(b){
+ function stream(b,metadata=null){
   check(u(b,30)===9&&l(b,44)<=109)
   function sector(i){check(i<Math.floor(b.length/512)-1);return b.subarray(512*(1+i),512*(2+i))}
   const fat=join(Array.from({length:l(b,44)},(_,i)=>sector(l(b,76+i*4))))
@@ -50,7 +60,16 @@ const PM = (()=>{
   let data
   for(let i=0;i<dir.length;i+=128){
    if(!dir[i+66]||dir[i+66]===5)continue
-   check(!data&&new TextDecoder('utf-16le').decode(dir.slice(i,i+18))==='PageMaker','Multiple streams cannot be rewritten')
+   const name=new TextDecoder('utf-16le').decode(dir.slice(i,i+Math.max(0,u(dir,i+64)-2)))
+   if(name==='AksharaTotals'&&dir[i+66]===2){
+    if(metadata){
+     const size=l(dir,i+120)
+     check(!metadata.bytes&&size>=4096&&size<=1024*1024,'Invalid table link stream')
+     metadata.bytes=chain(l(dir,i+116)).slice(0,size)
+    }
+    continue
+   }
+   check(!data&&name==='PageMaker','Multiple streams cannot be rewritten')
    data=chain(l(dir,i+116)).slice(0,l(dir,i+120))
   }
   check(data&&u(data,6)===0x99ff)
@@ -1298,25 +1317,39 @@ const PM = (()=>{
       const shapes=records.filter(s=>![1,14].includes(s[0]))
       const nodes=xml.querySelectorAll('rect,line,polygon,ellipse,path,image,polyline')
       const loose=board||!p.tableBounds
-      // A foreign fill or an unrecognized graphic must not hide every
-      // standalone rule. Only detach lines with one exact SVG counterpart.
-      const recoverRules=()=>{
+      // Recover only a unique one-to-one match. Keep the remaining preview
+      // intact when a sibling has an unknown fill, stroke or object type.
+      const recoverShapes=()=>{
        if(!loose||board||facing||records.some(s=>s[0]===14)||xml.querySelector('clipPath,mask,defs,[transform]'))return
-       const candidates=Array.from(xml.querySelectorAll('line'))
-       const pairs=[]
+       const pairs=[],candidates=Array.from(nodes)
+       const same=(a,b)=>a.length===b.length&&a.every((v,i)=>Math.abs(v-b[i])<.03)
+       const numbers=str=>(str?.match(/-?(?:\d+\.)?\d+(?:e[+-]?\d+)?/gi)||[]).map(Number)
+       function matches(n,f){
+        const {x,y,w,h}=f
+        if(Math.abs(parseFloat(n.style.strokeWidth)-f.strokeWidth)>.01)return false
+        if(f.kind==='line'){
+         if(n.localName!=='line')return false
+         const pts=['x1','y1','x2','y2'].map(k=>parseFloat(n.getAttribute(k)))
+         const [a,b]=lineEnds(f)
+         return same(pts,[a.x,a.y,b.x,b.y])||same(pts,[b.x,b.y,a.x,a.y])
+        }
+        if(f.kind==='circle'){
+         if(n.localName==='ellipse')return same(['cx','cy','rx','ry'].map(k=>parseFloat(n.getAttribute(k))),[x+w/2,y+h/2,w/2,h/2])
+         const path=n.getAttribute('d')
+         return n.localName==='path'&&path?.replace(/[^a-z]/gi,'')==='MAAZ'&&
+          same(numbers(path),[x,y+h/2,w/2,h/2,0,0,0,x+w,y+h/2,w/2,h/2,0,1,0,x,y+h/2])
+        }
+        if(n.localName!==(f.openPath?'polyline':'polygon'))return false
+        const pts=f.kind==='box'?[[0,0],[100,0],[100,100],[0,100]]:f.vertices
+        return same(numbers(n.getAttribute('points')),pts.flatMap(([a,b])=>[x+a*w/100,y+b*h/100]))
+       }
        for(const s of shapes){
-        if(s[0]!==3||l(s,28)!==free||l(s,226)||![0,1].includes(s[14])||l(s,254)===free)continue
-        const strokeType=Object.keys(pens).find(k=>pens[k]===s[32])
-        if(!['solid','dash','dot'].includes(strokeType))continue
-        const coords=[40,42,44,46].map((k,j)=>point(s,k)+(j%2?p.h:p.w)/2)
-        const matches=candidates.filter(n=>['x1','y1','x2','y2'].every((k,j)=>
-         n.hasAttribute(k)&&Math.abs(Number(n.getAttribute(k))-coords[j])<.03))
-        if(matches.length!==1)continue
-        const [x,y,X,Y]=coords,stroke=paint(s[4]),strokeWidth=u(s,35)/5
-        if(Math.abs(parseFloat(matches[0].style.strokeWidth)-strokeWidth)>.01)continue
-        const f={...outlineShape('line',x,y,1,1),...segment({x,y},{x:X,y:Y}),h:1,
-         stroke,color:stroke,strokeType,strokeWidth,backgroundId:l(s,254),behindText:true}
-        pairs.push([matches[0],f])
+        if(![3,4,5,12].includes(s[0])||l(s,28)!==free||l(s,226)||![0,1].includes(s[14])||
+           s[218]===9||![0,5,7].includes(s[32]))continue
+        let f
+        try{f=decodeShape(s)}catch{continue}
+        const hit=candidates.filter(n=>matches(n,f))
+        if(hit.length===1)pairs.push([hit[0],f])
        }
        if(!pairs.length||new Set(pairs.map(([n])=>n)).size!==pairs.length||
           new Set(pairs.map(([,f])=>f.backgroundId)).size!==pairs.length)return
@@ -1332,7 +1365,7 @@ const PM = (()=>{
           xml.querySelector('image,clipPath,mask')||
           xml.querySelectorAll('path,ellipse').length!==shapes.filter(s=>s[0]===5).length||
           shapes.some(s=>![3,4,5,12].includes(s[0])||l(s,226)||
-           ![0,1].includes(s[14])||s[0]!==4&&[1,2,3].includes(s[32]))){recoverRules();continue}
+           ![0,1].includes(s[14])||s[0]!==4&&[1,2,3].includes(s[32]))){recoverShapes();continue}
        if(shapes.filter(s=>s[0]===3).length!==xml.querySelectorAll('line').length)continue
       }else{
        if(!shapes.length||shapes[0][0]!==4||![1,2,3].includes(shapes[0][32])||
@@ -1340,8 +1373,7 @@ const PM = (()=>{
           xml.querySelectorAll('line').length!==shapes.length-1||
           !p.tableBounds.every((v,k)=>Math.abs(point(shapes[0],6+2*k)+(k%2?p.h:p.w)/2-v)<.11))continue
       }
-      let frames
-      try{frames=shapes.map(s=>{
+      function decodeShape(s){
        const line=s[0]===3,id=l(s,254),key=l(s,28)
        const x=point(s,6)+space.w/2,y=point(s,8)+p.h/2
        const w=point(s,10)-point(s,6),h=point(s,12)-point(s,8)
@@ -1381,7 +1413,9 @@ const PM = (()=>{
        }
        f.color=f.fill==='transparent'?f.stroke:f.fill
        return f
-      })}catch{recoverRules();continue}
+      }
+      let frames
+      try{frames=shapes.map(decodeShape)}catch{recoverShapes();continue}
       if(new Set(frames.map(f=>f.backgroundId)).size===frames.length)found.push({p,frames})
      }catch{ /* Leave unrecognized artwork in its original SVG. */ }
     }
@@ -2612,5 +2646,5 @@ const PM = (()=>{
    return false
   })
  }
- return {separateTable,backgroundFrames,updateBackgrounds,readType,sideKey,restoreSides,renderSpreads,paintTables,facingPages,expandCrop,tiffPreview,maskBounds,relativeMask,raster,relationships,restoreUnderlays,frameParts,splitDrawings,appendFrames,resizePages,convertTelugu,anuTelugu,repairRa,repairKsha,portableSeed,create,exportNew,revise,stream,decodeRaster}
+ return {compound,separateTable,backgroundFrames,updateBackgrounds,readType,sideKey,restoreSides,renderSpreads,paintTables,facingPages,expandCrop,tiffPreview,maskBounds,relativeMask,raster,relationships,restoreUnderlays,frameParts,splitDrawings,appendFrames,resizePages,convertTelugu,anuTelugu,repairRa,repairKsha,portableSeed,create,exportNew,revise,stream,decodeRaster}
 })()

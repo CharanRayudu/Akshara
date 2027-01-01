@@ -317,7 +317,8 @@ function pmdByte(c){
  return winByte.get(c)
 }
 async function checkedPMD(strict=!!sourcePMD&&doc.pages.some(p=>p.art)){
- return encodePublication(doc,sourcePMD,strict)
+ const publication=doc
+ return portableTotals(publication,await encodePublication(publication,sourcePMD,strict))
 }
 async function encodePublication(doc,sourcePMD,strict){
  if(sourcePMD?.native&&JSON.stringify(doc)===JSON.stringify({...sourcePMD.expanded,name:doc.name}))

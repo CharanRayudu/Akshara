@@ -39,13 +39,13 @@ with sync_playwright() as pw:
       const pair=y=>[outlineShape('line',60,y,98,1),outlineShape('line',162,y,198,1)]
       page().frames=[outlineShape('box',60,80,300,160),vertical(260,80,160),
         ...cells(90),...cells(120),...cells(150),...cells(180),...cells(210),
-        ...pair(145),...pair(175)]
+        outlineShape('line',60,145,300,1),...pair(175)]
       for(const duplicate of [true,false]){
         setTool('pointer');pickFrame(page().frames.findIndex(f=>f.text==='Centre'&&Math.abs(f.y-150)<.1),false)
         if(!reflowTableRow(duplicate))throw Error('Split rules refused')
         await reload()
         const rules=page().frames.filter(f=>f.kind==='line'&&!f.angle)
-        if(rules.length!==(duplicate?6:4))throw Error('Lost split rules '+rules.length)
+        if(rules.length!==(duplicate?5:3))throw Error('Lost split rules '+rules.length)
       }
       newTab({name:'Vertical span',pages:[blank()]})
       page().frames=[outlineShape('box',60,80,300,160),vertical(260,80,160),vertical(160,80,160),
@@ -90,9 +90,20 @@ with sync_playwright() as pw:
           throw Error('Incorrect Telugu money')
         const bytes=await checkedPMD(true),key=crypto.randomUUID()
         if(await saveTableLinks(doc,key,bytes))throw Error('Storage failed')
-        await openPublication(new File([bytes],'Amounts.pmd'),null,true,key)
-        if(!doc.pages[11].frames.some(f=>f.wordsFor))throw Error('Wording link missing '+$('status').textContent)
         localStorage.removeItem('akshara.totals.1.'+key)
+        const meta={},native=PM.stream(bytes,meta)
+        if(!meta.bytes||meta.bytes.length<4096)throw Error('No portable link stream')
+        const old=PM.compound(native)
+        const clone=()=>JSON.parse(JSON.stringify(doc,(k,v)=>['sumTable','sumStart','sumColumn','wordsFor','wordsId'].includes(k)?undefined:v))
+        const unlinked=clone()
+        await restoreTableLinks(unlinked,null,new File([old],'Plain.pmd'))
+        if(unlinked.pages[11].frames.some(f=>f.wordsFor||f.sumColumn))throw Error('Guessed a formula without metadata')
+        const changed=clone()
+        changed.pages[11].frames[7].text='Different wording'
+        await restoreTableLinks(changed,null,new File([bytes],'Modified.pmd'))
+        if(changed.pages[11].frames.some(f=>f.wordsFor||f.sumColumn))throw Error('Rebound changed wording')
+        await openPublication(new File([bytes],'Renamed.pmd'))
+        if(!doc.pages[11].frames.some(f=>f.wordsFor))throw Error('Wording link missing '+$('status').textContent)
       }finally{window.confirm=confirmBefore}
       const sum=()=>tableAmount(doc.pages[11].frames.find(f=>f.sumColumn).text).paise
       if(sum()!==120000n)throw Error('Initial total')
@@ -139,6 +150,11 @@ with sync_playwright() as pw:
       await load(mixed)
       for(let j=0;j<2;j++){
         const line=page().frames.find(f=>f.backgroundId!=null&&f.kind==='line')
+        for(const kind of ['box','circle','polygon']){
+          const t=page().frames.find(f=>f.kind===kind&&f.backgroundId!=null)
+          if(!t||Math.abs(t.x-({box:54,circle:150,polygon:50}[kind]+j*2))>.1)throw Error('Missing mixed '+kind+' '+j+' '+t?.x)
+          t.x+=2
+        }
         if(!line||!page().remainingArt?.includes('polygon')||page().remainingArt.includes('<line ')||
            Math.abs(line.x-120-j*2)>.1)throw Error('Mixed rule recovery '+j+' '+page().frames.length)
         line.x+=2

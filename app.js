@@ -624,7 +624,7 @@ async function decodePublication(file,token=null,expand=true){
 }
 async function openPublication(file,token=null,expand=true,tableKey=null){
  const {next,origin,openedFile,fitted}=await decodePublication(file,token,expand)
- const restored=tableKey&&await restoreTableLinks(next,tableKey,file)
+ const restored=origin&&await restoreTableLinks(next,tableKey,file)
  newTab(next,true);sourcePMD=origin;destination=token;openedFile.nativeToken=token
  rememberFile(openedFile);lastSaved=structuredClone(next);savedOwner=doc
  dirty=false;paintTabs()

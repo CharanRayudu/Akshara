@@ -313,16 +313,13 @@ function writeTableAmount(f,target,value){
  putRuns(f,[...sliceRuns(f,0,target.start),{...sliceRuns(f,target.start,target.start+1)[0],text:digits},
   ...sliceRuns(f,target.end,f.text.length)])
 }
-// Store only local geometry, digests and the links the user confirmed.
-// PageMaker receives editable figures and words, never a private formula.
+// Store only geometry, digests and the links the user confirmed.
+// PageMaker displays ordinary text. Akshara alone reads these links.
 async function tableDigest(value){
  const data=typeof value==='string'?new TextEncoder().encode(value):value
  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),x=>x.toString(16).padStart(2,'0')).join('')
 }
-async function saveTableLinks(publication,key,bytes){
- if(!key)return
- const name='akshara.totals.1.'+key
- try{
+async function describeTableLinks(publication){
   const all=publication.pages.flatMap((p,i)=>p.frames.map(f=>({i,f})))
   const loc=({i,f})=>[i,f.x,f.y,f.w]
   const links=[]
@@ -335,30 +332,60 @@ async function saveTableLinks(publication,key,bytes){
    links.push({total:loc(item),boxes:boxes.map(loc),header:await tableDigest(tableHeader(g)),
     words:await Promise.all(words.map(async w=>[loc(w),await tableDigest(w.f.text)]))})
   }
+  return links
+}
+async function portableTotals(publication,bytes){
+ const links=await describeTableLinks(publication)
+ const count=publication.pages.reduce((n,p)=>n+p.frames.filter(f=>f.sumColumn).length,0)
+ if(links.length!==count&&!confirm('Some tables no longer match. Save the affected totals as ordinary text?'))
+  throw Error('Save cancelled. Reconnect the affected column totals before saving.')
+ if(!links.length)return bytes
+ const data=PM.stream(bytes)
+ const info={version:1,links,digest:await tableDigest(data)}
+ const payload=new TextEncoder().encode(JSON.stringify(info))
+ if(payload.length>1024*1024)throw Error('Too many links for the PMD table directory')
+ return PM.compound(data,payload)
+}
+async function saveTableLinks(publication,key,bytes){
+ if(!key)return
+ const name='akshara.totals.1.'+key
+ try{
+  const links=await describeTableLinks(publication)
   localStorage.removeItem(name)
   if(links.length)localStorage.setItem(name,JSON.stringify({digest:await tableDigest(bytes),links}))
  }catch{return 'Automatic links could not be stored locally'}
 }
 async function restoreTableLinks(publication,key,file){
  try{
-  const saved=JSON.parse(localStorage.getItem('akshara.totals.1.'+key))
+  const raw=new Uint8Array(await file.arrayBuffer()),meta={}
+  let data,saved
+  try{data=PM.stream(raw,meta)}catch{ /* Legacy files may not be writable. */ }
+  if(meta.bytes){
+   const zero=meta.bytes.indexOf(0)
+   saved=JSON.parse(new TextDecoder().decode(zero<0?meta.bytes:meta.bytes.subarray(0,zero)))
+   if(saved.version!==1)return 'Unknown automatic totals version · review figures'
+  }else if(key)saved=JSON.parse(localStorage.getItem('akshara.totals.1.'+key))
   if(!saved?.links?.length)return
-  const changed=saved.digest!==await tableDigest(await file.arrayBuffer())
+  const changed=saved.digest!==await tableDigest(meta.bytes?data:raw)
   const find=([i,x,y,w],kind)=>{
    const hits=publication.pages[i]?.frames.filter(f=>f.kind===kind&&!f.locked&&!f.group&&!f.angle&&!f.chain&&
     Math.abs(f.x-x)<.2&&Math.abs(f.y-y)<.2&&Math.abs(f.w-w)<.2)
    return hits?.length===1?hits[0]:null
   }
-  const plans=[]
+  const plans=[],used=new Set()
   for(const link of saved.links){
    const total=find(link.total,'text'),boxes=link.boxes.map(b=>find(b,'box')),words=[]
-   if(!total||!tableAmount(total.text)||boxes.includes(null))continue
+   if(!total||!tableAmount(total.text)||used.has(total)||boxes.includes(null)||!boxes.length||
+      link.boxes.some(([i],k)=>i!==link.total[0]-boxes.length+1+k))continue
+   used.add(total)
    const grids=boxes.map((b,j)=>independentGrid(publication.pages[link.boxes[j][0]],b))
    if(grids.some(g=>!g?.rows.length)||!grids.at(-1).rows.at(-1).includes(total)||
       await tableDigest(tableHeader(grids[0]))!==link.header||grids.some(g=>tableHeader(g)!==tableHeader(grids[0])))continue
    for(const [loc,hash] of link.words){
     const f=find(loc,'text')
-    if(f&&await tableDigest(f.text)===hash)words.push(f)
+    if(f&&!used.has(f)&&!independentGrid(publication.pages[loc[0]],f)&&await tableDigest(f.text)===hash){
+     words.push(f);used.add(f)
+    }
    }
    if(words.length===link.words.length)plans.push({total,boxes,words})
   }
@@ -489,7 +516,7 @@ function calculateTableTotal(){
  const format=n=>formatAmount(n,target)
  const value=format(total)
  if(!confirm('Pages '+(first+1)+'–'+(index+1)+' · '+amounts.length+' amounts\n'+amounts.map(format).join(' + ')+
-  '\nReplace '+format(target.paise)+' with '+value+' and enable automatic updates? Linked Telugu wording will follow. Save to remember the links on this computer.'))return
+  '\nReplace '+format(target.paise)+' with '+value+' and enable automatic updates? Linked Telugu wording will follow. Save to keep the links in the PMD.'))return
  change(()=>{
   const id=crypto.randomUUID()
   for(const t of grid.cells)if(t.sumColumn===grid.box.sumTable&&t.sumColumn)t.sumColumn=id
@@ -774,12 +801,21 @@ function reflowTableRow(duplicate,typing=null){
  const lower=horizontal.filter(f=>f.y>=cut&&f.y<=top+pitch+.2)
  const separators=new Set()
  if(upper.length&&lower.length){
-  if(upper.length!==lower.length)return fail()
-  for(const a of upper){
-   const pair=lower.filter(b=>Math.abs(b.y-a.y-pitch)<=.5&&Math.abs(b.w-a.w)<=.5&&Math.abs(b.x-a.x)<=.5)
-   if(pair.length!==1||separators.has(pair[0]))return fail()
-   separators.add(pair[0])
+  // Compare coverage over the affected cells, independent of the number
+  // of segments, the line direction and gaps inside a spanning neighbor.
+  const y=upper[0].y
+  if(upper.some(f=>Math.abs(f.y-y)>.2)||lower.some(f=>Math.abs(f.y-y-pitch)>.5))return fail()
+  const covers=(rules,t)=>{
+   const intervals=rules.map(f=>lineEnds(f).map(p=>p.x).sort((a,b)=>a-b)).sort((a,b)=>a[0]-b[0])
+   let edge=t.x
+   for(const [left,right] of intervals){
+    if(left>edge+.5)break
+    edge=Math.max(edge,right)
+   }
+   return edge>=t.x+t.w-.5
   }
+  if(local.some(t=>!covers(upper,t)||!covers(lower,t)))return fail()
+  for(const f of lower)separators.add(f)
  }
  for(const f of horizontal){
   if(separators.has(f)){
