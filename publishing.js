@@ -348,6 +348,9 @@ async function encodePublication(doc,sourcePMD,strict){
   return encodePublication(expanded,origin,true)
  }
  const layout=structuredClone(doc)
+ for(const p of layout.pages)for(const f of p.frames){
+  delete f.sumTable;delete f.sumStart;delete f.sumColumn
+ }
  const backgroundChanges=[]
  for(const [i,p] of layout.pages.entries()){
   const old=sourcePMD?.expanded?.pages[i]?.frames.filter(f=>f.backgroundId!=null)||[]
@@ -760,6 +763,8 @@ let destination,savingPMD=false
 function chooseSaveFormat(){return savePmdCopy(true)}
 async function savePmdCopy(asNew=true){
  if(savingPMD)return
+ const issue=refreshTotals(null,true)
+ if(issue&&!confirm(issue+'. Save with the existing figures anyway?'))return
  const owner=doc,copy=JSON.stringify(doc),target=destination
  savingPMD=true
  try{

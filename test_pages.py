@@ -35,9 +35,48 @@ with sync_playwright() as pw:
            Math.abs(page().frames.find(f=>f.kind==='box').h-(duplicate?190:160))>.1)
           throw Error('Merged cells changed after saving')
       }
+      newTab({name:'Vertical span',pages:[blank()]})
+      page().frames=[outlineShape('box',60,80,300,160),vertical(260,80,160),vertical(160,80,160),
+        ...cells(90),{...text(64,120,92,'Span'),h:80},...cells(120).slice(1),
+        ...cells(150).slice(1),...cells(180).slice(1),...cells(210)]
+      for(const duplicate of [true,false]){
+        setTool('pointer');pickFrame(page().frames.findIndex(f=>f.text==='Centre'&&Math.abs(f.y-150)<.1),false)
+        if(!reflowTableRow(duplicate))throw Error('Vertical span refused')
+        await reload()
+        const spans=page().frames.filter(f=>f.text==='Span')
+        if(spans.length!==1||Math.abs(spans[0].h-(duplicate?110:80))>.1)throw Error('Vertical span lost')
+      }
       return true
     }""")
     print('Exact amounts and mixed-width merged rows passed')
+    assert ev("""()=>{
+      const t=(x,y,text)=>({...frame('text',x,y,90,24,text,11,'#000000'),font:'Arial'})
+      const pages=Array.from({length:12},(_,i)=>{
+        const p=blank()
+        p.frames=[outlineShape('box',60,60,220,130),t(70,70,'Item'),t(170,70,'Amount'),
+          t(70,105,'Entry'),t(170,105,'100.00')]
+        if(i===11)p.frames.push(t(70,145,'Total'),t(170,145,'0.00'))
+        return p
+      })
+      newTab({name:'Long total',pages});go(11);setTool('pointer');pickFrame(6,false)
+      const confirmBefore=window.confirm
+      try{
+        window.confirm=()=>true
+        if(!calculateTableTotal())throw Error('Could not link pages')
+      }finally{window.confirm=confirmBefore}
+      const sum=()=>tableAmount(doc.pages[11].frames[6].text).paise
+      if(sum()!==120000n)throw Error('Initial total')
+      go(4);setTool('text');select(4)
+      for(const value of ['183.75','12.345','90.01']){
+        const body=$('sheet').querySelector('.selected .body')
+        selectRange(body,0,current().text.length)
+        insert(capture(body),value)
+        if(value==='12.345'?!refreshTotals(null,true):refreshTotals(null,true))throw Error('Invalid amount warning')
+        if(sum()!==(value==='90.01'?119001n:128375n))throw Error('Typing recalculation '+sum())
+      }
+      return true
+    }""")
+    print('Live exact totals over twelve pages and invalid input warning passed')
     assert ev("""async()=>{
       newTab({name:'Foreign vectors',pages:[blank()]})
       page().frames=[{...outlineShape('box',55,420,88,60),strokeType:'double'},
@@ -50,6 +89,12 @@ with sync_playwright() as pw:
         const swatch=colors[objects[1][4]]
         swatch.fill(0,0,32);swatch.set(new TextEncoder().encode('Office ink'))
         put(8,21,colors.length,Uint8Array.from(colors.flatMap(c=>Array.from(c))))
+        // Some writers omit the redundant closing vertex.
+        for(const s of objects.filter(s=>s[0]===12&&s[218]!==9)){
+          const v=new DataView(s.buffer,s.byteOffset),id=v.getUint16(46,true),count=v.getUint16(64,true)
+          const points=rows(id,17,4).slice(0,count)
+          put(id,17,count,Uint8Array.from(points.flatMap(p=>Array.from(p))))
+        }
         // Sentinel in reserved padding forces the conservative native-record path.
         for(const s of objects)s[200]=77
         lists.set(sid,objects)
@@ -143,6 +188,25 @@ with sync_playwright() as pw:
       const load=bytes=>openPublication(new File([bytes],'Facing.pmd'))
       await load(data)
       if(doc.pages.length!==3)throw Error('Facing fixture did not open')
+      for(const p of doc.pages)p.frames.push(outlineShape('box',63,90,85,45))
+      const foreign=PM.appendFrames(await checkedPMD(true),doc,[],({pages,rows,lists})=>{
+        for(const p of pages){
+          const id=new DataView(p.buffer,p.byteOffset).getUint16(2,true)
+          const objects=rows(id,25,258)
+          for(const s of objects)s[200]=77
+          lists.set(id,objects)
+        }
+      })
+      await load(foreign)
+      for(let k=0;k<3;k++){
+        for(const p of doc.pages){
+          const shape=p.frames.find(f=>f.backgroundId!=null)
+          if(!shape||Math.abs(shape.x-63-k*2)>.1)throw Error('Facing background offset '+k+' '+shape?.x)
+          shape.x+=2
+        }
+        await load(await checkedPMD(true))
+      }
+      await load(data)
       for(const [i,p] of doc.pages.entries()){
        const group='side'+i
        p.frames.push({...frame('text',73,100,120,32,'Survey',14,'#000000'),font:'Arial',group})

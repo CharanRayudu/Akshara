@@ -306,10 +306,11 @@ function showEdit(s,start,end,style){
  paintStory(s.body,s.f)
  const refreshed=growStory(s.body,s.f)
  if(refreshed)s={...s,body:refreshed,f:current()}
+ const totalWarning=refreshTotals(s.f)
  selectRange(s.body,start,end)
  selectionState={...s,start,end,style}
  syncControls(selectionState)
- note(s.body.scrollHeight>s.body.clientHeight?'Text overflows · enlarge frame':'Editing text')
+ note(totalWarning||(s.body.scrollHeight>s.body.clientHeight?'Text overflows · enlarge frame':'Editing text'))
  scheduleThumbs()
 }
 let timer

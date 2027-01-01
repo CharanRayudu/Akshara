@@ -292,8 +292,9 @@ position and size, so unrelated aligned text may also match.
 For a body row, click a cell and choose **Delete Row and Reflow**
 or **Duplicate Row and Reflow**. These commands infer spacing from matching
 neighbors, shift the rows below and adjust the enclosing border and rules.
-Merged rows can have different column counts when their outer edges
-align. In a short ruled column next to a spanning picture, text shifts
+Merged rows can have different column counts. A neighboring vertical span
+can grow or shrink with an interior row when its text frame covers the
+whole band without overlapping its cells. In a short ruled column next to a spanning picture, text shifts
 through the existing slots. Duplication there requires a free slot.
 Ordinary Delete leaves a gap.
 
@@ -306,16 +307,23 @@ When there is insufficient room below a supported single-sided table
 with a header rule and a total rule, typing or duplication inserts a continuation
 page. It repeats the header and moves the last body row and footer.
 Surrounding paragraphs stay put. Review any subsequent page references.
-**Delete Row and Reflow** can offer to bring a matching single-row
-continuation back onto the previous page when it fits. Check the page
+An intermediate page with a matching continuation can split again.
+**Delete Row and Reflow** can offer to bring a matching continuation
+back onto the previous page when it fits. Check the page
 numbers before confirming. Unrelated objects can prevent consolidation.
-Long chains of continuations may require manual edits.
+Each confirmation consolidates one pair of pages. Repeat for longer
+chains. Unmatched headers, shared spreads, partial rules and overlapping
+objects may need manual adjustments.
 
 Duplication copies values. Edit them first. Select the numeric total in
 the last row and choose **Element → Table → Calculate Column Total**.
 Check the matching pages and amounts before confirming. The command
 adds non-negative amounts with up to two decimal places, retains currency
-labels and writes an editable figure. Run it again if the values change.
+labels and writes an editable figure. Confirming also turns on automatic
+updates for edits in that column during this editing session. Editing the
+total directly switches it back to manual. If an amount is ambiguous,
+check the figures before saving. The PMD stores ordinary editable text.
+After reopening, run **Calculate Column Total** again to enable updates.
 Amounts in words require a separate edit. For unsupported layouts, use
 individual frame edits.
 Unconverted table rules remain protected.
@@ -324,6 +332,8 @@ Akshara can also edit or delete additional background lines, rectangles,
 ellipses, closed polygons, open paths, double borders, hatched rectangles
 and empty picture frames when the native records match. Supported RGB
 swatches can have custom names. Moving artwork retains the original ink.
+The background reader also supports separate left and right page
+directories and paths with an implicit closing point.
 Unmatched artwork stays in the source PMD and may remain unselectable.
 Other artwork stays in the background. Supported empty picture frames
 retain their frame markers. An outlined text frame may reopen as separate text and border.

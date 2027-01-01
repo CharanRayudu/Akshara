@@ -1286,7 +1286,10 @@ const PM = (()=>{
     return nativePaint(colors[id])
    }
    for(const [i,p] of publication.pages.entries()){
-    if(facing)continue
+    // Independent left/right directories use the spine as their x origin.
+    // A paired directory needs a separate partition of its shared objects.
+    if(facing==='paired')continue
+    const space=sheetSpace(p,i,facing)
     for(const board of [false,true]){
      if(board?(!p.boardArt||publication.pages.length!==1):(!p.art||p.tablePolygon))continue
      try{
@@ -1313,7 +1316,7 @@ const PM = (()=>{
       }
       const frames=shapes.map(s=>{
        const line=s[0]===3,id=l(s,254),key=l(s,28)
-       const x=point(s,6)+p.w/2,y=point(s,8)+p.h/2
+       const x=point(s,6)+space.w/2,y=point(s,8)+p.h/2
        const w=point(s,10)-point(s,6),h=point(s,12)-point(s,8)
        const f=outlineShape(line?'line':s[0]===5?'circle':s[0]===12?'polygon':'box',x,y,w,h)
        if(board)f.pasteboard=true
@@ -1323,7 +1326,7 @@ const PM = (()=>{
        check(f.strokeType&&id!==free)
        if(line){
         check(key===free)
-        const end=k=>({x:point(s,k)+p.w/2,y:point(s,k+2)+p.h/2})
+        const end=k=>({x:point(s,k)+space.w/2,y:point(s,k+2)+p.h/2})
         Object.assign(f,segment(end(40),end(44)),{h:1})
        }else{
         check([0,2].includes(s[38])||s[0]===4&&s[38]===7)
@@ -1338,10 +1341,10 @@ const PM = (()=>{
         }
         if(s[0]===12){
          const pts=rows(u(s,46),17,4),open=s[56]===1&&s[218]!==9
-         if(s[218]===9&&pts.length===u(s,64))pts.push(pts[0])
+         if(pts.length===u(s,64))pts.push(open?pts.at(-1):pts[0])
          check(f.w>0&&f.h>0&&[1,3].includes(s[56])&&pts.length===u(s,64)+1&&pts.length>=4&&pts.length<=201)
          check(pts.at(-1).every((v,k)=>v===pts[open?pts.length-2:0][k]))
-         const ox=f.angle?-f.w/2:f.x-p.w/2,oy=f.angle?-f.h/2:f.y-p.h/2
+         const ox=f.angle?-f.w/2:f.x-space.w/2,oy=f.angle?-f.h/2:f.y-p.h/2
          f.vertices=pts.slice(0,-1).map(pt=>[(point(pt,0)-ox)*100/f.w,(point(pt,2)-oy)*100/f.h])
          check(f.vertices.flat().every(v=>v>=-.2&&v<=100.2))
          if(open)f.openPath=true
@@ -1425,13 +1428,13 @@ const PM = (()=>{
  }
  function updateBackgrounds(bytes,publication,changes){
   if(!changes.length)return bytes
-  return appendFrames(bytes,publication,[],({rows,pages,lists,color,colors,transforms,allocate,table,put})=>{
+  return appendFrames(bytes,publication,[],({rows,pages,lists,color,colors,transforms,allocate,table,put,facing})=>{
    for(const {i,f,remove} of changes){
     const sid=f.pasteboard?6:u(pages[i],2),objects=lists.get(sid)||rows(sid,25,258)
     const kind=f.kind==='image'&&!f.src?f.shape:f.kind
     const matches=objects.filter(s=>l(s,254)===f.backgroundId&&s[0]===shapeCodes[kind])
     check(matches.length===1,'Background object identity changed')
-    const s=matches[0],p=publication.pages[i],line=f.kind==='line'
+    const s=matches[0],page=publication.pages[i],p={...page,...sheetSpace(page,i,facing)},line=f.kind==='line'
     if(remove){
      check((f.pasteboard||!p.tableBounds)&&!objects.some(r=>r[0]===14||l(r,226)===f.backgroundId),'Shared or structural artwork')
      lists.set(sid,objects.filter(r=>r!==s))
@@ -1451,7 +1454,7 @@ const PM = (()=>{
      writeBounds(s,f,p,transforms,allocate)
      if(kind==='polygon'){
       const points=polygonPoints(f)
-      const implicit=s[218]===9&&rows(u(s,46),17,4).length===u(s,64)
+      const implicit=rows(u(s,46),17,4).length===u(s,64)
       check(points.length>=3&&points.length<=200&&!!f.openPath===(s[56]===1&&s[218]!==9),'Unsupported path change')
       const path=implicit?points:[...points,f.openPath?points.at(-1):points[0]],data=new Uint8Array(path.length*4)
       const ox=f.angle?-f.w/2:f.x-p.w/2,oy=f.angle?-f.h/2:f.y-p.h/2

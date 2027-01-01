@@ -111,6 +111,13 @@ with server() as http, sync_playwright() as pw:
                 }finally{window.confirm=confirmBefore}
                 const expected=doc.pages.slice(5,7).flatMap(p=>p.frames.filter(f=>f.kind==='text'&&
                   f.x>435&&f.x<450&&f!==total())).reduce((sum,f)=>sum+(tableAmount(f.text)?.paise??0n),0n)
+                const amount=doc.pages[5].frames.find(f=>f.kind==='text'&&f.x>435&&f.x<450&&tableAmount(f.text))
+                const original=tableAmount(amount.text)
+                writeTableAmount(amount,original,'123.45')
+                if(refreshTotals(amount)||tableAmount(total().text).paise!==expected-original.paise+12345n)
+                  throw Error('Cross-page recalculation failed')
+                writeTableAmount(amount,tableAmount(amount.text),formatAmount(original.paise,original))
+                refreshTotals(amount)
                 await loadTable(await checkedPMD(true));go(6)
                 if(expected<=0n||tableAmount(total().text)?.paise!==expected)throw Error('Total changed on reload')
                 pickFrame(page().frames.findIndex(f=>f.kind==='text'&&f.x>75&&f.x<81&&f.y>70&&f.y<89),false)
@@ -129,6 +136,24 @@ with server() as http, sync_playwright() as pw:
                 if(doc.pages.length!==18||selectionState.body!==document.activeElement)throw Error('Lost live reflow or caret')
                 await loadTable(await checkedPMD(true))
                 if(doc.pages.length!==18)throw Error('Lost continuation after typing')
+                await loadTable(saved)
+                for(let k=0;k<10&&doc.pages.length<20;k++){
+                  go(5);setTool('pointer')
+                  pickFrame(page().frames.findIndex(f=>f.kind==='text'&&f.x>75&&f.x<81&&f.y>455&&f.y<475),false)
+                  if(!reflowTableRow(true))throw Error('Middle split failed')
+                }
+                await loadTable(await checkedPMD(true))
+                if(doc.pages.length!==20)throw Error('Missing continuation in chain')
+                try{
+                  window.confirm=()=>true
+                  for(const length of [19,18]){
+                    go(6);setTool('pointer')
+                    pickFrame(page().frames.findIndex(f=>f.kind==='text'&&f.x>75&&f.x<81&&f.y>70&&f.y<89),false)
+                    if(!reflowTableRow(false))throw Error('Middle consolidation refused')
+                    await loadTable(await checkedPMD(true))
+                    if(doc.pages.length!==length)throw Error('Chain length '+doc.pages.length+' expected '+length)
+                  }
+                }finally{window.confirm=confirmBefore}
                 async function loadTable(bytes){
                   await openPublication(new File([bytes],'Rows.pmd'))
                   go(i);setTool('pointer')

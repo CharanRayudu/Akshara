@@ -305,22 +305,72 @@ function independentGrid(p,cell){
  for(const r of rows)r.sort((a,b)=>a.x-b.x)
  return {box,rows,cells}
 }
+function tableHeader(g){
+ return JSON.stringify(g.rows[0].map(t=>[Math.round(t.x),Math.round(t.w),t.text]))
+}
+function writeTableAmount(f,target,value){
+ const digits=target.anu?value.replace(/./g,c=>String.fromCharCode(c.charCodeAt(0)+0xf000)):value
+ putRuns(f,[...sliceRuns(f,0,target.start),{...sliceRuns(f,target.start,target.start+1)[0],text:digits},
+  ...sliceRuns(f,target.end,f.text.length)])
+}
+// The binding exists only in the editing session. A PMD contains ordinary
+// text, so importing one must never activate a calculation by inference.
+function refreshTotals(edited,checkOnly=false){
+ let warning=''
+ for(const [i,p] of doc.pages.entries())for(const f of p.frames){
+  if(!f.sumColumn)continue
+  if(f===edited){delete f.sumColumn;continue}
+  const tables=[]
+  for(let j=i;j>=0;j--){
+   const sheet=doc.pages[j],boxes=sheet.frames.filter(t=>t.sumTable===f.sumColumn)
+   if(boxes.length!==1)break
+   const g=independentGrid(sheet,boxes[0])
+   if(!g||g.rows.length<2||tables.length&&tableHeader(g)!==tableHeader(tables[0]))break
+   tables.unshift(g)
+   if(boxes[0].sumStart)break
+  }
+  if(edited&&!tables.some(g=>g.cells.includes(edited)))continue
+  const target=tableAmount(f.text)
+  const valid=target&&!f.locked&&!f.group&&!f.chain&&tables[0]?.box.sumStart&&tables.at(-1).rows.at(-1).includes(f)
+  const rows=tables.flatMap((g,k)=>g.rows.slice(1,k===tables.length-1?-1:undefined))
+  const values=rows.map(row=>{
+   const hits=row.filter(t=>Math.abs(t.x-f.x)<.2&&Math.abs(t.w-f.w)<.2)
+   return hits.length===1?tableAmount(hits[0].text)?.paise:undefined
+  })
+  if(!valid||!rows.length||values.includes(undefined)){
+   warning='Check table amounts and layout · total unchanged'
+   continue
+  }
+  const sum=values.reduce((x,y)=>x+y,0n)
+  if(sum===target.paise)continue
+  if(checkOnly)return 'A linked column total is out of date'
+  writeTableAmount(f,target,formatAmount(sum,target))
+  if(edited&&p===page()){
+   const body=$('sheet').querySelector('[data-i="'+p.frames.indexOf(f)+'"] .body')
+   if(body)paintStory(body,f)
+  }
+ }
+ return warning
+}
+function formatAmount(n,target){
+ return (n/100n).toLocaleString('en-IN')+(n%100n||target.decimals?'.'+String(n%100n).padStart(2,'0'):'')
+}
 function calculateTableTotal(){
  const f=current(),grid=f?.kind==='text'&&independentGrid(page(),f)
  if(!grid||f.tableSource||f.locked||f.chain||f.group||f.angle||!grid.rows.at(-1).includes(f))
   return note('Select the amount in the last row of an independent table')
  const target=tableAmount(f.text)
  if(!target)return note('Select a total containing one non-negative amount')
- const header=g=>JSON.stringify(g.rows[0].map(t=>[Math.round(t.x),Math.round(t.w),t.text]))
+ const boxes=[grid.box]
  const rows=grid.rows.slice(1,-1)
  let first=index
  while(first>0){
   const p=doc.pages[first-1],matches=p.frames.filter(t=>t.kind==='box'&&Math.abs(t.x-grid.box.x)<.2&&Math.abs(t.w-grid.box.w)<.2)
   if(matches.length!==1)break
   const g=independentGrid(p,matches[0])
-  if(!g||g.rows.length<2||header(g)!==header(grid)||g.rows.at(-1).length!==g.rows[0].length)break
+  if(!g||g.rows.length<2||tableHeader(g)!==tableHeader(grid))break
   if(!confirm('Include matching table on page '+first+'? Check that this is the same table.'))break
-  rows.unshift(...g.rows.slice(1));first--
+  boxes.unshift(g.box);rows.unshift(...g.rows.slice(1));first--
  }
  if(!rows.length)return note('No body amounts above this total')
  let total=0n
@@ -331,33 +381,48 @@ function calculateTableTotal(){
   if(!v)return note('Missing or ambiguous amount in row '+(amounts.length+2)+' · total unchanged')
   total+=v.paise;amounts.push(v.paise)
  }
- const format=n=>(n/100n).toLocaleString('en-IN')+(n%100n||target.decimals?'.'+String(n%100n).padStart(2,'0'):'')
+ const format=n=>formatAmount(n,target)
  const value=format(total)
  if(!confirm('Pages '+(first+1)+'–'+(index+1)+' · '+amounts.length+' amounts\n'+amounts.map(format).join(' + ')+
-  '\nReplace '+format(target.paise)+' with '+value+'? Amounts in words will stay unchanged.'))return
- const digits=target.anu?value.replace(/./g,c=>String.fromCharCode(c.charCodeAt(0)+0xf000)):value
- change(()=>putRuns(f,[...sliceRuns(f,0,target.start),{...sliceRuns(f,target.start,target.start+1)[0],text:digits},
-  ...sliceRuns(f,target.end,f.text.length)]))
+  '\nReplace '+format(target.paise)+' with '+value+'? Automatically update this column until reopened? Amounts in words will stay unchanged.'))return
+ change(()=>{
+  const id=crypto.randomUUID()
+  for(const t of grid.cells)if(t.sumColumn===grid.box.sumTable&&t.sumColumn)t.sumColumn=id
+  for(const [j,box] of boxes.entries()){box.sumTable=id;box.sumStart=j===0}
+  f.sumColumn=id
+  writeTableAmount(f,target,value)
+ })
  note('Total '+value+' · check amounts in words before saving')
  return true
 }
 // Split only at a complete body-row boundary. Move the last row and
 // footer as one unit and repeat the original header on a fresh page.
+function nextTable(box,rows){
+ const q=doc.pages[index+1]
+ if(!q||q.spreadWith!=null||q.w!==page().w||q.h!==page().h)return false
+ const candidates=q.frames.filter(t=>t.kind==='box'&&Math.abs(t.x-box.x)<.2&&Math.abs(t.w-box.w)<.2&&
+  Math.abs(t.y-marginsOf(q).top)<.2)
+ const g=candidates.length===1&&independentGrid(q,candidates[0])
+ return g&&g.rows.length>=2&&tableHeader(g)===tableHeader({rows})
+}
 function continueTable(box,rows,updates,clones,horizontal,typing=null){
- const p=page(),head=rows[0],footer=rows.at(-1)
- if(p.spreadWith!=null||rows.length<3||horizontal.length!==2||head.length<2)return false
+ const middle=horizontal.length===1&&nextTable(box,rows)
+ const p=page(),head=rows[0],footer=middle?[]:rows.at(-1)
+ if(p.spreadWith!=null||rows.length<3||!middle&&horizontal.length!==2||head.length<2||clones.some(f=>f.kind!=='text'))return false
  const [start,end]=horizontal.slice().sort((a,b)=>a.y-b.y)
- if(start.y<=head[0].y||start.y>rows[1][0].y||end.y>footer[0].y||end.y<=rows.at(-2)[0].y)return false
- const all=rows.slice(1,-1).flat().concat(clones)
+ if(start.y<=head[0].y||start.y>rows[1][0].y||end&&(end.y>footer[0].y||end.y<=rows.at(-2)[0].y))return false
+ const all=rows.slice(1,middle?undefined:-1).flat().concat(clones)
  const after=f=>updates.find(([g])=>g===f)?.[1].y??f.y
  const y=Math.max(...all.map(after)),last=all.filter(f=>Math.abs(after(f)-y)<.15)
- if(last.length!==head.length||all.some(f=>!last.includes(f)&&after(f)+f.h>y+.1))return false
- const dest=blank(p.w,p.h,p.margins),top=p.margins?.top??54,dy=top-box.y
+ const ordered=last.slice().sort((a,b)=>a.x-b.x)
+ if(!ordered.length||ordered.some((f,j)=>j&&ordered[j-1].x+ordered[j-1].w>f.x+.15)||
+    all.some(f=>!last.includes(f)&&after(f)+(updates.find(([g])=>g===f)?.[1].h??f.h)>y+.1))return false
+ const dest=blank(p.w,p.h,p.margins),top=marginsOf(p).top,dy=top-box.y
  const offset=rows[1][0].y-y,cut=y-(rows[1][0].y-start.y)
  const height=updates.find(([f])=>f===box)[1].h+offset
- if(height<=0||height+top>p.h-(p.margins?.bottom??54))return false
+ if(height<=0||height+top>p.h-marginsOf(p).bottom)return false
  const copy=(f,shift=0)=>({...separateCopy(f),...updates.find(([g])=>g===f)?.[1],y:after(f)+dy+shift})
- dest.frames=[{...copy(box),h:height},copy(start),copy(end,offset),...head.map(f=>copy(f)),
+ dest.frames=[{...copy(box),sumStart:false,h:height},copy(start),...(end?[copy(end,offset)]:[]),...head.map(f=>copy(f)),
   ...[...last,...footer].map(f=>copy(f,offset))]
  const remove=new Set([end,...footer,...last])
  const edits=[]
@@ -366,7 +431,7 @@ function continueTable(box,rows,updates,clones,horizontal,typing=null){
   if(f===box)edits.push([box,{h:cut-box.y}])
   else if(f.kind==='line'&&f!==start){
    const [a,b]=lineEnds({...f,...edit}).sort((a,b)=>a.y-b.y)
-   if(a.y>start.y||b.y<after(end)-2)return false
+   if(a.y>start.y||b.y<(end?after(end):y)-2)return false
    edits.push([f,segment(a,{...b,y:cut})])
    dest.frames.push({...separateCopy(f),...segment({...a,y:a.y+dy},{...b,y:b.y+offset+dy})})
   }else if(f.kind==='text')edits.push([f,edit])
@@ -378,9 +443,9 @@ function continueTable(box,rows,updates,clones,horizontal,typing=null){
   p.frames=p.frames.concat(clones).filter(f=>!remove.has(f))
   doc.pages.splice(index+1,0,dest);picked.clear()
   if(!typing||active>=0)index++
-  sel=!typing?-1:active>=0?3+head.length+active:p.frames.indexOf(typing)
+  sel=!typing?-1:active>=0?(end?3:2)+head.length+active:p.frames.indexOf(typing)
  }
- if(typing)commit();else change(commit)
+ if(typing)commit();else change(()=>{commit();refreshTotals()})
  note('Table continued on page '+(index+1)+' · review the copied row and total')
  return true
 }
@@ -406,34 +471,46 @@ function joinContinuation(at,removeRow,sourceBox){
   return {...g,v,h,all}
  }
  const a=get(p),b=get(q)
- if(!a||!b||a.h.length!==1||b.h.length!==2||b.rows.length!==3||a.v.length!==b.v.length||
+ if(!a||!b||a.h.length!==1||![1,2].includes(b.h.length)||b.rows.length<b.h.length+1||a.v.length!==b.v.length||
     a.v.some((f,j)=>Math.abs(f.x-b.v[j].x)>1)||q.frames.some(f=>!b.all.includes(f)&&
       !(f.pasteboard&&p.frames.some(g=>g.pasteboard&&g.kind===f.kind&&g.text===f.text&&g.x===f.x&&g.y===f.y&&g.src===f.src))))return false
  const head=g=>JSON.stringify(g.rows[0].map(t=>[t.text,t.x,t.w,t.font,t.size]))
  if(head(a)!==head(b)||!removeRow.length)return false
  const i=a.rows.findIndex(r=>r.includes(removeRow[0]))
- const there=b.rows[1].includes(removeRow[0])
+ const j=b.rows.findIndex(r=>r.includes(removeRow[0]))
+ const there=j>0&&j<=b.rows.length-b.h.length
+ if(b.h.length===1){
+  const next=doc.pages[at+2]
+  const tail=next&&get(next)
+  if(!tail||tableHeader(tail)!==tableHeader(b))return false
+ }
  if(!there&&i<1)return false
  const boundary=a.box.y+a.box.h
  const step=there?0:(a.rows[i+1]?.[0].y??boundary+(a.rows[1][0].y-a.h[0].y))-a.rows[i][0].y
  if(step<0||!there&&step<Math.max(...removeRow.map(f=>f.h))-.2)return false
- const shift=boundary-step-b.h[there?1:0].y
- const bottom=b.box.y+b.box.h+shift
+ const shift=boundary-step-b.h[0].y
+ // For a single remaining body row, include padding right up to the next rule.
+ const drop=!there?0:b.rows.length===b.h.length+1?
+  (b.h[1]?.y??b.box.y+b.box.h)-b.h[0].y:
+  (b.rows[j+1]?.[0].y??b.box.y+b.box.h)-b.rows[j][0].y
+ if(drop<0||there&&drop<Math.max(...removeRow.map(f=>f.h))-.2)return false
+ const bottom=b.box.y+b.box.h+shift-drop
  if(bottom>p.h-marginsOf(p).bottom||p.frames.some(f=>{
   const r=objectBounds(f)
   return !a.all.includes(f)&&r.x<a.box.x+a.box.w&&r.x+r.w>a.box.x&&r.y<bottom&&r.y+r.h>a.box.y
  }))return false
- const additions=[...b.rows.slice(there?2:1).flat(),b.h[1]].map(f=>({...separateCopy(f),y:f.y+shift}))
+ const additions=[...b.rows.slice(1).flat(),...b.h.slice(1)].filter(f=>!removeRow.includes(f))
+   .map(f=>({...separateCopy(f),y:f.y+shift-(there&&f.y>removeRow[0].y+.15?drop:0)}))
  if(!confirm('Delete this row, move the remaining table onto page '+(at+1)+' and remove continuation page '+(at+2)+'? Review totals and page references afterwards.'))return 'cancel'
  change(()=>{
   if(!there)for(const r of a.rows.slice(i+1))for(const f of r)f.y-=step
   a.box.h=bottom-a.box.y
   for(const [j,f] of a.v.entries()){
    const ends=lineEnds(f).sort((x,y)=>x.y-y.y)
-   Object.assign(f,segment(ends[0],{x:ends[0].x,y:objectBounds(b.v[j]).y+objectBounds(b.v[j]).h+shift}))
+   Object.assign(f,segment(ends[0],{x:ends[0].x,y:objectBounds(b.v[j]).y+objectBounds(b.v[j]).h+shift-drop}))
   }
   p.frames=p.frames.filter(f=>!removeRow.includes(f)).concat(additions)
-  doc.pages.splice(at+1,1);index=at;sel=-1;picked.clear()
+  doc.pages.splice(at+1,1);index=at;sel=-1;picked.clear();refreshTotals()
  })
  note('Table consolidated · check totals and page references')
  return true
@@ -504,22 +581,28 @@ function reflowTableRow(duplicate,typing=null){
  const i=rows.findIndex(r=>r.includes(cell)),row=rows[i]
  if(!row)return fail()
  if(!typing&&!duplicate&&i>0){
-  const joined=joinContinuation(index,row,box)||joinContinuation(index-1,row,box)
+  const joined=joinContinuation(index-1,row,box)||joinContinuation(index,row,box)
   if(joined)return joined===true
  }
- if(row.length===1)return reflowShortColumn(cell,box,duplicate,typing)||fail()
+ if(row.length===1&&cell.w<box.w*.85){
+  if(!reflowShortColumn(cell,box,duplicate,typing))return fail()
+  if(!typing){const warning=refreshTotals();if(warning)note(warning)}
+  return true
+ }
  const matches=r=>r&&Math.abs(r[0].x-row[0].x)<.2&&Math.abs(r.at(-1).x+r.at(-1).w-row.at(-1).x-row.at(-1).w)<.2
  const top=row[0].y,steps=[rows[i-1],rows[i+1]].filter(matches).map(r=>Math.abs(top-r[0].y))
  // A spanning cell may change the number of columns. Its left and
  // right boundaries must still line up with the complete neighboring band.
  if(row.some((f,j)=>j&&row[j-1].x+row[j-1].w>f.x+.15))return fail()
- const pitch=Math.min(...steps),delta=typing?typing.height-cell.h:duplicate?pitch:-pitch
+ const nextY=rows[i+1]?.[0].y
+ const pitch=nextY!=null&&(steps.length||row.length===1)?nextY-top:Infinity
+ const delta=typing?typing.height-cell.h:duplicate?pitch:-pitch
  if(i===0||i===rows.length-1||!typing&&(!Number.isFinite(pitch)||row.some(f=>f.h>pitch+.15)||
     top+pitch>box.y+box.h+.2||rows[i+1][0].y<top+pitch-.15))return fail()
  const cut=top+Math.max(...row.map(f=>f.h))-.15,updates=[],clones=[],horizontal=[]
  const move=y=>y>=cut?y+delta:y
  if(typing){
-  if(delta<=0||rows.length<3||!row.some(f=>f!==cell)||rows[i+1][0].y<cut)return false
+  if(delta<=0||rows.length<3||rows[i+1][0].y<cut)return false
   for(const f of row)updates.push([f,{h:f.h+delta}])
  }
  let vertical=0
@@ -531,6 +614,10 @@ function reflowTableRow(duplicate,typing=null){
   else if(cells.includes(f)){
    if(f.y>=cut)updates.push([f,{y:f.y+delta}])
    else if(f.y>top+.15)return fail()
+   else if(!row.includes(f)&&f.y<top&&f.y+f.h>top+.15){
+    if(f.y+f.h<cut||row.some(t=>f.x<t.x+t.w-.15&&f.x+f.w>t.x+.15)||f.h+delta<1)return fail()
+    updates.push([f,{h:f.h+delta}])
+   }
   }else if(f.kind==='line'){
    const [a,b]=lineEnds(f)
    if(Math.abs(a.x-b.x)<.1){
@@ -590,7 +677,7 @@ function reflowTableRow(duplicate,typing=null){
  change(()=>{
   for(const [f,edit] of updates)Object.assign(f,edit)
   page().frames=duplicate?[...frames,...clones]:frames.filter(f=>!row.includes(f)&&f!==separator)
-  picked.clear();sel=-1
+  picked.clear();sel=-1;refreshTotals()
  })
  note(duplicate?'Row duplicated · edit the copied values':'Row removed · check the totals')
  return true
