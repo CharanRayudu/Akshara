@@ -51,6 +51,29 @@ with server() as http, sync_playwright() as pw:
             tab.evaluate("""async()=>{
               for(const i of [9,11,15,5]){
                 const {next,origin}=await independentTable(doc,sourcePMD,i)
+                if(i===11){
+                  const source=doc,sourceOrigin=sourcePMD
+                  newTab(next);sourcePMD=origin;go(i);setTool('pointer')
+                  const art=()=>page().frames.filter(f=>['box','circle','line'].includes(f.kind))
+                    .map(f=>[f.kind,...[f.x,f.y,f.w,f.h].map(v=>Math.round(v*20))].join()).sort().join('|')
+                  const baseline=art(),n=page().frames.length
+                  for(const duplicate of [false,true]){
+                    pickFrame(page().frames.findIndex(f=>f.kind==='text'&&f.x>360&&f.y>280&&f.y<290),false)
+                    if(reflowTableRow(duplicate)!==true)throw Error('Short column refused')
+                    await loadTable(await checkedPMD(true))
+                    if(art()!==baseline||page().frames.length!==n-(duplicate?0:1))throw Error('Spanning art moved')
+                  }
+                  const shortCell=()=>page().frames.findIndex(f=>f.kind==='text'&&f.x>360&&f.y>280&&f.y<290)
+                  pickFrame(shortCell(),false)
+                  if(!reflowTableRow(false))throw Error('No spare slot')
+                  pickFrame(shortCell(),false)
+                  const active=current(),heightNeeded=active.h+4
+                  if(!reflowTableRow(false,{cell:active,height:heightNeeded}))throw Error('Slot expansion refused')
+                  await loadTable(await checkedPMD(true))
+                  if(page().frames.length!==n-2||Math.abs(page().frames[shortCell()].h-heightNeeded)>.2)
+                    throw Error('Wrong divider or expanded cell after reload')
+                  newTab(source);sourcePMD=sourceOrigin
+                }
                 if(i!==5)continue
                 newTab(next);sourcePMD=origin;go(i);setTool('pointer')
                 const cells=page().frames.filter(f=>f.kind==='text'&&f.x>75&&f.x<81&&f.y>430&&f.y<540)
@@ -63,6 +86,7 @@ with server() as http, sync_playwright() as pw:
                 const before=page().frames.length
                 const height=()=>page().frames.find(f=>f.kind==='box').h
                 const initial=height()
+                const saved=await checkedPMD(true)
                 for(const duplicate of [false,true,false]){
                   const index=page().frames.findIndex(f=>f.kind==='text'&&f.x>75&&f.x<81&&f.y>455&&f.y<475)
                   pickFrame(index,false)
@@ -71,12 +95,46 @@ with server() as http, sync_playwright() as pw:
                   if(page().frames.length!==(duplicate?before:before-5)||
                      Math.abs(height()-initial+(duplicate?0:25.2))>.15)throw Error('Row geometry changed')
                 }
+                await loadTable(saved)
+                pickFrame(page().frames.findIndex(f=>f.kind==='text'&&f.x>75&&f.x<81&&f.y>455&&f.y<475),false)
+                if(reflowTableRow(true)!==true||doc.pages.length!==18||index!==6)throw Error('Overflow page missing')
+                const total=()=>page().frames.filter(f=>f.kind==='text'&&f.x>435&&f.x<450).sort((a,b)=>b.y-a.y)[0]
+                const originalTotal=total().text
+                pickFrame(page().frames.indexOf(total()),false)
+                const confirmBefore=window.confirm
+                try{
+                  window.confirm=()=>false
+                  calculateTableTotal()
+                  if(total().text!==originalTotal)throw Error('Cancelled total changed')
+                  window.confirm=()=>true
+                  if(calculateTableTotal()!==true)throw Error('Calculation failed')
+                }finally{window.confirm=confirmBefore}
+                const expected=doc.pages.slice(5,7).flatMap(p=>p.frames.filter(f=>f.kind==='text'&&
+                  f.x>435&&f.x<450&&f!==total())).reduce((sum,f)=>sum+(tableAmount(f.text)?.paise??0n),0n)
+                await loadTable(await checkedPMD(true));go(6)
+                if(expected<=0n||tableAmount(total().text)?.paise!==expected)throw Error('Total changed on reload')
+                pickFrame(page().frames.findIndex(f=>f.kind==='text'&&f.x>75&&f.x<81&&f.y>70&&f.y<89),false)
+                try{
+                  window.confirm=()=>true
+                  if(!reflowTableRow(false)||doc.pages.length!==17)throw Error('Continuation did not consolidate')
+                }finally{window.confirm=confirmBefore}
+                await loadTable(await checkedPMD(true))
+                if(doc.pages.length!==17||tableAmount(total().text)?.paise!==expected)throw Error('Lost footer after join')
+                await loadTable(saved)
+                setTool('text')
+                select(page().frames.findIndex(f=>f.kind==='text'&&f.x>75&&f.x<81&&f.y>455&&f.y<475))
+                const typed=current(),body=$('sheet').querySelector('.selected .body')
+                selectRange(body,typed.text.length)
+                insert(capture(body),'\\n')
+                if(doc.pages.length!==18||selectionState.body!==document.activeElement)throw Error('Lost live reflow or caret')
+                await loadTable(await checkedPMD(true))
+                if(doc.pages.length!==18)throw Error('Lost continuation after typing')
                 async function loadTable(bytes){
                   await openPublication(new File([bytes],'Rows.pmd'))
                   go(i);setTool('pointer')
                 }
               }
             }""")
-            print("Four table conversions, column selection and row deletion passed")
+            print("Table conversions, short rows, spanning art, overflow page and totals passed")
     browser.close()
     http.shutdown()

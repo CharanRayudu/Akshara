@@ -1270,14 +1270,20 @@ const PM = (()=>{
  // Table recognition needs the native dividers in place. Bind the visible
  // objects to their existing record IDs after recovery, without detaching
  // group members or turning a shared pasteboard into printable page art.
+ // PageMaker's RGB swatches can have arbitrary user names. Retain their
+ // original indexes on geometric edits, including duplicate RGB values.
+ function nativePaint(c){
+  if(c&&u(c,34)===24&&u(c,36)===2)
+   return '#'+Array.from(c.slice(38,41),v=>v.toString(16).padStart(2,'0')).join('')
+  const name=new TextDecoder().decode(c.subarray(0,c.indexOf(0)))
+  return ink(({Black:'#000000',Paper:'#ffffff',Red:'#ff0000',Green:'#00ff00',Blue:'#0000ff'})[name]||name)
+ }
  function backgroundFrames(bytes,publication){
   const found=[]
   appendFrames(bytes,publication,[],({pages,rows,colors,transforms,facing})=>{
    const point=(s,k)=>view(s).getInt16(k,true)/20
    function paint(id){
-    const c=colors[id]
-    const name=new TextDecoder().decode(c.subarray(0,c.indexOf(0)))
-    return ink(({Black:'#000000',Paper:'#ffffff',Red:'#ff0000',Green:'#00ff00',Blue:'#0000ff'})[name]||name)
+    return nativePaint(colors[id])
    }
    for(const [i,p] of publication.pages.entries()){
     if(facing)continue
@@ -1292,11 +1298,12 @@ const PM = (()=>{
       if(loose){
        // Foreign padding may prevent a byte-identical reconstruction.
        // Keep the native records, including their opaque fields, in place.
-       if(!shapes.length||records.some(s=>s[0]===14)||shapes.length!==nodes.length||
+       const double=shapes.filter(s=>s[0]===4&&[1,2,3].includes(s[32])).length
+       if(!shapes.length||records.some(s=>s[0]===14)||shapes.length+double!==nodes.length||
           xml.querySelector('image,clipPath,mask')||
           xml.querySelectorAll('path,ellipse').length!==shapes.filter(s=>s[0]===5).length||
-          shapes.some(s=>![3,4,5,12].includes(s[0])||s[218]===9||l(s,226)||
-           ![0,1].includes(s[14])||s[32]===1||s[32]===2||s[32]===3))continue
+          shapes.some(s=>![3,4,5,12].includes(s[0])||l(s,226)||
+           ![0,1].includes(s[14])||s[0]!==4&&[1,2,3].includes(s[32])))continue
        if(shapes.filter(s=>s[0]===3).length!==xml.querySelectorAll('line').length)continue
       }else{
        if(!shapes.length||shapes[0][0]!==4||![1,2,3].includes(shapes[0][32])||
@@ -1319,7 +1326,8 @@ const PM = (()=>{
         const end=k=>({x:point(s,k)+p.w/2,y:point(s,k+2)+p.h/2})
         Object.assign(f,segment(end(40),end(44)),{h:1})
        }else{
-        check([0,2].includes(s[38]))
+        check([0,2].includes(s[38])||s[0]===4&&s[38]===7)
+        if(s[38]===7)f.diagonalHatch=true
         if(s[38])f.fill=paint(s[4])
         if(key!==free){
          const tr=transforms.find(t=>l(t,22)===key)
@@ -1329,7 +1337,8 @@ const PM = (()=>{
          f.x+=(w-f.w)/2;f.y+=(h-f.h)/2
         }
         if(s[0]===12){
-         const pts=rows(u(s,46),17,4),open=s[56]===1
+         const pts=rows(u(s,46),17,4),open=s[56]===1&&s[218]!==9
+         if(s[218]===9&&pts.length===u(s,64))pts.push(pts[0])
          check(f.w>0&&f.h>0&&[1,3].includes(s[56])&&pts.length===u(s,64)+1&&pts.length>=4&&pts.length<=201)
          check(pts.at(-1).every((v,k)=>v===pts[open?pts.length-2:0][k]))
          const ox=f.angle?-f.w/2:f.x-p.w/2,oy=f.angle?-f.h/2:f.y-p.h/2
@@ -1338,6 +1347,7 @@ const PM = (()=>{
          if(open)f.openPath=true
          f.polygonDescriptor=Array.from(s.slice(48,64))
         }
+        if(s[218]===9){f.shape=f.kind;f.kind='image'}
        }
        f.color=f.fill==='transparent'?f.stroke:f.fill
        return f
@@ -1415,10 +1425,11 @@ const PM = (()=>{
  }
  function updateBackgrounds(bytes,publication,changes){
   if(!changes.length)return bytes
-  return appendFrames(bytes,publication,[],({rows,pages,lists,color,transforms,allocate,table,put})=>{
+  return appendFrames(bytes,publication,[],({rows,pages,lists,color,colors,transforms,allocate,table,put})=>{
    for(const {i,f,remove} of changes){
     const sid=f.pasteboard?6:u(pages[i],2),objects=lists.get(sid)||rows(sid,25,258)
-    const matches=objects.filter(s=>l(s,254)===f.backgroundId&&s[0]===shapeCodes[f.kind])
+    const kind=f.kind==='image'&&!f.src?f.shape:f.kind
+    const matches=objects.filter(s=>l(s,254)===f.backgroundId&&s[0]===shapeCodes[kind])
     check(matches.length===1,'Background object identity changed')
     const s=matches[0],p=publication.pages[i],line=f.kind==='line'
     if(remove){
@@ -1426,10 +1437,10 @@ const PM = (()=>{
      lists.set(sid,objects.filter(r=>r!==s))
      continue
     }
-    check(!f.wrap&&!f.group&&!f.nonprinting&&!f.mask&&!f.diagonalHatch&&(!f.angle||line||f.pasteboard||!p.tableBounds),'Unsupported background transformation')
+    check(!f.wrap&&!f.group&&!f.nonprinting&&!f.mask&&(!f.diagonalHatch||kind==='box')&&(!f.angle||line||f.pasteboard||!p.tableBounds),'Unsupported background transformation')
     check(Object.hasOwn(pens,f.strokeType)&&f.strokeWidth>=0&&f.strokeWidth<=100,'Invalid background stroke')
     s[32]=pens[f.strokeType];w(s,35,Math.round(f.strokeWidth*5))
-    s[line?4:40]=color(f.stroke)
+    if(nativePaint(colors[s[line?4:40]])!==f.stroke)s[line?4:40]=color(f.stroke)
     if(line){
      const [a,b]=lineEnds(f),x=a.x-p.w/2,y=a.y-p.h/2,X=b.x-p.w/2,Y=b.y-p.h/2
      for(const [j,v] of [x,y,X,Y].entries())coord(s,40+2*j,v)
@@ -1438,10 +1449,11 @@ const PM = (()=>{
      for(const [j,v] of [Math.min(x,X),Math.min(y,Y),Math.max(x,X)+(vertical?f.strokeWidth:0),Math.max(y,Y)+(vertical?0:f.strokeWidth)].entries())coord(s,6+j*2,v)
     }else{
      writeBounds(s,f,p,transforms,allocate)
-     if(f.kind==='polygon'){
+     if(kind==='polygon'){
       const points=polygonPoints(f)
-      check(points.length>=3&&points.length<=200&&!!f.openPath===(s[56]===1),'Unsupported path change')
-      const path=[...points,f.openPath?points.at(-1):points[0]],data=new Uint8Array(path.length*4)
+      const implicit=s[218]===9&&rows(u(s,46),17,4).length===u(s,64)
+      check(points.length>=3&&points.length<=200&&!!f.openPath===(s[56]===1&&s[218]!==9),'Unsupported path change')
+      const path=implicit?points:[...points,f.openPath?points.at(-1):points[0]],data=new Uint8Array(path.length*4)
       const ox=f.angle?-f.w/2:f.x-p.w/2,oy=f.angle?-f.h/2:f.y-p.h/2
       path.forEach(([x,y],j)=>{
        coord(data,4*j,ox+x*f.w/100)
@@ -1451,7 +1463,8 @@ const PM = (()=>{
       w(s,46,table.length);w(s,64,points.length)
       put(table.length,17,path.length,data)
      }
-     s[38]=f.fill==='transparent'?0:2;s[4]=s[38]?color(f.fill):0
+     if(f.fill!=='transparent'&&(!s[38]||nativePaint(colors[s[4]])!==f.fill))s[4]=color(f.fill)
+     s[38]=f.fill==='transparent'?0:f.diagonalHatch?7:2
     }
     lists.set(sid,objects)
    }

@@ -278,30 +278,250 @@ async function separateTableCopy(){
   note('Independent cells and rules · Save this copy under a new name')
  }catch(e){dialog('Convert table',e.message)}
 }
-// Infer the grid afresh so it also works after a PageMaker save changes IDs.
-function reflowTableRow(duplicate){
- const cell=current(),frames=page().frames
- const fail=()=>note('Choose a regular body cell in an independent ruled table with matching adjacent rows')
- if(!cell||cell.kind!=='text'||cell.tableSource)return fail()
- const inside=(f,b)=>f.x>=b.x-.2&&f.y>=b.y-.2&&f.x+f.w<=b.x+b.w+.2&&f.y+f.h<=b.y+b.h+.2
- const boxes=frames.filter(b=>b.kind==='box'&&!b.angle&&inside(cell,b))
- if(boxes.length!==1)return fail()
- const box=boxes[0],cells=frames.filter(f=>f.kind==='text'&&inside(f,box))
- const rows=[]
- for(const f of cells.sort((a,b)=>a.y-b.y)){
+// Read just the numeric span. Anu encodes ASCII glyphs in the private use
+// area, including commas and decimal points. Never replace currency labels.
+function tableAmount(text){
+ const ascii=text.replace(/[\uf020-\uf07e]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xf000))
+ const tokens=[...ascii.matchAll(/[0-9][0-9,]*(?:\.\d+)?/g)]
+ if(tokens.length!==1)return
+ const [{index:start,0:value}]=tokens
+ if(!/^(?:\d+|\d{1,2}(?:,\d{2})*,\d{3}|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(value)||
+    /[-−(]/.test(ascii.slice(0,start))||/[.%]/.test(ascii.slice(start+value.length)))return
+ const [whole,fraction='']=value.split('.')
+ return {start,end:start+value.length,anu:text.charCodeAt(start)>=0xf000,
+  paise:BigInt(whole.replaceAll(',',''))*100n+BigInt(fraction.padEnd(2,'0')),decimals:!!fraction}
+}
+function independentGrid(p,cell){
+ const boxes=p.frames.filter(b=>b.kind==='box'&&!b.angle&&cell.x>=b.x-.2&&cell.y>=b.y-.2&&
+  cell.x+cell.w<=b.x+b.w+.2&&cell.y+cell.h<=b.y+b.h+.2)
+ if(boxes.length!==1)return
+ const box=boxes[0],rows=[]
+ const cells=p.frames.filter(f=>f.kind==='text'&&f.x>=box.x-.2&&f.y>=box.y-.2&&
+  f.x+f.w<=box.x+box.w+.2&&f.y+f.h<=box.y+box.h+.2).sort((a,b)=>a.y-b.y)
+ for(const f of cells){
   if(!rows.length||Math.abs(rows.at(-1)[0].y-f.y)>.15)rows.push([])
   rows.at(-1).push(f)
  }
  for(const r of rows)r.sort((a,b)=>a.x-b.x)
+ return {box,rows,cells}
+}
+function calculateTableTotal(){
+ const f=current(),grid=f?.kind==='text'&&independentGrid(page(),f)
+ if(!grid||f.tableSource||f.locked||f.chain||f.group||f.angle||!grid.rows.at(-1).includes(f))
+  return note('Select the amount in the last row of an independent table')
+ const target=tableAmount(f.text)
+ if(!target)return note('Select a total containing one non-negative amount')
+ const header=g=>JSON.stringify(g.rows[0].map(t=>[Math.round(t.x),Math.round(t.w),t.text]))
+ const rows=grid.rows.slice(1,-1)
+ let first=index
+ while(first>0){
+  const p=doc.pages[first-1],matches=p.frames.filter(t=>t.kind==='box'&&Math.abs(t.x-grid.box.x)<.2&&Math.abs(t.w-grid.box.w)<.2)
+  if(matches.length!==1)break
+  const g=independentGrid(p,matches[0])
+  if(!g||g.rows.length<2||header(g)!==header(grid)||g.rows.at(-1).length!==g.rows[0].length)break
+  if(!confirm('Include matching table on page '+first+'? Check that this is the same table.'))break
+  rows.unshift(...g.rows.slice(1));first--
+ }
+ if(!rows.length)return note('No body amounts above this total')
+ let total=0n
+ const amounts=[]
+ for(const r of rows){
+  const hits=r.filter(t=>Math.abs(t.x-f.x)<.2&&Math.abs(t.w-f.w)<.2)
+  const v=hits.length===1&&tableAmount(hits[0].text)
+  if(!v)return note('Missing or ambiguous amount in row '+(amounts.length+2)+' · total unchanged')
+  total+=v.paise;amounts.push(v.paise)
+ }
+ const format=n=>(n/100n).toLocaleString('en-IN')+(n%100n||target.decimals?'.'+String(n%100n).padStart(2,'0'):'')
+ const value=format(total)
+ if(!confirm('Pages '+(first+1)+'–'+(index+1)+' · '+amounts.length+' amounts\n'+amounts.map(format).join(' + ')+
+  '\nReplace '+format(target.paise)+' with '+value+'? Amounts in words will stay unchanged.'))return
+ const digits=target.anu?value.replace(/./g,c=>String.fromCharCode(c.charCodeAt(0)+0xf000)):value
+ change(()=>putRuns(f,[...sliceRuns(f,0,target.start),{...sliceRuns(f,target.start,target.start+1)[0],text:digits},
+  ...sliceRuns(f,target.end,f.text.length)]))
+ note('Total '+value+' · check amounts in words before saving')
+ return true
+}
+// Split only at a complete body-row boundary. Move the last row and
+// footer as one unit and repeat the original header on a fresh page.
+function continueTable(box,rows,updates,clones,horizontal,typing=null){
+ const p=page(),head=rows[0],footer=rows.at(-1)
+ if(p.spreadWith!=null||rows.length<3||horizontal.length!==2||head.length<2)return false
+ const [start,end]=horizontal.slice().sort((a,b)=>a.y-b.y)
+ if(start.y<=head[0].y||start.y>rows[1][0].y||end.y>footer[0].y||end.y<=rows.at(-2)[0].y)return false
+ const all=rows.slice(1,-1).flat().concat(clones)
+ const after=f=>updates.find(([g])=>g===f)?.[1].y??f.y
+ const y=Math.max(...all.map(after)),last=all.filter(f=>Math.abs(after(f)-y)<.15)
+ if(last.length!==head.length||all.some(f=>!last.includes(f)&&after(f)+f.h>y+.1))return false
+ const dest=blank(p.w,p.h,p.margins),top=p.margins?.top??54,dy=top-box.y
+ const offset=rows[1][0].y-y,cut=y-(rows[1][0].y-start.y)
+ const height=updates.find(([f])=>f===box)[1].h+offset
+ if(height<=0||height+top>p.h-(p.margins?.bottom??54))return false
+ const copy=(f,shift=0)=>({...separateCopy(f),...updates.find(([g])=>g===f)?.[1],y:after(f)+dy+shift})
+ dest.frames=[{...copy(box),h:height},copy(start),copy(end,offset),...head.map(f=>copy(f)),
+  ...[...last,...footer].map(f=>copy(f,offset))]
+ const remove=new Set([end,...footer,...last])
+ const edits=[]
+ for(const [f,edit] of updates){
+  if(remove.has(f))continue
+  if(f===box)edits.push([box,{h:cut-box.y}])
+  else if(f.kind==='line'&&f!==start){
+   const [a,b]=lineEnds({...f,...edit}).sort((a,b)=>a.y-b.y)
+   if(a.y>start.y||b.y<after(end)-2)return false
+   edits.push([f,segment(a,{...b,y:cut})])
+   dest.frames.push({...separateCopy(f),...segment({...a,y:a.y+dy},{...b,y:b.y+offset+dy})})
+  }else if(f.kind==='text')edits.push([f,edit])
+  else return false
+ }
+ const commit=()=>{
+  const active=typing&&[...last,...footer].indexOf(typing)
+  for(const [f,edit] of edits)Object.assign(f,edit)
+  p.frames=p.frames.concat(clones).filter(f=>!remove.has(f))
+  doc.pages.splice(index+1,0,dest);picked.clear()
+  if(!typing||active>=0)index++
+  sel=!typing?-1:active>=0?3+head.length+active:p.frames.indexOf(typing)
+ }
+ if(typing)commit();else change(commit)
+ note('Table continued on page '+(index+1)+' · review the copied row and total')
+ return true
+}
+// A continuation has just one header, one body band and a footer. A
+// PageMaker save may renumber objects, so compare geometry and text.
+function joinContinuation(at,removeRow,sourceBox){
+ const p=doc.pages[at],q=doc.pages[at+1]
+ if(!p||!q||p.spreadWith!=null||q.spreadWith!=null||p.w!==q.w||p.h!==q.h||
+    q.master||q.boardArt||/<(?:svg:)?(?:path|rect|polygon|ellipse|polyline|line|image|use)\b/.test(q.art||''))return false
+ const get=(sheet)=>{
+  const matches=sheet.frames.filter(f=>f.kind==='box'&&!f.pasteboard&&!f.angle&&
+   Math.abs(f.x-sourceBox.x)<.2&&Math.abs(f.w-sourceBox.w)<.2)
+  if(matches.length!==1)return
+  const b=matches[0],g=independentGrid(sheet,b)
+  if(!g||g.rows.length<2)return
+  const lines=sheet.frames.filter(f=>f.kind==='line'&&!f.pasteboard&&[...lineEnds(f)].every(a=>
+   a.x>=b.x-2&&a.x<=b.x+b.w+2&&a.y>=b.y-2&&a.y<=b.y+b.h+2))
+  const v=lines.filter(f=>objectBounds(f).w<.1).sort((a,b)=>a.x-b.x)
+  const h=lines.filter(f=>objectBounds(f).h<.1).sort((a,b)=>a.y-b.y)
+  const all=[b,...g.cells,...lines]
+  if(!v.length||v.length+h.length!==lines.length||all.some(f=>f.group||f.locked||f.chain||f.wrap||
+    f.backgroundId!=null||f.tableSource||f.nonprinting||f.layer||f.mask||f.kind==='text'&&f.angle))return
+  return {...g,v,h,all}
+ }
+ const a=get(p),b=get(q)
+ if(!a||!b||a.h.length!==1||b.h.length!==2||b.rows.length!==3||a.v.length!==b.v.length||
+    a.v.some((f,j)=>Math.abs(f.x-b.v[j].x)>1)||q.frames.some(f=>!b.all.includes(f)&&
+      !(f.pasteboard&&p.frames.some(g=>g.pasteboard&&g.kind===f.kind&&g.text===f.text&&g.x===f.x&&g.y===f.y&&g.src===f.src))))return false
+ const head=g=>JSON.stringify(g.rows[0].map(t=>[t.text,t.x,t.w,t.font,t.size]))
+ if(head(a)!==head(b)||!removeRow.length)return false
+ const i=a.rows.findIndex(r=>r.includes(removeRow[0]))
+ const there=b.rows[1].includes(removeRow[0])
+ if(!there&&i<1)return false
+ const boundary=a.box.y+a.box.h
+ const step=there?0:(a.rows[i+1]?.[0].y??boundary+(a.rows[1][0].y-a.h[0].y))-a.rows[i][0].y
+ if(step<0||!there&&step<Math.max(...removeRow.map(f=>f.h))-.2)return false
+ const shift=boundary-step-b.h[there?1:0].y
+ const bottom=b.box.y+b.box.h+shift
+ if(bottom>p.h-marginsOf(p).bottom||p.frames.some(f=>{
+  const r=objectBounds(f)
+  return !a.all.includes(f)&&r.x<a.box.x+a.box.w&&r.x+r.w>a.box.x&&r.y<bottom&&r.y+r.h>a.box.y
+ }))return false
+ const additions=[...b.rows.slice(there?2:1).flat(),b.h[1]].map(f=>({...separateCopy(f),y:f.y+shift}))
+ if(!confirm('Delete this row, move the remaining table onto page '+(at+1)+' and remove continuation page '+(at+2)+'? Review totals and page references afterwards.'))return 'cancel'
+ change(()=>{
+  if(!there)for(const r of a.rows.slice(i+1))for(const f of r)f.y-=step
+  a.box.h=bottom-a.box.y
+  for(const [j,f] of a.v.entries()){
+   const ends=lineEnds(f).sort((x,y)=>x.y-y.y)
+   Object.assign(f,segment(ends[0],{x:ends[0].x,y:objectBounds(b.v[j]).y+objectBounds(b.v[j]).h+shift}))
+  }
+  p.frames=p.frames.filter(f=>!removeRow.includes(f)).concat(additions)
+  doc.pages.splice(at+1,1);index=at;sel=-1;picked.clear()
+ })
+ note('Table consolidated · check totals and page references')
+ return true
+}
+// Infer the grid afresh so it also works after a PageMaker save changes IDs.
+function reflowShortColumn(cell,box,duplicate,typing=null){
+ // A short run of horizontal rules defines slots inside a larger
+ // merged region. Leave the spanning cells and drawing positions intact.
+ const frames=page().frames,xc=cell.x+cell.w/2
+ const rules=frames.filter(f=>f.kind==='line'&&Math.abs(Math.sin((f.angle||0)*Math.PI/180))<.001&&
+  f.y>box.y&&f.y<box.y+box.h&&objectBounds(f).x<xc&&objectBounds(f).x+f.w>xc)
+ const full=rules.filter(f=>f.w>box.w*.9)
+ const top=Math.max(box.y,...full.filter(f=>f.y<cell.y).map(f=>f.y))
+ const bottom=Math.min(box.y+box.h,...full.filter(f=>f.y>cell.y).map(f=>f.y))
+ const short=rules.filter(f=>f.y>top&&f.y<bottom&&f.w<box.w*.85).sort((a,b)=>a.y-b.y)
+ if(short.length<2||short.some(f=>Math.abs(f.w-short[0].w)>.2||Math.abs(objectBounds(f).x-objectBounds(short[0]).x)>.2))return false
+ const slots=short.map(f=>f.y),at=slots.findLastIndex(y=>y<=cell.y+.1)
+ if(at<0||cell.y-slots[at]>3)return false
+ const x=objectBounds(short[0]).x
+ const occupied=frames.filter(f=>f.kind==='text'&&f.x+f.w>x&&f.x<x+short[0].w&&f.y>=slots[at]-.1&&f.y<bottom)
+ const members=slots.map(y=>occupied.filter(f=>Math.abs(f.y-y)<=3))
+ if(members.flat().length!==occupied.length||members.some(m=>m.length>1)||members[at][0]!==cell||
+    occupied.some(f=>f.locked||f.group||f.chain||f.angle||f.tableSource||Math.abs(f.x-cell.x)>.2||Math.abs(f.w-cell.w)>.2))return false
+ const expand=!!typing||duplicate
+ const gap=members.findIndex((m,j)=>j>at&&!m.length)
+ if(expand&&gap<0)return false
+ if(typing){
+  const divider=short[at+1]
+  if(!divider||divider.locked||divider.group||divider.backgroundId!=null||divider.mask||
+     typing.height<=cell.h||cell.y+typing.height>(slots[at+2]??bottom)+.1)return false
+ }
+ const shifts=[]
+ for(let j=at;j<slots.length;j++){
+  if(expand&&j===gap)break
+  const f=members[j][0]
+  if(!f||j===at&&!duplicate)continue
+  const to=j+(expand?1:-1)
+  if(to>=slots.length)return false
+  const y=f.y+slots[to]-slots[j]
+  if(y+f.h>(slots[to+1]??bottom)+2.5)return false
+  shifts.push([f,y])
+ }
+ if(typing){
+  for(const [f,y] of shifts)f.y=y
+  frames.splice(frames.indexOf(short[at+1]),1)
+  cell.h=typing.height
+  sel=frames.indexOf(cell)
+  return true
+ }
+ const copy=duplicate&&separateCopy(cell)
+ change(()=>{
+  for(const [f,y] of shifts)f.y=y
+  if(copy)frames.push(copy)
+  else frames.splice(frames.indexOf(cell),1)
+  picked.clear();sel=-1
+ })
+ note('Reflowed the short column · spanning artwork retained')
+ return true
+}
+function reflowTableRow(duplicate,typing=null){
+ const cell=typing?.cell||current(),frames=page().frames
+ const fail=()=>{if(!typing)note('Choose a body cell with matching rows and enough room in its column');return false}
+ if(!cell||cell.kind!=='text'||cell.tableSource)return fail()
+ const grid=independentGrid(page(),cell)
+ if(!grid)return fail()
+ const {box,cells,rows}=grid
+ if(box.locked||box.group||box.backgroundId!=null)return fail()
  const i=rows.findIndex(r=>r.includes(cell)),row=rows[i]
- if(!row||row.length<2)return fail()
- const matches=r=>r?.length===row.length&&r.every((f,j)=>['x','w','h'].every(k=>Math.abs(f[k]-row[j][k])<.2))
+ if(!row)return fail()
+ if(!typing&&!duplicate&&i>0){
+  const joined=joinContinuation(index,row,box)||joinContinuation(index-1,row,box)
+  if(joined)return joined===true
+ }
+ if(row.length===1)return reflowShortColumn(cell,box,duplicate,typing)||fail()
+ const matches=r=>r&&Math.abs(r[0].x-row[0].x)<.2&&Math.abs(r.at(-1).x+r.at(-1).w-row.at(-1).x-row.at(-1).w)<.2
  const top=row[0].y,steps=[rows[i-1],rows[i+1]].filter(matches).map(r=>Math.abs(top-r[0].y))
- const pitch=Math.min(...steps),delta=duplicate?pitch:-pitch
- if(!Number.isFinite(pitch)||row.some(f=>f.h>pitch+.15)||top+pitch>box.y+box.h+.2||
-    i===0||i===rows.length-1||rows[i+1][0].y<top+pitch-.15)return fail()
+ // A spanning cell may change the number of columns. Its left and
+ // right boundaries must still line up with the complete neighboring band.
+ if(row.some((f,j)=>j&&row[j-1].x+row[j-1].w>f.x+.15))return fail()
+ const pitch=Math.min(...steps),delta=typing?typing.height-cell.h:duplicate?pitch:-pitch
+ if(i===0||i===rows.length-1||!typing&&(!Number.isFinite(pitch)||row.some(f=>f.h>pitch+.15)||
+    top+pitch>box.y+box.h+.2||rows[i+1][0].y<top+pitch-.15))return fail()
  const cut=top+Math.max(...row.map(f=>f.h))-.15,updates=[],clones=[],horizontal=[]
  const move=y=>y>=cut?y+delta:y
+ if(typing){
+  if(delta<=0||rows.length<3||!row.some(f=>f!==cell)||rows[i+1][0].y<cut)return false
+  for(const f of row)updates.push([f,{h:f.h+delta}])
+ }
  let vertical=0
  for(const f of frames){
   const b=objectBounds(f)
@@ -322,9 +542,26 @@ function reflowTableRow(duplicate){
     if(a.y>top+.15&&a.y<cut)return fail()
     horizontal.push(f)
    }else return fail()
+  }else if(['box','circle','polygon','image'].includes(f.kind)&&b.x>=box.x&&b.x+b.w<=box.x+box.w&&
+    b.y>=box.y&&b.y+b.h<=box.y+box.h&&b.x+b.w<row[0].x){
+   if(b.y>=cut)updates.push([f,{y:f.y+delta}])
+   else if(!duplicate&&b.y+b.h>top&&b.y+b.h>box.y+box.h+delta)return fail()
   }else return fail()
  }
  if(!vertical)return fail()
+ if(typing){
+  for(const f of horizontal)if(f.y>=cut)updates.push([f,{y:f.y+delta}])
+  const bottom=box.y+box.h
+  if(bottom+delta>page().h-marginsOf(page()).bottom||frames.some(f=>{
+   const r=objectBounds(f)
+   return r.y>bottom+.2&&r.y<bottom+delta&&r.x<box.x+box.w&&r.x+r.w>box.x
+  })){
+   if(rows.length<4||rows.at(-2)[0].y+(i<rows.length-2?delta:0)>bottom)return false
+   return continueTable(box,rows,updates,[],horizontal,cell)
+  }
+  for(const [f,edit] of updates)Object.assign(f,edit)
+  return true
+ }
  // If every body row has a rule, remove or duplicate its lower rule too.
  // A shared header or total rule simply follows the cells beneath it.
  const upper=horizontal.filter(f=>f.y<=top&&f.y>top-pitch/2)
@@ -340,11 +577,15 @@ function reflowTableRow(duplicate){
  }
  if(duplicate){
   const bottom=box.y+box.h
-  if(bottom+pitch>page().h||frames.some(f=>{
+  for(const f of row)clones.push({...separateCopy(f),y:f.y+pitch})
+  if(bottom+pitch>page().h-marginsOf(page()).bottom||frames.some(f=>{
    const b=objectBounds(f)
    return b.y>bottom+1&&b.y<bottom+pitch&&b.x<box.x+box.w&&b.x+b.w>box.x
-  }))return note('Make space below the table before adding a row')
-  for(const f of row)clones.push({...separateCopy(f),y:f.y+pitch})
+  })){
+   if(continueTable(box,rows,updates,clones,horizontal))return true
+   note('Cannot split this grid safely · make space below the table')
+   return false
+  }
  }
  change(()=>{
   for(const [f,edit] of updates)Object.assign(f,edit)
@@ -525,7 +766,7 @@ function configureMenus(m){
  ['Hyphenation',()=>modify({hyphenate:!current()?.hyphenate},true)],branch('Alignment',align),
  branch('Style',()=>[...Array.from(presets.children,b=>[b.textContent,()=>b.click()]),...(doc.namedStyles||[]).map(({name,style})=>[name,()=>{for(const [key,value] of Object.entries(style))if(value!==undefined)formatText(key,value)}])]),['Define Styles…',customStyle]]
  m.Element=[branch('Table',[['Convert to Independent Frames (New Copy)…',separateTableCopy],
- ['Select Aligned Row',()=>selectCellBand('y')],['Select Aligned Column',()=>selectCellBand('x')],
+ ['Select Aligned Row',()=>selectCellBand('y')],['Select Aligned Column',()=>selectCellBand('x')],['Calculate Column Total…',calculateTableTotal],
  ['Delete Row and Reflow',()=>reflowTableRow(false)],['Duplicate Row and Reflow',()=>reflowTableRow(true)]]),branch('Fill',[['None',()=>modify({fill:'transparent'})],['Paper',()=>modify({fill:'#ffffff'})],['Solid',()=>modify({fill:'#000000'})],old.Element[4]]),
  branch('Stroke',[...[0,.25,.5,1,2,4,6,8,12].map(w=>[w?w+' pt':'None',()=>modify({strokeWidth:w})]),old.Element[3]]),
  ['Fill and Stroke…',()=>paintDialog('fill')],branch('Frame',[old.Element[5],old.Element[6],['Frame Options…',frameOptions]]),

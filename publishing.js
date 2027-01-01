@@ -411,7 +411,8 @@ async function encodePublication(doc,sourcePMD,strict){
      continue
     }
     if(!actual||actual.kind!==f.kind||actual.stroke!==f.stroke||actual.strokeType!==f.strokeType||
-       f.kind==='polygon'&&(!!actual.openPath!==!!f.openPath||actual.vertices?.length!==polygonPoints(f).length||
+       actual.shape!==f.shape||!!actual.diagonalHatch!==!!f.diagonalHatch||
+       (f.shape||f.kind)==='polygon'&&(!!actual.openPath!==!!f.openPath||actual.vertices?.length!==polygonPoints(f).length||
         polygonPoints(f).some((pt,j)=>pt.some((v,k)=>Math.abs(v-actual.vertices[j][k])*(k?f.h:f.w)/100>.11)))||
        !layout.pages[i].tablePaint&&actual.fill!==f.fill||
        ['x','y','w','h','angle','strokeWidth'].some(k=>Math.abs((actual[k]||0)-(f[k]||0))>.11)||

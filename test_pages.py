@@ -12,11 +12,44 @@ with sync_playwright() as pw:
     ev=tab.evaluate
     ev("async()=>await resources")
     assert ev("""async()=>{
+      for(const [s,n] of [['Rs. 1,23,45,678.90/-',1234567890n],['1,000.01',100001n],['0.05',5n],['12.5',1250n]]){
+        const anu=s.replace(/[!-~]/g,c=>String.fromCharCode(c.charCodeAt(0)+0xf000))
+        if(tableAmount(s).paise!==n||tableAmount(anu).paise!==n)throw Error('Incorrect amount')
+      }
+      for(const s of ['-70','25%','1/2','100 300','12,00','1.222','(100)'])
+        if(tableAmount(s))throw Error('Ambiguous amount accepted')
+      newTab({name:'Merged rows',pages:[blank()]})
+      const text=(x,y,w,s)=>({...frame('text',x,y,w,20,s,11,'#000000'),font:'Arial'})
+      const vertical=(x,y,h)=>({...outlineShape('line',x,y,h,1),angle:90})
+      const cells=y=>[text(64,y,92,'Left'),text(164,y,92,'Centre'),text(264,y,92,'12.50')]
+      page().frames=[outlineShape('box',60,80,300,160),vertical(260,80,160),
+        vertical(160,80,62),vertical(160,172,68),...cells(90),...cells(120),
+        text(64,150,192,'Merged'),text(264,150,92,'10.25'),...cells(180),...cells(210)]
+      const reload=async()=>openPublication(new File([await checkedPMD(true)],'Merged.pmd'))
+      await reload()
+      for(const duplicate of [true,false,true]){
+        setTool('pointer');pickFrame(page().frames.findIndex(f=>f.text==='Merged'),false)
+        if(reflowTableRow(duplicate)!==true)throw Error('Merged row reflow refused')
+        await reload()
+        if(page().frames.filter(f=>f.text==='Merged').length!==(duplicate?2:1)||
+           Math.abs(page().frames.find(f=>f.kind==='box').h-(duplicate?190:160))>.1)
+          throw Error('Merged cells changed after saving')
+      }
+      return true
+    }""")
+    print('Exact amounts and mixed-width merged rows passed')
+    assert ev("""async()=>{
       newTab({name:'Foreign vectors',pages:[blank()]})
-      page().frames=[outlineShape('box',54,70,80,55),outlineShape('circle',150,100,75,70),outlineShape('line',120,225,100,1),
+      page().frames=[{...outlineShape('box',55,420,88,60),strokeType:'double'},
+        {...outlineShape('box',190,420,88,60),fill:'#112233',diagonalHatch:true},
+        ...['box','circle','polygon'].map((shape,i)=>({...outlineShape(shape,50+i*130,530,90,70),kind:'image',shape})),
+        outlineShape('box',54,70,80,55),outlineShape('circle',150,100,75,70),outlineShape('line',120,225,100,1),
         outlineShape('polygon',50,300,100,80),{...outlineShape('polygon',200,300,100,80),openPath:true,vertices:[[0,0],[50,100],[100,30]]}]
-      const bytes=PM.appendFrames(await checkedPMD(true),doc,[],({rows,lists,pages})=>{
+      const bytes=PM.appendFrames(await checkedPMD(true),doc,[],({rows,lists,pages,colors,put})=>{
         const sid=new DataView(pages[0].buffer).getUint16(2,true),objects=rows(sid,25,258)
+        const swatch=colors[objects[1][4]]
+        swatch.fill(0,0,32);swatch.set(new TextEncoder().encode('Office ink'))
+        put(8,21,colors.length,Uint8Array.from(colors.flatMap(c=>Array.from(c))))
         // Sentinel in reserved padding forces the conservative native-record path.
         for(const s of objects)s[200]=77
         lists.set(sid,objects)
@@ -24,20 +57,25 @@ with sync_playwright() as pw:
       const load=b=>openPublication(new File([b],'Artwork.pmd'))
       await load(bytes)
       for(let i=0;i<2;i++){
-        if(page().frames.filter(f=>f.backgroundId!=null).length!==5)throw Error('Artwork count '+page().frames.length+' '+page().art?.slice(0,300))
-        for(const f of page().frames){f.x+=2;if(f.kind==="polygon")f.angle=(f.angle||0)+7}
+        if(page().frames.filter(f=>f.backgroundId!=null).length!==10)throw Error('Artwork count '+page().frames.length+' '+page().art?.slice(0,300))
+        for(const f of page().frames){f.x+=2;if(f.kind==="polygon"||f.kind==="image")f.angle=(f.angle||0)+7}
         await load(await checkedPMD(true))
       }
       page().frames=page().frames.filter(f=>f.kind!=='circle')
       const last=await checkedPMD(true)
       await load(last)
-      PM.appendFrames(last,doc,[],({rows,pages})=>{
+      PM.appendFrames(last,doc,[],({rows,pages,colors})=>{
         const sid=new DataView(pages[0].buffer).getUint16(2,true)
+        const color=colors[rows(sid,25,258)[1][4]]
+        if(new TextDecoder().decode(color.slice(0,10))!=='Office ink')throw Error('Swatch renamed')
         if(rows(sid,25,258).some(s=>s[200]!==77))throw Error('Lost native padding')
       })
+      const frames=page().frames.filter(f=>f.kind==='image')
+      if(frames.length!==3||frames.some(f=>f.angle!==14)||!page().frames.some(f=>f.diagonalHatch)||
+         !page().frames.some(f=>f.strokeType==='double'))throw Error('Frame or fill lost')
       const paths=page().frames.filter(f=>f.kind==='polygon')
       if(paths.length!==2||paths.some(f=>f.angle!==14)||paths.find(f=>f.openPath)?.vertices.length!==3)throw Error('Path mismatch')
-      return page().frames.length===4&&page().frames.some(f=>f.kind==='box'&&Math.abs(f.x-58)<.1)
+      return page().frames.length===9&&page().frames.some(f=>f.kind==='box'&&Math.abs(f.x-58)<.1)
     }""")
     print('Foreign vector edits, deletion and preserved native padding passed')
     assert ev("""async()=>{

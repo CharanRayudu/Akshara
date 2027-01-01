@@ -261,10 +261,22 @@ function growStory(body,f){
  if(f.chain||f.cell||f.locked||f.pasteboard||!body.isConnected)return
  const height=body.style.height
  body.style.height='auto'
+ // An imported pre-wrapped story ending in a newline has no glyph on
+ // its last line yet. Measure the caret line without altering the story.
+ const probe=f.text.endsWith('\n')&&!body.querySelector('.storyParagraph')&&document.createTextNode('\u200b')
+ if(probe)body.append(probe)
  const needed=body.scrollHeight
+ if(probe)probe.remove()
  body.style.height=height
  body.scrollTop=0
  if(needed<=Math.ceil(f.h))return
+ if(!f.angle&&page().frames.includes(f)&&reflowTableRow(false,{cell:f,height:needed})){
+  const combo=body.combo,pending=body.pending
+  render()
+  const next=$('sheet').querySelector('.selected .body')
+  if(next){next.combo=combo;next.pending=pending;return next}
+  return
+ }
  // Rotation is around the center. Keep the original top edge in place.
  const angle=(f.angle||0)*Math.PI/180,delta=(needed-f.h)/2
  f.x-=Math.sin(angle)*delta
@@ -292,7 +304,8 @@ function showEdit(s,start,end,style){
   end=Math.min(end,s.f.text.length);start=Math.min(start,end)
  }
  paintStory(s.body,s.f)
- growStory(s.body,s.f)
+ const refreshed=growStory(s.body,s.f)
+ if(refreshed)s={...s,body:refreshed,f:current()}
  selectRange(s.body,start,end)
  selectionState={...s,start,end,style}
  syncControls(selectionState)

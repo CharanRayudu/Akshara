@@ -289,17 +289,41 @@ Select a converted text cell and choose **Select Aligned Row** or
 frames before moving, duplicating or deleting them. Selection matches
 position and size, so unrelated aligned text may also match.
 
-For a regular body row, click a cell and choose **Delete Row and Reflow**
+For a body row, click a cell and choose **Delete Row and Reflow**
 or **Duplicate Row and Reflow**. These commands infer spacing from matching
 neighbors, shift the rows below and adjust the enclosing border and rules.
-Duplication copies values. Edit them and check any totals manually.
-Keep enough clear space beneath the table. The commands do not move
-surrounding paragraphs or flow a table onto another page. For irregular
-grids, use individual frame edits. Ordinary Delete leaves a gap.
+Merged rows can have different column counts when their outer edges
+align. In a short ruled column next to a spanning picture, text shifts
+through the existing slots. Duplication there requires a free slot.
+Ordinary Delete leaves a gap.
+
+Typing beyond the height of a supported body cell expands the row and
+moves the rules and cells below it. A short column can use a free slot
+below the cell if the two slots can hold the new text. Check for overlaps
+in irregular layouts where Akshara can only expand the text frame.
+
+When there is insufficient room below a supported single-sided table
+with a header rule and a total rule, typing or duplication inserts a continuation
+page. It repeats the header and moves the last body row and footer.
+Surrounding paragraphs stay put. Review any subsequent page references.
+**Delete Row and Reflow** can offer to bring a matching single-row
+continuation back onto the previous page when it fits. Check the page
+numbers before confirming. Unrelated objects can prevent consolidation.
+Long chains of continuations may require manual edits.
+
+Duplication copies values. Edit them first. Select the numeric total in
+the last row and choose **Element → Table → Calculate Column Total**.
+Check the matching pages and amounts before confirming. The command
+adds non-negative amounts with up to two decimal places, retains currency
+labels and writes an editable figure. Run it again if the values change.
+Amounts in words require a separate edit. For unsupported layouts, use
+individual frame edits.
 Unconverted table rules remain protected.
 
 Akshara can also edit or delete additional background lines, rectangles,
-ellipses, closed polygons and open paths when the native records match.
+ellipses, closed polygons, open paths, double borders, hatched rectangles
+and empty picture frames when the native records match. Supported RGB
+swatches can have custom names. Moving artwork retains the original ink.
 Unmatched artwork stays in the source PMD and may remain unselectable.
 Other artwork stays in the background. Supported empty picture frames
 retain their frame markers. An outlined text frame may reopen as separate text and border.
