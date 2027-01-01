@@ -21,6 +21,14 @@ pub fn response(status: u16, mime: &str, content: Vec<u8>) -> Reply {
         .body(content).unwrap()
 }
 
+// Local lookup key only. Do not expose the filesystem path to the editor.
+fn publication_key(path: &std::path::Path) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut key = std::collections::hash_map::DefaultHasher::new();
+    path.to_string_lossy().to_lowercase().hash(&mut key);
+    format!("{:016x}", key.finish())
+}
+
 fn open_publication(app: &Desktop, path: &std::path::Path) -> Result<Reply> {
     let path = fs::canonicalize(path)?;
     let ext = path.extension().and_then(|s|s.to_str()).unwrap_or("").to_ascii_lowercase();
@@ -32,6 +40,7 @@ fn open_publication(app: &Desktop, path: &std::path::Path) -> Result<Reply> {
     let mut reply=response(200,"application/octet-stream",fs::read(&path)?);
     reply.headers_mut().insert("X-Publication",name.parse()?);
     if ext=="pmd" {
+        reply.headers_mut().insert("X-Table-Key",publication_key(&path).parse()?);
         let mut paths=app.destinations.lock().map_err(|_|anyhow::anyhow!("Open unavailable"))?;
         reply.headers_mut().insert("X-Destination",paths.len().to_string().parse()?);
         paths.push((path,info.modified()?));
@@ -99,7 +108,8 @@ fn save(app: &Desktop, bytes: &[u8], token: Option<usize>, new_copy: bool) -> Re
         let (path, saved) = destinations.get_mut(i).context("Use Save As to select a file")?;
         ensure!(fs::metadata(&*path).and_then(|m| m.modified()).ok() == Some(*saved),
             "The file changed outside this tab. Use Save As to avoid overwriting changes.");
-        let reply = write_publication(path.clone(), bytes, "pmd")?;
+        let mut reply = write_publication(path.clone(), bytes, "pmd")?;
+        reply.headers_mut().insert("X-Table-Key",publication_key(path).parse()?);
         *saved = fs::metadata(&*path)?.modified()?;
         return Ok(reply);
     }
@@ -131,6 +141,7 @@ fn save(app: &Desktop, bytes: &[u8], token: Option<usize>, new_copy: bool) -> Re
         write_publication(path.clone(), bytes, extension)?
     };
     result.headers_mut().insert("X-Destination", destinations.len().to_string().parse()?);
+    result.headers_mut().insert("X-Table-Key",publication_key(&fs::canonicalize(&path)?).parse()?);
     let modified = fs::metadata(&path)?.modified()?;
     destinations.push((path,modified));
     Ok(result)

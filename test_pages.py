@@ -35,6 +35,18 @@ with sync_playwright() as pw:
            Math.abs(page().frames.find(f=>f.kind==='box').h-(duplicate?190:160))>.1)
           throw Error('Merged cells changed after saving')
       }
+      newTab({name:'Split rules',pages:[blank()]})
+      const pair=y=>[outlineShape('line',60,y,98,1),outlineShape('line',162,y,198,1)]
+      page().frames=[outlineShape('box',60,80,300,160),vertical(260,80,160),
+        ...cells(90),...cells(120),...cells(150),...cells(180),...cells(210),
+        ...pair(145),...pair(175)]
+      for(const duplicate of [true,false]){
+        setTool('pointer');pickFrame(page().frames.findIndex(f=>f.text==='Centre'&&Math.abs(f.y-150)<.1),false)
+        if(!reflowTableRow(duplicate))throw Error('Split rules refused')
+        await reload()
+        const rules=page().frames.filter(f=>f.kind==='line'&&!f.angle)
+        if(rules.length!==(duplicate?6:4))throw Error('Lost split rules '+rules.length)
+      }
       newTab({name:'Vertical span',pages:[blank()]})
       page().frames=[outlineShape('box',60,80,300,160),vertical(260,80,160),vertical(160,80,160),
         ...cells(90),{...text(64,120,92,'Span'),h:80},...cells(120).slice(1),
@@ -46,10 +58,17 @@ with sync_playwright() as pw:
         const spans=page().frames.filter(f=>f.text==='Span')
         if(spans.length!==1||Math.abs(spans[0].h-(duplicate?110:80))>.1)throw Error('Vertical span lost')
       }
+      for(const duplicate of [true,false]){
+        setTool('pointer');pickFrame(page().frames.findIndex(f=>f.text==='Centre'&&Math.abs(f.y-120)<.1),false)
+        if(!reflowTableRow(duplicate))throw Error('First spanning band refused')
+        await reload()
+        const spans=page().frames.filter(f=>f.text==='Span')
+        if(spans.length!==1||Math.abs(spans[0].h-(duplicate?110:80))>.1)throw Error('First vertical span lost')
+      }
       return true
     }""")
     print('Exact amounts and mixed-width merged rows passed')
-    assert ev("""()=>{
+    assert ev("""async()=>{
       const t=(x,y,text)=>({...frame('text',x,y,90,24,text,11,'#000000'),font:'Arial'})
       const pages=Array.from({length:12},(_,i)=>{
         const p=blank()
@@ -63,16 +82,28 @@ with sync_playwright() as pw:
       try{
         window.confirm=()=>true
         if(!calculateTableTotal())throw Error('Could not link pages')
+        page().frames.push(t(60,270,''))
+        Object.assign(page().frames.at(-1),{w:455,h:100})
+        render();pickFrame(7,false);linkAmountWords()
+        if(!current().wordsFor||current().text!==moneyGlyphs(120000n))throw Error('Could not link wording')
+        if(teluguMoney(496400001n)!=='అక్షరాలా నలభై తొమ్మిది లక్షల అరవై నాలుగు వేల రూపాయలు ఒక పైసా మాత్రమే')
+          throw Error('Incorrect Telugu money')
+        const bytes=await checkedPMD(true),key=crypto.randomUUID()
+        if(await saveTableLinks(doc,key,bytes))throw Error('Storage failed')
+        await openPublication(new File([bytes],'Amounts.pmd'),null,true,key)
+        if(!doc.pages[11].frames.some(f=>f.wordsFor))throw Error('Wording link missing '+$('status').textContent)
+        localStorage.removeItem('akshara.totals.1.'+key)
       }finally{window.confirm=confirmBefore}
-      const sum=()=>tableAmount(doc.pages[11].frames[6].text).paise
+      const sum=()=>tableAmount(doc.pages[11].frames.find(f=>f.sumColumn).text).paise
       if(sum()!==120000n)throw Error('Initial total')
-      go(4);setTool('text');select(4)
+      go(4);setTool('text');select(page().frames.findIndex(f=>f.text==='100.00'))
       for(const value of ['183.75','12.345','90.01']){
         const body=$('sheet').querySelector('.selected .body')
         selectRange(body,0,current().text.length)
         insert(capture(body),value)
         if(value==='12.345'?!refreshTotals(null,true):refreshTotals(null,true))throw Error('Invalid amount warning')
         if(sum()!==(value==='90.01'?119001n:128375n))throw Error('Typing recalculation '+sum())
+        if(doc.pages[11].frames.find(f=>f.wordsFor).text!==moneyGlyphs(sum()))throw Error('Stale words')
       }
       return true
     }""")
@@ -100,6 +131,19 @@ with sync_playwright() as pw:
         lists.set(sid,objects)
       })
       const load=b=>openPublication(new File([b],'Artwork.pmd'))
+      const mixed=PM.appendFrames(bytes.slice(),doc,[],({rows,lists,pages})=>{
+        const sid=new DataView(pages[0].buffer,pages[0].byteOffset).getUint16(2,true),objects=rows(sid,25,258)
+        objects[1][38]=1
+        lists.set(sid,objects)
+      })
+      await load(mixed)
+      for(let j=0;j<2;j++){
+        const line=page().frames.find(f=>f.backgroundId!=null&&f.kind==='line')
+        if(!line||!page().remainingArt?.includes('polygon')||page().remainingArt.includes('<line ')||
+           Math.abs(line.x-120-j*2)>.1)throw Error('Mixed rule recovery '+j+' '+page().frames.length)
+        line.x+=2
+        await load(await checkedPMD(true))
+      }
       await load(bytes)
       for(let i=0;i<2;i++){
         if(page().frames.filter(f=>f.backgroundId!=null).length!==10)throw Error('Artwork count '+page().frames.length+' '+page().art?.slice(0,300))

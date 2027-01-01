@@ -1298,6 +1298,32 @@ const PM = (()=>{
       const shapes=records.filter(s=>![1,14].includes(s[0]))
       const nodes=xml.querySelectorAll('rect,line,polygon,ellipse,path,image,polyline')
       const loose=board||!p.tableBounds
+      // A foreign fill or an unrecognized graphic must not hide every
+      // standalone rule. Only detach lines with one exact SVG counterpart.
+      const recoverRules=()=>{
+       if(!loose||board||facing||records.some(s=>s[0]===14)||xml.querySelector('clipPath,mask,defs,[transform]'))return
+       const candidates=Array.from(xml.querySelectorAll('line'))
+       const pairs=[]
+       for(const s of shapes){
+        if(s[0]!==3||l(s,28)!==free||l(s,226)||![0,1].includes(s[14])||l(s,254)===free)continue
+        const strokeType=Object.keys(pens).find(k=>pens[k]===s[32])
+        if(!['solid','dash','dot'].includes(strokeType))continue
+        const coords=[40,42,44,46].map((k,j)=>point(s,k)+(j%2?p.h:p.w)/2)
+        const matches=candidates.filter(n=>['x1','y1','x2','y2'].every((k,j)=>
+         n.hasAttribute(k)&&Math.abs(Number(n.getAttribute(k))-coords[j])<.03))
+        if(matches.length!==1)continue
+        const [x,y,X,Y]=coords,stroke=paint(s[4]),strokeWidth=u(s,35)/5
+        if(Math.abs(parseFloat(matches[0].style.strokeWidth)-strokeWidth)>.01)continue
+        const f={...outlineShape('line',x,y,1,1),...segment({x,y},{x:X,y:Y}),h:1,
+         stroke,color:stroke,strokeType,strokeWidth,backgroundId:l(s,254),behindText:true}
+        pairs.push([matches[0],f])
+       }
+       if(!pairs.length||new Set(pairs.map(([n])=>n)).size!==pairs.length||
+          new Set(pairs.map(([,f])=>f.backgroundId)).size!==pairs.length)return
+       for(const [n] of pairs)n.remove()
+       p.remainingArt=new XMLSerializer().serializeToString(xml)
+       found.push({p,frames:pairs.map(([,f])=>f)})
+      }
       if(loose){
        // Foreign padding may prevent a byte-identical reconstruction.
        // Keep the native records, including their opaque fields, in place.
@@ -1306,7 +1332,7 @@ const PM = (()=>{
           xml.querySelector('image,clipPath,mask')||
           xml.querySelectorAll('path,ellipse').length!==shapes.filter(s=>s[0]===5).length||
           shapes.some(s=>![3,4,5,12].includes(s[0])||l(s,226)||
-           ![0,1].includes(s[14])||s[0]!==4&&[1,2,3].includes(s[32])))continue
+           ![0,1].includes(s[14])||s[0]!==4&&[1,2,3].includes(s[32]))){recoverRules();continue}
        if(shapes.filter(s=>s[0]===3).length!==xml.querySelectorAll('line').length)continue
       }else{
        if(!shapes.length||shapes[0][0]!==4||![1,2,3].includes(shapes[0][32])||
@@ -1314,7 +1340,8 @@ const PM = (()=>{
           xml.querySelectorAll('line').length!==shapes.length-1||
           !p.tableBounds.every((v,k)=>Math.abs(point(shapes[0],6+2*k)+(k%2?p.h:p.w)/2-v)<.11))continue
       }
-      const frames=shapes.map(s=>{
+      let frames
+      try{frames=shapes.map(s=>{
        const line=s[0]===3,id=l(s,254),key=l(s,28)
        const x=point(s,6)+space.w/2,y=point(s,8)+p.h/2
        const w=point(s,10)-point(s,6),h=point(s,12)-point(s,8)
@@ -1342,7 +1369,7 @@ const PM = (()=>{
         if(s[0]===12){
          const pts=rows(u(s,46),17,4),open=s[56]===1&&s[218]!==9
          if(pts.length===u(s,64))pts.push(open?pts.at(-1):pts[0])
-         check(f.w>0&&f.h>0&&[1,3].includes(s[56])&&pts.length===u(s,64)+1&&pts.length>=4&&pts.length<=201)
+         check(f.w>0&&f.h>0&&[1,3].includes(s[56])&&pts.length===u(s,64)+1&&pts.length>=(open?3:4)&&pts.length<=2049)
          check(pts.at(-1).every((v,k)=>v===pts[open?pts.length-2:0][k]))
          const ox=f.angle?-f.w/2:f.x-space.w/2,oy=f.angle?-f.h/2:f.y-p.h/2
          f.vertices=pts.slice(0,-1).map(pt=>[(point(pt,0)-ox)*100/f.w,(point(pt,2)-oy)*100/f.h])
@@ -1354,7 +1381,7 @@ const PM = (()=>{
        }
        f.color=f.fill==='transparent'?f.stroke:f.fill
        return f
-      })
+      })}catch{recoverRules();continue}
       if(new Set(frames.map(f=>f.backgroundId)).size===frames.length)found.push({p,frames})
      }catch{ /* Leave unrecognized artwork in its original SVG. */ }
     }
@@ -1455,7 +1482,7 @@ const PM = (()=>{
      if(kind==='polygon'){
       const points=polygonPoints(f)
       const implicit=rows(u(s,46),17,4).length===u(s,64)
-      check(points.length>=3&&points.length<=200&&!!f.openPath===(s[56]===1&&s[218]!==9),'Unsupported path change')
+      check(points.length>=(f.openPath?2:3)&&points.length<=2048&&!!f.openPath===(s[56]===1&&s[218]!==9),'Unsupported path change')
       const path=implicit?points:[...points,f.openPath?points.at(-1):points[0]],data=new Uint8Array(path.length*4)
       const ox=f.angle?-f.w/2:f.x-p.w/2,oy=f.angle?-f.h/2:f.y-p.h/2
       path.forEach(([x,y],j)=>{

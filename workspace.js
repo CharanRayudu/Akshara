@@ -313,13 +313,111 @@ function writeTableAmount(f,target,value){
  putRuns(f,[...sliceRuns(f,0,target.start),{...sliceRuns(f,target.start,target.start+1)[0],text:digits},
   ...sliceRuns(f,target.end,f.text.length)])
 }
-// The binding exists only in the editing session. A PMD contains ordinary
-// text, so importing one must never activate a calculation by inference.
+// Store only local geometry, digests and the links the user confirmed.
+// PageMaker receives editable figures and words, never a private formula.
+async function tableDigest(value){
+ const data=typeof value==='string'?new TextEncoder().encode(value):value
+ return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),x=>x.toString(16).padStart(2,'0')).join('')
+}
+async function saveTableLinks(publication,key,bytes){
+ if(!key)return
+ const name='akshara.totals.1.'+key
+ try{
+  const all=publication.pages.flatMap((p,i)=>p.frames.map(f=>({i,f})))
+  const loc=({i,f})=>[i,f.x,f.y,f.w]
+  const links=[]
+  for(const item of all.filter(t=>t.f.sumColumn)){
+   const boxes=all.filter(t=>t.f.sumTable===item.f.sumColumn)
+   if(!boxes.length||!boxes[0].f.sumStart)continue
+   const g=independentGrid(publication.pages[item.i],item.f)
+   if(!g?.rows.length)continue
+   const words=all.filter(t=>item.f.wordsId&&t.f.wordsFor===item.f.wordsId)
+   links.push({total:loc(item),boxes:boxes.map(loc),header:await tableDigest(tableHeader(g)),
+    words:await Promise.all(words.map(async w=>[loc(w),await tableDigest(w.f.text)]))})
+  }
+  localStorage.removeItem(name)
+  if(links.length)localStorage.setItem(name,JSON.stringify({digest:await tableDigest(bytes),links}))
+ }catch{return 'Automatic links could not be stored locally'}
+}
+async function restoreTableLinks(publication,key,file){
+ try{
+  const saved=JSON.parse(localStorage.getItem('akshara.totals.1.'+key))
+  if(!saved?.links?.length)return
+  const changed=saved.digest!==await tableDigest(await file.arrayBuffer())
+  const find=([i,x,y,w],kind)=>{
+   const hits=publication.pages[i]?.frames.filter(f=>f.kind===kind&&!f.locked&&!f.group&&!f.angle&&!f.chain&&
+    Math.abs(f.x-x)<.2&&Math.abs(f.y-y)<.2&&Math.abs(f.w-w)<.2)
+   return hits?.length===1?hits[0]:null
+  }
+  const plans=[]
+  for(const link of saved.links){
+   const total=find(link.total,'text'),boxes=link.boxes.map(b=>find(b,'box')),words=[]
+   if(!total||!tableAmount(total.text)||boxes.includes(null))continue
+   const grids=boxes.map((b,j)=>independentGrid(publication.pages[link.boxes[j][0]],b))
+   if(grids.some(g=>!g?.rows.length)||!grids.at(-1).rows.at(-1).includes(total)||
+      await tableDigest(tableHeader(grids[0]))!==link.header||grids.some(g=>tableHeader(g)!==tableHeader(grids[0])))continue
+   for(const [loc,hash] of link.words){
+    const f=find(loc,'text')
+    if(f&&await tableDigest(f.text)===hash)words.push(f)
+   }
+   if(words.length===link.words.length)plans.push({total,boxes,words})
+  }
+  if(plans.length!==saved.links.length)return 'Table or wording changed · relink totals from Element → Table'
+  if(changed&&!confirm('This PMD changed outside Akshara. Restore '+plans.length+' matching automatic total(s) and their wording links?'))return
+  for(const {total,boxes,words} of plans){
+   const id=boxes[0].sumTable||crypto.randomUUID()
+   boxes.forEach((box,j)=>{box.sumTable=id;box.sumStart=j===0})
+   total.sumColumn=id
+   if(words.length){
+    total.wordsId=crypto.randomUUID()
+    for(const f of words)f.wordsFor=total.wordsId
+   }
+  }
+  return true
+ }catch{return 'Automatic links unavailable · relink totals from Element → Table'}
+}
+function teluguMoney(paise){
+ if(paise<0n||paise>=100000000000n)return
+ const n=Number(paise/100n),p=Number(paise%100n)
+ const rupees=n===1?'ఒక రూపాయి':rupeeWords(n)+' రూపాయలు'
+ const coins=p===1?'ఒక పైసా':smallNumber(p)+' పైసలు'
+ return 'అక్షరాలా '+rupees+(p?' '+coins:'')+' మాత్రమే'
+}
+function moneyGlyphs(paise){
+ const words=teluguMoney(paise)
+ if(!words)return
+ try{return words.split(' ').map(word=>PM.anuTelugu(word)).join(' ')}catch{return}
+}
+function linkAmountWords(){
+ const target=current()
+ if(!target||target.kind!=='text'||target.locked||target.angle||target.group||target.chain||target.tableSource||
+    target.sumColumn||independentGrid(page(),target))return note('Select a separate unlocked text frame outside the table')
+ const totals=doc.pages.flatMap((p,i)=>p.frames.filter(f=>f.sumColumn&&tableAmount(f.text)).map(f=>({f,i})))
+ if(!totals.length)return note('First choose Calculate Column Total')
+ const choice=totals.length===1?1:Number(prompt(totals.map(({f,i},j)=>(j+1)+'. Page '+(i+1)+' · '+formatAmount(tableAmount(f.text).paise,tableAmount(f.text))).join('\n')+'\nEnter the number of the total'))
+ const f=totals[choice-1]?.f
+ if(!f)return
+ const amount=tableAmount(f.text).paise,text=moneyGlyphs(amount)
+ if(!text)return note('Cannot encode this amount in Anu Telugu')
+ const font=anu.fonts.has(target.font)?target.font:'AnupamaThin'
+ if(!confirm('Replace the entire selected frame with linked wording in '+font+'?\n'+teluguMoney(amount)))return
+ change(()=>{
+  f.wordsId??=crypto.randomUUID()
+  target.wordsFor=f.wordsId
+  putRuns(target,[{...styleOf(target),font,text}])
+ })
+ note('Telugu amount linked · check frame size before printing')
+}
 function refreshTotals(edited,checkOnly=false){
  let warning=''
+ if(edited?.wordsFor)delete edited.wordsFor
+ const linked=doc.pages.flatMap(p=>p.frames.filter(t=>t.wordsFor))
  for(const [i,p] of doc.pages.entries())for(const f of p.frames){
   if(!f.sumColumn)continue
-  if(f===edited){delete f.sumColumn;continue}
+  if(f===edited){
+   for(const t of linked)if(t.wordsFor===f.wordsId)delete t.wordsFor
+   delete f.sumColumn;delete f.wordsId;continue
+  }
   const tables=[]
   for(let j=i;j>=0;j--){
    const sheet=doc.pages[j],boxes=sheet.frames.filter(t=>t.sumTable===f.sumColumn)
@@ -342,12 +440,19 @@ function refreshTotals(edited,checkOnly=false){
    continue
   }
   const sum=values.reduce((x,y)=>x+y,0n)
-  if(sum===target.paise)continue
+  const words=linked.filter(t=>t.wordsFor===f.wordsId)
+  const text=words.length&&moneyGlyphs(sum)
+  if(words.length&&(!text||words.some(t=>t.locked||t.chain||t.group))){
+   warning='Check linked Telugu wording · total unchanged'
+   continue
+  }
+  if(sum===target.paise&&words.every(t=>t.text===text))continue
   if(checkOnly)return 'A linked column total is out of date'
-  writeTableAmount(f,target,formatAmount(sum,target))
-  if(edited&&p===page()){
-   const body=$('sheet').querySelector('[data-i="'+p.frames.indexOf(f)+'"] .body')
-   if(body)paintStory(body,f)
+  if(sum!==target.paise)writeTableAmount(f,target,formatAmount(sum,target))
+  for(const t of words)putRuns(t,[{...styleOf(t),text}])
+  if(edited)for(const t of [f,...words]){
+   const body=$('sheet').querySelector('[data-i="'+page().frames.indexOf(t)+'"] .body')
+   if(body)paintStory(body,t)
   }
  }
  return warning
@@ -384,13 +489,14 @@ function calculateTableTotal(){
  const format=n=>formatAmount(n,target)
  const value=format(total)
  if(!confirm('Pages '+(first+1)+'–'+(index+1)+' · '+amounts.length+' amounts\n'+amounts.map(format).join(' + ')+
-  '\nReplace '+format(target.paise)+' with '+value+'? Automatically update this column until reopened? Amounts in words will stay unchanged.'))return
+  '\nReplace '+format(target.paise)+' with '+value+' and enable automatic updates? Linked Telugu wording will follow. Save to remember the links on this computer.'))return
  change(()=>{
   const id=crypto.randomUUID()
   for(const t of grid.cells)if(t.sumColumn===grid.box.sumTable&&t.sumColumn)t.sumColumn=id
   for(const [j,box] of boxes.entries()){box.sumTable=id;box.sumStart=j===0}
   f.sumColumn=id
   writeTableAmount(f,target,value)
+  refreshTotals()
  })
  note('Total '+value+' · check amounts in words before saving')
  return true
@@ -460,7 +566,7 @@ function joinContinuation(at,removeRow,sourceBox){
    Math.abs(f.x-sourceBox.x)<.2&&Math.abs(f.w-sourceBox.w)<.2)
   if(matches.length!==1)return
   const b=matches[0],g=independentGrid(sheet,b)
-  if(!g||g.rows.length<2)return
+  if(!g||g.rows.length<2||g.rows.some((r,i)=>g.rows[i+1]&&r.some(t=>t.y+t.h>g.rows[i+1][0].y+.2)))return
   const lines=sheet.frames.filter(f=>f.kind==='line'&&!f.pasteboard&&[...lineEnds(f)].every(a=>
    a.x>=b.x-2&&a.x<=b.x+b.w+2&&a.y>=b.y-2&&a.y<=b.y+b.h+2))
   const v=lines.filter(f=>objectBounds(f).w<.1).sort((a,b)=>a.x-b.x)
@@ -584,22 +690,35 @@ function reflowTableRow(duplicate,typing=null){
   const joined=joinContinuation(index-1,row,box)||joinContinuation(index,row,box)
   if(joined)return joined===true
  }
- if(row.length===1&&cell.w<box.w*.85){
+ if(row.length===1&&cell.w<box.w*.85&&!cells.some(f=>f.y<cell.y-.15&&f.y+f.h>cell.y+.15)){
   if(!reflowShortColumn(cell,box,duplicate,typing))return fail()
   if(!typing){const warning=refreshTotals();if(warning)note(warning)}
   return true
  }
- const matches=r=>r&&Math.abs(r[0].x-row[0].x)<.2&&Math.abs(r.at(-1).x+r.at(-1).w-row.at(-1).x-row.at(-1).w)<.2
- const top=row[0].y,steps=[rows[i-1],rows[i+1]].filter(matches).map(r=>Math.abs(top-r[0].y))
- // A spanning cell may change the number of columns. Its left and
- // right boundaries must still line up with the complete neighboring band.
+ const top=row[0].y
+ // Include earlier cells still covering this band when comparing outer edges.
+ const band=y=>cells.filter(f=>f.y<=y+.15&&f.y+f.h>y+.15).sort((a,b)=>a.x-b.x)
+ const here=band(top)
+ const matches=r=>{
+  if(!r)return false
+  const other=band(r[0].y)
+  return here.length&&other.length&&Math.abs(other[0].x-here[0].x)<.2&&
+   Math.abs(other.at(-1).x+other.at(-1).w-here.at(-1).x-here.at(-1).w)<.2
+ }
  if(row.some((f,j)=>j&&row[j-1].x+row[j-1].w>f.x+.15))return fail()
  const nextY=rows[i+1]?.[0].y
- const pitch=nextY!=null&&(steps.length||row.length===1)?nextY-top:Infinity
+ if(nextY==null||i===0)return fail()
+ const pitch=nextY-top
+ const spans=row.filter(f=>f.h>pitch+.15),local=row.filter(f=>!spans.includes(f))
+ if(!local.length||spans.some(f=>cells.some(t=>t.y>=nextY-.15&&t.y<f.y+f.h-.15&&
+   t.x<f.x+f.w-.15&&t.x+t.w>f.x+.15)))return fail()
  const delta=typing?typing.height-cell.h:duplicate?pitch:-pitch
- if(i===0||i===rows.length-1||!typing&&(!Number.isFinite(pitch)||row.some(f=>f.h>pitch+.15)||
-    top+pitch>box.y+box.h+.2||rows[i+1][0].y<top+pitch-.15))return fail()
- const cut=top+Math.max(...row.map(f=>f.h))-.15,updates=[],clones=[],horizontal=[]
+ if(!typing&&row.length>1&&!matches(rows[i-1])&&!matches(rows[i+1]))return fail()
+ const cut=top+Math.max(...local.map(f=>f.h))-.15,updates=[],clones=[],horizontal=[]
+ if(!typing)for(const f of spans){
+  if(f.h+delta<1)return fail()
+  updates.push([f,{h:f.h+delta}])
+ }
  const move=y=>y>=cut?y+delta:y
  if(typing){
   if(delta<=0||rows.length<3||rows[i+1][0].y<cut)return false
@@ -653,18 +772,23 @@ function reflowTableRow(duplicate,typing=null){
  // A shared header or total rule simply follows the cells beneath it.
  const upper=horizontal.filter(f=>f.y<=top&&f.y>top-pitch/2)
  const lower=horizontal.filter(f=>f.y>=cut&&f.y<=top+pitch+.2)
- if(upper.length>1||lower.length>1)return fail()
- const separator=upper.length&&lower.length?lower[0]:null
- if(separator&&(Math.abs(separator.y-upper[0].y-pitch)>.5||
-    Math.abs(separator.w-upper[0].w)>.5||Math.abs(separator.x-upper[0].x)>.5))return fail()
+ const separators=new Set()
+ if(upper.length&&lower.length){
+  if(upper.length!==lower.length)return fail()
+  for(const a of upper){
+   const pair=lower.filter(b=>Math.abs(b.y-a.y-pitch)<=.5&&Math.abs(b.w-a.w)<=.5&&Math.abs(b.x-a.x)<=.5)
+   if(pair.length!==1||separators.has(pair[0]))return fail()
+   separators.add(pair[0])
+  }
+ }
  for(const f of horizontal){
-  if(f===separator){
+  if(separators.has(f)){
    if(duplicate)clones.push({...separateCopy(f),y:f.y+pitch})
   }else if(f.y>=cut)updates.push([f,{y:f.y+delta}])
  }
  if(duplicate){
   const bottom=box.y+box.h
-  for(const f of row)clones.push({...separateCopy(f),y:f.y+pitch})
+  for(const f of local)clones.push({...separateCopy(f),y:f.y+pitch})
   if(bottom+pitch>page().h-marginsOf(page()).bottom||frames.some(f=>{
    const b=objectBounds(f)
    return b.y>bottom+1&&b.y<bottom+pitch&&b.x<box.x+box.w&&b.x+b.w>box.x
@@ -676,7 +800,7 @@ function reflowTableRow(duplicate,typing=null){
  }
  change(()=>{
   for(const [f,edit] of updates)Object.assign(f,edit)
-  page().frames=duplicate?[...frames,...clones]:frames.filter(f=>!row.includes(f)&&f!==separator)
+  page().frames=duplicate?[...frames,...clones]:frames.filter(f=>!local.includes(f)&&!separators.has(f))
   picked.clear();sel=-1;refreshTotals()
  })
  note(duplicate?'Row duplicated · edit the copied values':'Row removed · check the totals')
@@ -854,6 +978,7 @@ function configureMenus(m){
  branch('Style',()=>[...Array.from(presets.children,b=>[b.textContent,()=>b.click()]),...(doc.namedStyles||[]).map(({name,style})=>[name,()=>{for(const [key,value] of Object.entries(style))if(value!==undefined)formatText(key,value)}])]),['Define Styles…',customStyle]]
  m.Element=[branch('Table',[['Convert to Independent Frames (New Copy)…',separateTableCopy],
  ['Select Aligned Row',()=>selectCellBand('y')],['Select Aligned Column',()=>selectCellBand('x')],['Calculate Column Total…',calculateTableTotal],
+ ['Link Telugu Amount in Words…',linkAmountWords],
  ['Delete Row and Reflow',()=>reflowTableRow(false)],['Duplicate Row and Reflow',()=>reflowTableRow(true)]]),branch('Fill',[['None',()=>modify({fill:'transparent'})],['Paper',()=>modify({fill:'#ffffff'})],['Solid',()=>modify({fill:'#000000'})],old.Element[4]]),
  branch('Stroke',[...[0,.25,.5,1,2,4,6,8,12].map(w=>[w?w+' pt':'None',()=>modify({strokeWidth:w})]),old.Element[3]]),
  ['Fill and Stroke…',()=>paintDialog('fill')],branch('Frame',[old.Element[5],old.Element[6],['Frame Options…',frameOptions]]),

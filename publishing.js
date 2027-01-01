@@ -281,6 +281,7 @@ function comparable(publication,normalizeAlignment=false){
  const copy=structuredClone(publication)
  // The file name belongs to the destination, not the PMD page records.
  delete copy.name
+ for(const p of copy.pages)delete p.remainingArt
  for(const p of copy.pages)for(const f of p.frames){
   if(f.kind!=='text')continue
   // Fitting is calculated by the renderer and can change after any edit.
@@ -348,8 +349,9 @@ async function encodePublication(doc,sourcePMD,strict){
   return encodePublication(expanded,origin,true)
  }
  const layout=structuredClone(doc)
+ for(const p of layout.pages)delete p.remainingArt
  for(const p of layout.pages)for(const f of p.frames){
-  delete f.sumTable;delete f.sumStart;delete f.sumColumn
+  delete f.sumTable;delete f.sumStart;delete f.sumColumn;delete f.wordsFor;delete f.wordsId
  }
  const backgroundChanges=[]
  for(const [i,p] of layout.pages.entries()){
@@ -771,7 +773,7 @@ async function savePmdCopy(asNew=true){
   note('Checking PMD…')
   const bytes=await checkedPMD(!!sourcePMD)
   if(owner!==doc||copy!==JSON.stringify(doc))throw Error('Publication changed while checking. Save again.')
-  let name=doc.name+'.pmd',next=target
+  let name=doc.name+'.pmd',next=target,linkWarning
   if(window.aksharaDesktop){
    const headers=asNew||target==null?{}:{'X-Destination':String(target)}
    if(sourcePMD?.newCopy)headers['X-New-Copy']='1'
@@ -779,6 +781,7 @@ async function savePmdCopy(asNew=true){
    if(response.status===204)return note('Save canceled')
    if(!response.ok)throw Error(await response.text())
    next=response.headers.get('X-Destination')??target
+   linkWarning=await saveTableLinks(JSON.parse(copy),response.headers.get('X-Table-Key'),bytes)
    name=await response.text()
   }else{
    const link=el('a','');link.download=name
@@ -794,7 +797,7 @@ async function savePmdCopy(asNew=true){
     $('title').value=doc.name;dirty=false;paintTabs()
    }
   }
-  note((window.aksharaDesktop?'Saved ':'Download requested · ')+name)
+  note((window.aksharaDesktop?'Saved ':'Download requested · ')+name+(linkWarning?' · '+linkWarning:''))
  }catch(e){dialog('Save as PMD',e.message)}
  finally{savingPMD=false}
 }

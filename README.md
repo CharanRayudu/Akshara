@@ -293,8 +293,9 @@ For a body row, click a cell and choose **Delete Row and Reflow**
 or **Duplicate Row and Reflow**. These commands infer spacing from matching
 neighbors, shift the rows below and adjust the enclosing border and rules.
 Merged rows can have different column counts. A neighboring vertical span
-can grow or shrink with an interior row when its text frame covers the
-whole band without overlapping its cells. In a short ruled column next to a spanning picture, text shifts
+can grow or shrink with its first or an interior row when its text frame
+covers the whole band without overlapping its cells. Matching split rules
+can move together. In a short ruled column next to a spanning picture, text shifts
 through the existing slots. Duplication there requires a free slot.
 Ordinary Delete leaves a gap.
 
@@ -320,12 +321,21 @@ the last row and choose **Element → Table → Calculate Column Total**.
 Check the matching pages and amounts before confirming. The command
 adds non-negative amounts with up to two decimal places, retains currency
 labels and writes an editable figure. Confirming also turns on automatic
-updates for edits in that column during this editing session. Editing the
-total directly switches it back to manual. If an amount is ambiguous,
-check the figures before saving. The PMD stores ordinary editable text.
-After reopening, run **Calculate Column Total** again to enable updates.
-Amounts in words require a separate edit. For unsupported layouts, use
-individual frame edits.
+updates for edits in that column. To add Telugu wording, select a separate
+text frame outside the table and choose **Element → Table → Link Telugu
+Amount in Words**. Check the preview before replacing the entire frame.
+The wording uses the selected Anu font or AnupamaThin, with rupees and
+paise for amounts below ₹100 crore. Leave enough space for longer wording.
+Editing the total directly switches it back to manual. Editing the words
+directly disconnects that frame. Check any ambiguous amounts before saving.
+
+The Windows app remembers confirmed links locally after saving. Reopen
+the same file at the same path in the same Windows profile. After an
+external save, confirm restoration only if the table still matches.
+Recreate the links after renaming or moving the file, clearing the app's
+local storage, or changing the layout so it no longer matches. The PMD
+contains editable text. PageMaker and other computers see the saved
+figures and words without the automatic calculation.
 Unconverted table rules remain protected.
 
 Akshara can also edit or delete additional background lines, rectangles,
@@ -334,6 +344,9 @@ and empty picture frames when the native records match. Supported RGB
 swatches can have custom names. Moving artwork retains the original ink.
 The background reader also supports separate left and right page
 directories and paths with an implicit closing point.
+In mixed artwork, eligible standalone lines can be edited when Akshara
+can match their endpoints to unique lines in the page preview. Check the
+stacking order where recovered lines cross other artwork.
 Unmatched artwork stays in the source PMD and may remain unselectable.
 Other artwork stays in the background. Supported empty picture frames
 retain their frame markers. An outlined text frame may reopen as separate text and border.

@@ -132,11 +132,11 @@ function draw(p,interactive=false,isMaster=false){
   Object.assign(img.style,{position:'absolute',width:'700%',height:'700%',left:'-300%',top:'-300%',pointerEvents:'none'})
   root.append(img)
  }
- if(p.art&&!background){
+ if(p.remainingArt||p.art&&!background){
   const img=el('img','')
   // Expand the SVG viewport together with its image so off-sheet paths
   // stay at the same scale and origin. Printing still clips to the sheet.
-  let art=p.art
+  let art=p.remainingArt||p.art
   if(p.tablePaint){
    const xml=new DOMParser().parseFromString(art,'image/svg+xml')
    const rect=xml.querySelector('[data-table-border]')
@@ -511,7 +511,7 @@ async function openNative(url,options){
   if(r.status===204)return
   if(!r.ok)throw Error(await r.text())
   const name=decodeURIComponent(r.headers.get('X-Publication'))
-  await openPublication(new File([await r.blob()],name),r.headers.get('X-Destination'))
+  await openPublication(new File([await r.blob()],name),r.headers.get('X-Destination'),true,r.headers.get('X-Table-Key'))
  }catch(e){dialog('Open publication',e.message)}
 }
 $('openFile').onclick=()=>window.aksharaDesktop?openNative('/open-pmd',{method:'POST'}):pick('.pmd,.pm6,.p65',openPublication)
@@ -622,8 +622,9 @@ async function decodePublication(file,token=null,expand=true){
  }
  return {next,origin,openedFile,fitted}
 }
-async function openPublication(file,token=null,expand=true){
+async function openPublication(file,token=null,expand=true,tableKey=null){
  const {next,origin,openedFile,fitted}=await decodePublication(file,token,expand)
+ const restored=tableKey&&await restoreTableLinks(next,tableKey,file)
  newTab(next,true);sourcePMD=origin;destination=token;openedFile.nativeToken=token
  rememberFile(openedFile);lastSaved=structuredClone(next);savedOwner=doc
  dirty=false;paintTabs()
@@ -631,6 +632,13 @@ async function openPublication(file,token=null,expand=true){
  const boardOnly=doc.pages.flatMap((p,i)=>p.emptyImport&&p.frames.length&&p.frames.every(f=>f.pasteboard)?[i+1]:[])
  const summary=/\.akshara$/i.test(file.name)?'Publication opened':'PMD imported · '+fitted+' frames resized to fit'
  note(summary+(boardOnly.length?' · Pasteboard only '+boardOnly.join(', '):'')+(empty.length?' · Check page and pasteboard '+empty.join(', '):' · Check layout'))
+ if(restored){
+  if(restored===true){
+   const warning=refreshTotals(null,true)
+   if(warning&&confirm(warning+'. Recalculate linked amounts and Telugu words now?'))change(()=>refreshTotals())
+   note(refreshTotals(null,true)||'Automatic table totals restored')
+  }else note(restored)
+ }
 }
 $('save').onclick=()=>savePmdCopy(false)
 // Measure the actual print tree. Print styles and page transforms can change
