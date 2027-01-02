@@ -746,7 +746,7 @@ function reflowTableRow(duplicate,typing=null){
   if(f.h+delta<1)return fail()
   updates.push([f,{h:f.h+delta}])
  }
- const move=y=>y>=cut?y+delta:y
+ const removedRules=new Set(),move=y=>y>=cut?y+delta:y
  if(typing){
   if(delta<=0||rows.length<3||rows[i+1][0].y<cut)return false
   for(const f of row)updates.push([f,{h:f.h+delta}])
@@ -769,7 +769,13 @@ function reflowTableRow(duplicate,typing=null){
    if(Math.abs(a.x-b.x)<.1){
     if(Math.min(a.y,b.y)<box.y-2||Math.max(a.y,b.y)>box.y+box.h+2)return fail()
     if(Math.min(a.y,b.y)<=top&&Math.max(a.y,b.y)>=cut)vertical++
-    if(Math.abs(move(a.y)-move(b.y))<1)return fail()
+    const extent=move(b.y)-move(a.y)
+    // A short divider may exist only within this row between two merges.
+    if(!typing&&!duplicate&&Math.abs(extent)<.15&&Math.abs(Math.min(a.y,b.y)-top)<pitch/2){
+     removedRules.add(f)
+     continue
+    }
+    if(Math.abs(extent)<1||extent*(b.y-a.y)<=0)return fail()
     updates.push([f,segment({...a,y:move(a.y)},{...b,y:move(b.y)})])
    }else if(Math.abs(a.y-b.y)<.1&&Math.min(a.x,b.x)>=box.x-1&&Math.max(a.x,b.x)<=box.x+box.w+1){
     if(a.y>top+.15&&a.y<cut)return fail()
@@ -800,6 +806,11 @@ function reflowTableRow(duplicate,typing=null){
  const upper=horizontal.filter(f=>f.y<=top&&f.y>top-pitch/2)
  const lower=horizontal.filter(f=>f.y>=cut&&f.y<=top+pitch+.2)
  const separators=new Set()
+ for(const rule of removedRules){
+  const [a,b]=lineEnds(rule)
+  if(!upper.some(f=>Math.abs(f.y-Math.min(a.y,b.y))<.2)||
+     !lower.some(f=>Math.abs(f.y-Math.max(a.y,b.y))<.2))return fail()
+ }
  if(upper.length&&lower.length){
   // Compare coverage over the affected cells, independent of the number
   // of segments, the line direction and gaps inside a spanning neighbor.
@@ -816,6 +827,30 @@ function reflowTableRow(duplicate,typing=null){
   }
   if(local.some(t=>!covers(upper,t)||!covers(lower,t)))return fail()
   for(const f of lower)separators.add(f)
+  // A vertical merge ending here has no upper rule across its column.
+  // Retain the complete lower border and copy only the unmerged sections.
+  const ends=here.filter(t=>!row.includes(t)&&t.y+t.h<=nextY+.15)
+  if(ends.length){
+   const ranges=upper.map(f=>lineEnds(f).map(p=>p.x).sort((a,b)=>a-b)).sort((a,b)=>a[0]-b[0])
+   if(ranges.some(([x],j)=>j&&x<ranges[j-1][1]-.1))return fail()
+   for(const f of lower){
+    const [a,b]=lineEnds(f),left=Math.min(a.x,b.x),right=Math.max(a.x,b.x)
+    if(!ends.some(t=>t.x<right&&t.x+t.w>left))continue
+    separators.delete(f)
+    if(duplicate){
+     for(const [x1,x2] of ranges){
+      const x=Math.max(x1,left),end=Math.min(x2,right)
+      if(end-x>=1)clones.push({...separateCopy(f),x,w:end-x,angle:0})
+     }
+    }else{
+     // Keep the complete closing edge instead of the partial upper lines.
+     for(const u of upper)if(covers(lower,objectBounds(u)))removedRules.add(u)
+     if(upper.some(u=>!removedRules.has(u)))return fail()
+     for(const l of lower)separators.delete(l)
+     break
+    }
+   }
+  }
  }
  for(const f of horizontal){
   if(separators.has(f)){
@@ -836,7 +871,7 @@ function reflowTableRow(duplicate,typing=null){
  }
  change(()=>{
   for(const [f,edit] of updates)Object.assign(f,edit)
-  page().frames=duplicate?[...frames,...clones]:frames.filter(f=>!local.includes(f)&&!separators.has(f))
+  page().frames=duplicate?[...frames,...clones]:frames.filter(f=>!local.includes(f)&&!separators.has(f)&&!removedRules.has(f))
   picked.clear();sel=-1;refreshTotals()
  })
  note(duplicate?'Row duplicated · edit the copied values':'Row removed · check the totals')

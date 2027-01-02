@@ -1333,18 +1333,21 @@ const PM = (()=>{
          const [a,b]=lineEnds(f)
          return same(pts,[a.x,a.y,b.x,b.y])||same(pts,[b.x,b.y,a.x,a.y])
         }
+        // The SVG renderer bakes native rotations into page coordinates.
+        const angle=f.angle||0,r=angle*Math.PI/180,c=Math.cos(r),d=Math.sin(r)
+        const rotate=(a,b)=>[x+w/2+a*c-b*d,y+h/2+a*d+b*c]
         if(f.kind==='circle'){
-         if(n.localName==='ellipse')return same(['cx','cy','rx','ry'].map(k=>parseFloat(n.getAttribute(k))),[x+w/2,y+h/2,w/2,h/2])
+         if(n.localName==='ellipse')return !angle&&same(['cx','cy','rx','ry'].map(k=>parseFloat(n.getAttribute(k))),[x+w/2,y+h/2,w/2,h/2])
          const path=n.getAttribute('d')
          return n.localName==='path'&&path?.replace(/[^a-z]/gi,'')==='MAAZ'&&
-          same(numbers(path),[x,y+h/2,w/2,h/2,0,0,0,x+w,y+h/2,w/2,h/2,0,1,0,x,y+h/2])
+          same(numbers(path),[...rotate(-w/2,0),w/2,h/2,angle,0,0,...rotate(w/2,0),w/2,h/2,angle,1,0,...rotate(-w/2,0)])
         }
         if(n.localName!==(f.openPath?'polyline':'polygon'))return false
         const pts=f.kind==='box'?[[0,0],[100,0],[100,100],[0,100]]:f.vertices
-        return same(numbers(n.getAttribute('points')),pts.flatMap(([a,b])=>[x+a*w/100,y+b*h/100]))
+        return same(numbers(n.getAttribute('points')),pts.flatMap(([a,b])=>rotate((a/100-.5)*w,(b/100-.5)*h)))
        }
        for(const s of shapes){
-        if(![3,4,5,12].includes(s[0])||l(s,28)!==free||l(s,226)||![0,1].includes(s[14])||
+        if(![3,4,5,12].includes(s[0])||l(s,226)||![0,1].includes(s[14])||
            s[218]===9||![0,5,7].includes(s[32]))continue
         let f
         try{f=decodeShape(s)}catch{continue}

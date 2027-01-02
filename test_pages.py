@@ -47,6 +47,20 @@ with sync_playwright() as pw:
         const rules=page().frames.filter(f=>f.kind==='line'&&!f.angle)
         if(rules.length!==(duplicate?5:3))throw Error('Lost split rules '+rules.length)
       }
+      newTab({name:'Ending merge',pages:[blank()]})
+      page().frames=[outlineShape('box',60,80,300,160),vertical(160,80,160),vertical(260,145,30),
+        ...cells(90),{...text(64,120,92,'Span'),h:50},text(164,120,192,'Top'),
+        ...cells(150).slice(1),text(64,180,92,'After'),text(164,180,192,'Bottom'),...cells(210),
+        outlineShape('line',160,145,200,1),outlineShape('line',60,175,300,1)]
+      for(const duplicate of [true,false,false]){
+        setTool('pointer');pickFrame(page().frames.findIndex(f=>f.text==='Centre'&&Math.abs(f.y-150)<.1),false)
+        if(!reflowTableRow(duplicate))throw Error('Ending merge refused')
+        await reload()
+        const span=page().frames.find(f=>f.text==='Span')
+        const edges=page().frames.filter(f=>f.kind==='line'&&!f.angle&&f.x<100)
+        if(edges.length!==1||Math.abs(edges[0].y-span.y-span.h-5)>.1)throw Error('Cut through merge')
+      }
+      if(page().frames.some(f=>f.kind==='line'&&Math.abs(f.x-260)<.1))throw Error('Collapsed divider survived')
       newTab({name:'Vertical span',pages:[blank()]})
       page().frames=[outlineShape('box',60,80,300,160),vertical(260,80,160),vertical(160,80,160),
         ...cells(90),{...text(64,120,92,'Span'),h:80},...cells(120).slice(1),
@@ -153,8 +167,12 @@ with sync_playwright() as pw:
         for(const kind of ['box','circle','polygon']){
           const t=page().frames.find(f=>f.kind===kind&&f.backgroundId!=null)
           if(!t||Math.abs(t.x-({box:54,circle:150,polygon:50}[kind]+j*2))>.1)throw Error('Missing mixed '+kind+' '+j+' '+t?.x)
-          t.x+=2
+          if(Math.abs((t.angle||0)-j*17)>.01)throw Error('Lost rotation '+kind)
+          t.x+=2;t.angle=17
         }
+        const open=page().frames.find(f=>f.openPath&&f.backgroundId!=null)
+        if(!open||Math.abs((open.angle||0)+j*17)>.01)throw Error('Missing rotated open path')
+        open.angle=-17
         if(!line||!page().remainingArt?.includes('polygon')||page().remainingArt.includes('<line ')||
            Math.abs(line.x-120-j*2)>.1)throw Error('Mixed rule recovery '+j+' '+page().frames.length)
         line.x+=2

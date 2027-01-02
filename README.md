@@ -296,7 +296,9 @@ Merged rows can have different column counts. A neighboring vertical span
 can grow or shrink with its first or an interior row when its text frame
 covers the whole band without overlapping its cells. A continuous rule and
 several shorter rules can bound the same row when both cover the affected
-cells. In a short ruled column next to a spanning picture, text shifts
+cells. When a vertical merge ends on the edited row, Akshara can preserve
+its closing border, repeat the partial divider on duplication and remove
+a short vertical divider confined to the deleted row. In a short ruled column next to a spanning picture, text shifts
 through the existing slots. Duplication there requires a free slot.
 Ordinary Delete leaves a gap.
 
@@ -351,7 +353,9 @@ swatches can have custom names. Moving artwork retains the original ink.
 The background reader also supports separate left and right page
 directories and paths with an implicit closing point.
 In mixed artwork, standalone lines, rectangles, ellipses and polygon paths
-can be edited when their geometry uniquely matches the page preview.
+can be edited when their geometry uniquely matches the page preview,
+including rotated outlines with a native rotation record. Masked,
+transformed SVG groups and ambiguous matches still require review.
 Check the stacking order where recovered objects overlap other artwork.
 Unmatched artwork stays in the source PMD and may remain unselectable.
 Other artwork stays in the background. Supported empty picture frames
