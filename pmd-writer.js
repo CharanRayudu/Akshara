@@ -1320,8 +1320,14 @@ const PM = (()=>{
       // Recover only a unique one-to-one match. Keep the remaining preview
       // intact when a sibling has an unknown fill, stroke or object type.
       const recoverShapes=()=>{
-       if(!loose||board||facing||records.some(s=>s[0]===14)||xml.querySelector('clipPath,mask,defs,[transform]'))return
-       const pairs=[],candidates=Array.from(nodes)
+       if(!loose||board||facing||records.some(s=>s[0]===14)||xml.querySelector('use,style,parsererror'))return
+       // Exclude only the affected subtree. A sibling clip definition
+       // must not disable editing independent native paths.
+       const pairs=[],candidates=Array.from(nodes).filter(n=>{
+        if(n.closest('defs,clipPath,mask,pattern,symbol,marker,[transform],[clip-path],[mask],[filter]'))return false
+        for(let a=n;a;a=a.parentElement)if(/(?:clip-path|mask|filter|transform)\s*:/i.test(a.getAttribute('style')))return false
+        return true
+       })
        const same=(a,b)=>a.length===b.length&&a.every((v,i)=>Math.abs(v-b[i])<.03)
        const numbers=str=>(str?.match(/-?(?:\d+\.)?\d+(?:e[+-]?\d+)?/gi)||[]).map(Number)
        function matches(n,f){

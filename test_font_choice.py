@@ -25,6 +25,9 @@ with sync_playwright() as pw:
     assert ev("current().text===PM.anuTelugu('రక్షకుడు')")
     assert ev("[...PM.anuTelugu('క్ష')].map(c=>c.charCodeAt(0)&255)")==[72,155,198]
     assert ev("PM.repairKsha(PM.anuTelugu('క')+'\\uf0c2')===PM.anuTelugu('క్ష')")
+    for keys,word in [(';shkg','పత్రం'),('bidhk','ముద్ర'),('bjhke','మక్రా'),('bjehk','మక్రా'),('b%je','మక్రా'),('b;hkr','మప్రి'),('bFhkw','మశ్రీ'),('bFwhk','మశ్రీ'),('sjhk','తక్ర')]:
+        kb.type(' '+keys)
+        assert ev("word=>current().text.endsWith(' '+PM.anuTelugu(word))",word),keys
     for key,sign in zip('erwipuo[ty]HWE','ాిీుూెేైొోౌ్ృౄ'):
         kb.type(' Y'+key)
         assert ev("sign=>current().text.endsWith(' '+PM.anuTelugu('క్ష'+sign))",sign),key

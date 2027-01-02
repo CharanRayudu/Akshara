@@ -61,6 +61,18 @@ with sync_playwright() as pw:
         if(edges.length!==1||Math.abs(edges[0].y-span.y-span.h-5)>.1)throw Error('Cut through merge')
       }
       if(page().frames.some(f=>f.kind==='line'&&Math.abs(f.x-260)<.1))throw Error('Collapsed divider survived')
+      newTab({name:'Staggered merges',pages:[blank()]})
+      page().frames=[outlineShape('box',60,80,300,160),vertical(160,80,160),vertical(260,80,160),
+        ...cells(90),{...text(64,120,92,'End'),h:50},...cells(120).slice(1),
+        text(164,150,92,'Remove'),{...text(264,150,92,'Start'),h:50},...cells(180).slice(0,2),...cells(210),
+        outlineShape('line',160,145,200,1),outlineShape('line',60,175,200,1)]
+      await reload()
+      setTool('pointer');pickFrame(page().frames.findIndex(f=>f.text==='Remove'),false)
+      if(!reflowTableRow(false))throw Error('Staggered merges refused')
+      await reload()
+      const seam=page().frames.filter(f=>f.kind==='line'&&!f.angle).sort((a,b)=>a.x-b.x)
+      if(seam.length!==2||seam.some(f=>Math.abs(f.y-145)>.1)||Math.abs(seam[0].w-200)>.1||
+         Math.abs(seam[1].x-260)>.1||Math.abs(seam[1].w-100)>.1)throw Error('Overlapping merged borders')
       newTab({name:'Vertical span',pages:[blank()]})
       page().frames=[outlineShape('box',60,80,300,160),vertical(260,80,160),vertical(160,80,160),
         ...cells(90),{...text(64,120,92,'Span'),h:80},...cells(120).slice(1),
@@ -162,6 +174,11 @@ with sync_playwright() as pw:
         lists.set(sid,objects)
       })
       await load(mixed)
+      const probe=structuredClone(doc),sample=probe.pages[0]
+      sample.frames=[]
+      sample.art=sample.art.replace('</svg>','<defs><clipPath id="sample"><polygon points="0 0,1 1,1 0"/></clipPath></defs></svg>')
+      PM.backgroundFrames(mixed,probe)
+      if(!sample.frames.some(f=>f.kind==='line')||!sample.remainingArt.includes('clipPath'))throw Error('Lost clipped sibling')
       for(let j=0;j<2;j++){
         const line=page().frames.find(f=>f.backgroundId!=null&&f.kind==='line')
         for(const kind of ['box','circle','polygon']){

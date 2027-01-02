@@ -122,6 +122,14 @@ with sync_playwright() as pw:
          node.scrollHeight<=node.clientHeight&&node.scrollTop===0
     }""")
     print('Enter expands a rotated frame once per line, with its top edge fixed')
+    ev("newTab({name:'Overlay',pages:[blank()]});page().frames.push(frame('text',100,100,380,230,'Keep this text',14));render()")
+    for shape in ('box','circle','polygon','box-frame','circle-frame','polygon-frame','line','straight'):
+        tool(shape)
+        drag((155,160),(305,245))
+        assert ev("page().frames.length===2"),shape
+        tab.locator('.selected .deleteFrame').click()
+        assert ev("page().frames.length===1&&page().frames[0].text==='Keep this text'"),shape
+    print('Drawing over text and deleting each overlay passed')
     assert not errors,errors
     browser.close()
 http.shutdown()

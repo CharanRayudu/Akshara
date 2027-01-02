@@ -843,9 +843,23 @@ function reflowTableRow(duplicate,typing=null){
       if(end-x>=1)clones.push({...separateCopy(f),x,w:end-x,angle:0})
      }
     }else{
-     // Keep the complete closing edge instead of the partial upper lines.
-     for(const u of upper)if(covers(lower,objectBounds(u)))removedRules.add(u)
-     if(upper.some(u=>!removedRules.has(u)))return fail()
+     // Opposite columns can end and start merges on the same row.
+     // Collapse the two borders to their union without doubling any ink.
+     for(const u of upper){
+      let parts=[lineEnds(u).map(p=>p.x).sort((a,b)=>a-b)]
+      for(const l of lower){
+       const [lo,hi]=lineEnds(l).map(p=>p.x).sort((a,b)=>a-b)
+       parts=parts.flatMap(([a,b])=>hi<=a||lo>=b?[[a,b]]:
+        [[a,lo],[hi,b]].filter(([x,y])=>y-x>.1))
+      }
+      if(parts.some(([a,b])=>b-a<1))return fail()
+      if(!parts.length)removedRules.add(u)
+      else for(const [j,[x,end]] of parts.entries()){
+       const edit={x,w:end-x,angle:0}
+       if(j)clones.push({...separateCopy(u),...edit})
+       else updates.push([u,edit])
+      }
+     }
      for(const l of lower)separators.delete(l)
      break
     }
@@ -871,7 +885,7 @@ function reflowTableRow(duplicate,typing=null){
  }
  change(()=>{
   for(const [f,edit] of updates)Object.assign(f,edit)
-  page().frames=duplicate?[...frames,...clones]:frames.filter(f=>!local.includes(f)&&!separators.has(f)&&!removedRules.has(f))
+  page().frames=duplicate?[...frames,...clones]:frames.filter(f=>!local.includes(f)&&!separators.has(f)&&!removedRules.has(f)).concat(clones)
   picked.clear();sel=-1;refreshTotals()
  })
  note(duplicate?'Row duplicated · edit the copied values':'Row removed · check the totals')

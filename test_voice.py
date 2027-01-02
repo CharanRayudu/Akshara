@@ -155,7 +155,7 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
         # and the final chunk using its distinctive signal level.
         ev("""()=>{
           const original=window.fetch
-          const phrases=['దస్తావేజు నంబర్ 5,789.', '1998 ఫుల్ స్టాప్ కొత్త',
+          const phrases=['పత్రం ముద్ర దస్తావేజు నంబర్ 5,789.', '1998 ఫుల్ స్టాప్ కొత్త',
                          'పేరా మొత్తం 12345678 స్లాష్ డాష్ బ్రాకెట్ ఓపెన్ అక్షరాలా',
                          '1,23,45,678 రూపాయలు బ్రాకెట్ క్లోజ్ ఫుల్ స్టాప్']
           window.fetch=(path,options)=>{
@@ -186,7 +186,7 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
         for _ in range(100):
             if not ev('aksharaVoice.active'):break
             tab.wait_for_timeout(100)
-        expected='దస్తావేజు నంబర్ 5789/1998.\n\nమొత్తం 1,23,45,678/- (అక్షరాలా కోటి ఇరవై మూడు లక్షల నలభై ఐదు వేల ఆరు వందల డెబ్బై ఎనిమిది రూపాయలు).'
+        expected='పత్రం ముద్ర దస్తావేజు నంబర్ 5789/1998.\n\nమొత్తం 1,23,45,678/- (అక్షరాలా కోటి ఇరవై మూడు లక్షల నలభై ఐదు వేల ఆరు వందల డెబ్బై ఎనిమిది రూపాయలు).'
         before=ev("current().text")
         assert before==ev(r"""s=>s.split(/([\u0c00-\u0c7f]+)/).map((part,i)=>i%2?PM.anuTelugu(part):part.replace(/[!-~]/g,c=>String.fromCharCode(0xf000+c.charCodeAt(0)))).join('')""",expected),ev("$('status').innerText")
         ev("""async()=>{const b=await checkedPMD(true);await openPublication(new File([b],'Split.pmd'))}""")

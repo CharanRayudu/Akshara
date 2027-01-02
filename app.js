@@ -308,6 +308,11 @@ function select(i){
   n.classList.toggle('selected',active)
   if(active&&!n.querySelector('.handle,.edgeGrip')){
    const f=current()
+   const del=el('button','deleteFrame')
+   del.type='button';del.title='Delete selected frame';del.textContent='×'
+   del.onpointerdown=e=>{e.stopPropagation();e.preventDefault()}
+   del.onclick=e=>{e.stopPropagation();$('remove').click()}
+   n.append(del)
    if(f.kind==='line'||f.kind==='circle'){
     for(const side of f.kind==='line'?['0','1']:['n','e','s','w']){
      const grip=el('div','edgeGrip')
@@ -318,11 +323,7 @@ function select(i){
     continue
    }
    const move=el('div','handle');move.textContent='✥';move.title='Drag to move'
-   const del=el('button','deleteFrame')
-   del.type='button';del.title='Delete selected frame';del.textContent='×'
-   del.onpointerdown=e=>{e.stopPropagation();e.preventDefault()}
-   del.onclick=e=>{e.stopPropagation();$('remove').click()}
-   n.append(move,del,el('div','resize'))
+   n.append(move,el('div','resize'))
   }else if(!active)n.querySelectorAll('.handle,.resize,.deleteFrame,.edgeGrip').forEach(h=>h.remove())
  }
  controls();markGroup();rulerMarks()

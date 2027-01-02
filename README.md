@@ -298,7 +298,9 @@ covers the whole band without overlapping its cells. A continuous rule and
 several shorter rules can bound the same row when both cover the affected
 cells. When a vertical merge ends on the edited row, Akshara can preserve
 its closing border, repeat the partial divider on duplication and remove
-a short vertical divider confined to the deleted row. In a short ruled column next to a spanning picture, text shifts
+a short vertical divider confined to the deleted row. Where merges start and
+end in different columns, deleting the intervening row combines the two
+partial borders without doubling the shared section. In a short ruled column next to a spanning picture, text shifts
 through the existing slots. Duplication there requires a free slot.
 Ordinary Delete leaves a gap.
 
@@ -354,7 +356,8 @@ The background reader also supports separate left and right page
 directories and paths with an implicit closing point.
 In mixed artwork, standalone lines, rectangles, ellipses and polygon paths
 can be edited when their geometry uniquely matches the page preview,
-including rotated outlines with a native rotation record. Masked,
+including rotated outlines with a native rotation record. Independent
+outlines can remain editable beside clipped artwork. Masked,
 transformed SVG groups and ambiguous matches still require review.
 Check the stacking order where recovered objects overlap other artwork.
 Unmatched artwork stays in the source PMD and may remain unselectable.
@@ -383,3 +386,12 @@ If saving fails, keep the window open while resolving the reported issue.
 View > Ruler Units switches between inches, centimeters and points.
 Ticks adapt to zoom. The footer shows X and Y from the ruler origin
 and the smallest visible division. Snap to Rulers uses that interval.
+
+### Drawing and Telugu input
+
+Drag a shape or picture frame directly over a text frame. The red × on
+a selected object deletes it. Use Undo to restore it.
+
+With Anu Apple, type `hk` after the consonant for ర ఒత్తు. For example,
+`;shkg` gives పత్రం and `bidhk` gives ముద్ర. Both `bjhke` and `bjehk`
+use the same glyphs as dictated మక్రా.

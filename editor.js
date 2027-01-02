@@ -454,6 +454,13 @@ function keyInput(e){
  if(legacyMode()){
   const rules=anu.keys[$('keys').value.slice(4)],prev=body.combo
   const prior=prev&&prev.at===s.start&&s.start===s.end?prev.key:''
+  // Keep the pre-base ra attached to this consonant when a vowel follows hk.
+  if(prior&&prev.ra&&prev.font===s.style.font&&signs[apple[key]]&&rules[prev.ra+key]&&
+     s.f.text.slice(0,s.start).endsWith(prev.glyph)){
+   insert(s,PM.anuTelugu(apple[prev.ra]+'్ర'+signs[apple[key]]),prev.glyph.length)
+   e.preventDefault();body.combo=null
+   return
+  }
   const sequence=prior+key
   const pair=prior&&rules[sequence]
   body.combo=null
@@ -469,6 +476,16 @@ function keyInput(e){
   // The Anu keys for a conjunct emit a placeholder followed by backspace
   // and the trailing glyph. Include only the base just typed in this run.
   if(pair&&prev.base&&erase===1&&(text==='\uf0e3'||text==='\uf0c2')&&s.f.text.slice(0,s.start).endsWith(prev.base+'\uf0ca')){
+   // Use the same syllable encoder as dictation, scoped to the last typed base.
+   if(sequence==='hk'&&rules===anu.keys.apple&&prev.baseKey&&prev.font===s.style.font){
+    const [k,v]=prev.baseKey
+    if(/^[క-హ]$/.test(apple[k])&&(!v||signs[apple[v]])){
+     const glyph=PM.anuTelugu(apple[k]+'్ర'+(v?signs[apple[v]]:''))
+     insert(s,glyph,prev.base.length+1)
+     selectionState.body.combo={key:sequence,at:selectionState.start,count:glyph.length,ra:v?null:k,glyph,font:s.style.font}
+     return
+    }
+   }
    const fixed=text==='\uf0c2'?PM.repairKsha(prev.base+text):PM.repairRa(prev.base+text)
    if(fixed!==prev.base+text){insert(s,fixed,prev.base.length+1);return}
   }
@@ -476,7 +493,7 @@ function keyInput(e){
    s.f.text.slice(s.start-prev.count,s.start):null
   insert(s,text,Math.min(erase,pair?prev.count:0))
   const count=pair?Math.max(0,prev.count-erase)+text.length:text.length
-  body.combo={key:pair?sequence:key,at:selectionState.start,count,base,font:s.style.font}
+  selectionState.body.combo={key:pair?sequence:key,at:selectionState.start,count,base,baseKey:base?prior:null,font:s.style.font}
   return
  }
  const mode=$('keys').value
@@ -1267,6 +1284,7 @@ const board=$('board'),desk=$('desk')
 board.addEventListener('pointerdown',e=>{
  if(e.pointerType==='touch'&&!['line','straight'].includes(tool)){e.stopPropagation();return}
  if(e.button!==0)return
+ if(e.target.closest('.deleteFrame'))return
  if(tool==='hand'||tool==='zoom'){
   e.preventDefault();e.stopPropagation()
   if(tool==='zoom'){zoomStep(e.altKey?-1:1,e);return}
@@ -1281,7 +1299,8 @@ board.addEventListener('pointerdown',e=>{
   beginSegment(e)
   return
  }
- if(e.target.closest('.frame,.moveSelection'))return
+ const drawing=['box','circle','polygon'].includes(tool)||tool.endsWith('-frame')
+ if(!drawing&&e.target.closest('.frame,.moveSelection'))return
  const marquee=tool==='pointer',extend=marquee&&e.shiftKey
  if(!extend)select(-1)
  if(['rotate','crop'].includes(tool))return

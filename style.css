@@ -242,7 +242,7 @@ section:has(#controlBar.floating),section:has(#controlBar[hidden]){grid-template
 .multiDoc main{height:calc(100vh - 83px)}
 .publications button{flex:none;max-width:250px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:0;padding:1px 7px}
 .publications .active{background:#174998;color:white}
-.deleteFrame{position:absolute;top:-18px;right:23px;height:18px;width:20px;background:#9d2630;color:white;padding:0;border:0;font:bold 16px/18px Arial;z-index:3}
+.deleteFrame{pointer-events:auto;cursor:pointer;position:absolute;top:-18px;right:23px;height:18px;width:20px;background:#9d2630;color:white;padding:0;border:0;font:bold 16px/18px Arial;z-index:3}
 #hRule:after,#vRule:after,#hRule:before,#vRule:before{content:'';position:absolute;pointer-events:none;background:#cf213a;z-index:3}
 #hRule:after{left:var(--cursor,-5px);height:100%;width:2px}
 #vRule:after{top:var(--cursor,-5px);width:100%;height:2px}
