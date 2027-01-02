@@ -51,6 +51,15 @@ See Voice-Notices.txt. The installer also bundles the Microsoft Visual C++ x64 r
 
 Shift-select a placed picture and an overlapping rectangle, ellipse or polygon. Choose **Element → Mask**. Select the unlocked, ungrouped picture and choose **Element → Rotate Mask** to set the outline's angle on the page without rotating the picture. Unmask restores the outline as a separate object.
 
+To draw a custom mask, connect matching foreground line segments into one
+closed loop. Shift-select the lines and one placed image, then choose
+**Element → Mask**. Use up to 200 segments with matching stroke settings.
+Akshara turns the loop into one polygon. Open polygon paths close across
+their endpoints. Rounded rectangles become editable polygons with short
+straight segments along the corners. Unmask keeps that polygon. Use Undo
+to restore the original lines or rounded rectangle. Multiple loops, holes
+and branched paths are unsupported.
+
 For a linked TIFF, put the original beside the PMD or in a **Links** or **Images** subfolder and reopen the PMD. Akshara checks the filename, size, dimensions and visual similarity to the preview. If the match is missing or ambiguous, it keeps the preview. Use **Links Manager → Locate original TIFF** to choose a file manually. Akshara preserves the link stored by PageMaker. It does not search the whole drive or rewrite the original path.
 
 TIFF support covers strips and tiles in unsigned grayscale, indexed, RGB and CMYK images under 2.1 megapixels with raw, PackBits, LZW or Deflate compression. Automatic lookup checks up to 128 candidates and 64 MiB per publication, with an 8 MiB per-file limit. Alpha channels and ICC color matching remain unsupported. Imported EMF drawings can be moved, sized and rotated as a unit. Some EMF commands, including text and embedded bitmaps, may be missing from the preview. Check the print output before production.
@@ -292,7 +301,9 @@ position and size, so unrelated aligned text may also match.
 For a body row, click a cell and choose **Delete Row and Reflow**
 or **Duplicate Row and Reflow**. These commands infer spacing from matching
 neighbors, shift the rows below and adjust the enclosing border and rules.
-Merged rows can have different column counts. A neighboring vertical span
+Merged rows can have different column counts. In ruled tables, text cells
+with different top insets can be duplicated or deleted as one row when the
+upper and lower borders cover the cells and their columns do not overlap. A neighboring vertical span
 can grow or shrink with its first or an interior row when its text frame
 covers the whole band without overlapping its cells. A continuous rule and
 several shorter rules can bound the same row when both cover the affected

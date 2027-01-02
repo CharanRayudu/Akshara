@@ -703,6 +703,34 @@ function reflowShortColumn(cell,box,duplicate,typing=null){
  note('Reflowed the short column · spanning artwork retained')
  return true
 }
+function coversCell(rules,t){
+ const intervals=rules.map(pair=>pair.map(p=>p.x).sort((a,b)=>a-b)).sort((a,b)=>a[0]-b[0])
+ let edge=t.x
+ for(const [left,right] of intervals){
+  if(left>edge+.5)break
+  edge=Math.max(edge,right)
+ }
+ return edge>=t.x+t.w-.5
+}
+// Different text insets do not create separate rows. Require a ruled band
+// with disjoint columns and enough border coverage for every local cell.
+function ruledBand(frames,box,cells,cell){
+ const rules=frames.filter(f=>f.kind==='line').map(lineEnds).filter(([a,b])=>
+  Math.abs(a.y-b.y)<.1&&Math.min(a.x,b.x)>=box.x-1&&Math.max(a.x,b.x)<=box.x+box.w+1)
+ const ys=rules.map(([a])=>a.y)
+ const top=Math.max(...ys.filter(y=>y<=cell.y+.1)),bottom=Math.min(...ys.filter(y=>y>cell.y+.1))
+ if(!(top>=box.y-.2&&bottom<=box.y+box.h+.2&&bottom-top>=1))return
+ const row=cells.filter(f=>f.y>=top-.1&&f.y<bottom-.1).sort((a,b)=>a.x-b.x)
+ if(row.length<2||row.some((f,i)=>i&&row[i-1].x+row[i-1].w>f.x+.15))return
+ if(row.every(f=>Math.abs(f.y-cell.y)<.15))return
+ const local=row.filter(f=>f.y+f.h<=bottom+.15)
+ if(!local.includes(cell))return
+ for(const y of [top,bottom]){
+  const edges=rules.filter(([a])=>Math.abs(a.y-y)<.2)
+  if(!local.every(t=>coversCell(edges,t)))return
+ }
+ return {top,bottom,row}
+}
 function reflowTableRow(duplicate,typing=null){
  const cell=typing?.cell||current(),frames=page().frames
  const fail=()=>{if(!typing)note('Choose a body cell with matching rows and enough room in its column');return false}
@@ -711,6 +739,13 @@ function reflowTableRow(duplicate,typing=null){
  if(!grid)return fail()
  const {box,cells,rows}=grid
  if(box.locked||box.group||box.backgroundId!=null)return fail()
+ const ruled=ruledBand(frames,box,cells,cell)
+ if(ruled){
+  const first=rows.findIndex(r=>r.some(t=>ruled.row.includes(t)))
+  const count=rows.filter(r=>r.some(t=>ruled.row.includes(t))).length
+  if(rows.slice(first,first+count).flat().some(t=>!ruled.row.includes(t)))return fail()
+  rows.splice(first,count,ruled.row)
+ }
  const i=rows.findIndex(r=>r.includes(cell)),row=rows[i]
  if(!row)return fail()
  if(!typing&&!duplicate&&i>0){
@@ -722,7 +757,7 @@ function reflowTableRow(duplicate,typing=null){
   if(!typing){const warning=refreshTotals();if(warning)note(warning)}
   return true
  }
- const top=row[0].y
+ const top=ruled?Math.min(...row.map(t=>t.y)):row[0].y
  // Include earlier cells still covering this band when comparing outer edges.
  const band=y=>cells.filter(f=>f.y<=y+.15&&f.y+f.h>y+.15).sort((a,b)=>a.x-b.x)
  const here=band(top)
@@ -735,13 +770,13 @@ function reflowTableRow(duplicate,typing=null){
  if(row.some((f,j)=>j&&row[j-1].x+row[j-1].w>f.x+.15))return fail()
  const nextY=rows[i+1]?.[0].y
  if(nextY==null||i===0)return fail()
- const pitch=nextY-top
- const spans=row.filter(f=>f.h>pitch+.15),local=row.filter(f=>!spans.includes(f))
+ const pitch=ruled?ruled.bottom-ruled.top:nextY-top
+ const spans=row.filter(f=>ruled?f.y+f.h>ruled.bottom+.15:f.h>pitch+.15),local=row.filter(f=>!spans.includes(f))
  if(!local.length||spans.some(f=>cells.some(t=>t.y>=nextY-.15&&t.y<f.y+f.h-.15&&
    t.x<f.x+f.w-.15&&t.x+t.w>f.x+.15)))return fail()
  const delta=typing?typing.height-cell.h:duplicate?pitch:-pitch
- if(!typing&&row.length>1&&!matches(rows[i-1])&&!matches(rows[i+1]))return fail()
- const cut=top+Math.max(...local.map(f=>f.h))-.15,updates=[],clones=[],horizontal=[]
+ if(!typing&&!ruled&&row.length>1&&!matches(rows[i-1])&&!matches(rows[i+1]))return fail()
+ const cut=(ruled?ruled.bottom:top+Math.max(...local.map(f=>f.h)))-.15,updates=[],clones=[],horizontal=[]
  if(!typing)for(const f of spans){
   if(f.h+delta<1)return fail()
   updates.push([f,{h:f.h+delta}])
@@ -759,7 +794,7 @@ function reflowTableRow(duplicate,typing=null){
   if(f===box)updates.push([f,{h:f.h+delta}])
   else if(cells.includes(f)){
    if(f.y>=cut)updates.push([f,{y:f.y+delta}])
-   else if(f.y>top+.15)return fail()
+   else if(!row.includes(f)&&f.y>top+.15)return fail()
    else if(!row.includes(f)&&f.y<top&&f.y+f.h>top+.15){
     if(f.y+f.h<cut||row.some(t=>f.x<t.x+t.w-.15&&f.x+f.w>t.x+.15)||f.h+delta<1)return fail()
     updates.push([f,{h:f.h+delta}])
@@ -803,8 +838,8 @@ function reflowTableRow(duplicate,typing=null){
  }
  // If every body row has a rule, remove or duplicate its lower rule too.
  // A shared header or total rule simply follows the cells beneath it.
- const upper=horizontal.filter(f=>f.y<=top&&f.y>top-pitch/2)
- const lower=horizontal.filter(f=>f.y>=cut&&f.y<=top+pitch+.2)
+ const upper=horizontal.filter(f=>ruled?Math.abs(f.y-ruled.top)<.2:f.y<=top&&f.y>top-pitch/2)
+ const lower=horizontal.filter(f=>ruled?Math.abs(f.y-ruled.bottom)<.2:f.y>=cut&&f.y<=top+pitch+.2)
  const separators=new Set()
  for(const rule of removedRules){
   const [a,b]=lineEnds(rule)
@@ -816,16 +851,8 @@ function reflowTableRow(duplicate,typing=null){
   // of segments, the line direction and gaps inside a spanning neighbor.
   const y=upper[0].y
   if(upper.some(f=>Math.abs(f.y-y)>.2)||lower.some(f=>Math.abs(f.y-y-pitch)>.5))return fail()
-  const covers=(rules,t)=>{
-   const intervals=rules.map(f=>lineEnds(f).map(p=>p.x).sort((a,b)=>a-b)).sort((a,b)=>a[0]-b[0])
-   let edge=t.x
-   for(const [left,right] of intervals){
-    if(left>edge+.5)break
-    edge=Math.max(edge,right)
-   }
-   return edge>=t.x+t.w-.5
-  }
-  if(local.some(t=>!covers(upper,t)||!covers(lower,t)))return fail()
+  const topRules=upper.map(lineEnds),bottomRules=lower.map(lineEnds)
+  if(local.some(t=>!coversCell(topRules,t)||!coversCell(bottomRules,t)))return fail()
   for(const f of lower)separators.add(f)
   // A vertical merge ending here has no upper rule across its column.
   // Retain the complete lower border and copy only the unmerged sections.
@@ -1144,6 +1171,44 @@ window.addEventListener('DOMContentLoaded',()=>{setupToolbar();setupNavigation()
 
 // Masks store the source outline in image-relative coordinates so resizing
 // and duplication are reversible without resampling the image.
+// Join one unbranched loop in either direction, allowing PMD coordinate rounding.
+function closedMask(lines){
+ if(lines.length<3||lines.length>200||lines.some(f=>f.kind!=='line'||f.backgroundId!=null||
+  f.stroke!==lines[0].stroke||f.strokeType!==lines[0].strokeType||f.strokeWidth!==lines[0].strokeWidth||
+  f.wrap||f.nonprinting||f.layer!==lines[0].layer))return
+ const near=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y)<.11
+ const remaining=lines.map(lineEnds),points=remaining.shift()
+ while(remaining.length){
+  const last=points.at(-1)
+  const hits=remaining.filter(pair=>pair.some(p=>near(p,last)))
+  if(hits.length!==1)return
+  const pair=hits[0],next=pair.find(p=>!near(p,last))
+  if(!next||remaining.length>1&&points.some(p=>near(p,next)))return
+  points.push(next)
+  remaining.splice(remaining.indexOf(pair),1)
+ }
+ if(!near(points.pop(),points[0]))return
+ const xs=points.map(p=>p.x),ys=points.map(p=>p.y)
+ const x=Math.min(...xs),y=Math.min(...ys),w=Math.max(...xs)-x,h=Math.max(...ys)-y
+ if(w<1||h<1)return
+ return {...outlineShape('polygon',x,y,w,h),stroke:lines[0].stroke,strokeWidth:lines[0].strokeWidth,
+  strokeType:lines[0].strokeType,vertices:points.map(p=>[(p.x-x)*100/w,(p.y-y)*100/h])}
+}
+// PMD polygon masks have straight edges. Sample quarter arcs within 0.05 pt
+// where possible, staying below the 200-vertex native reader limit.
+function roundedMask(shape){
+ const {w,h}=shape,r=Math.min(shape.radius,w/2,h/2)
+ const n=Math.min(49,Math.max(2,Math.ceil(Math.PI/4/Math.acos(1-Math.min(1,.05/r)))))
+ const vertices=[]
+ for(const [i,[x,y]] of [[w-r,r],[w-r,h-r],[r,h-r],[r,r]].entries()){
+  for(let j=0;j<=n;j++){
+   if(!j&&(i%2?h:w)===2*r)continue
+   const a=(i-1+j/n)*Math.PI/2
+   vertices.push([100*(x+r*Math.cos(a))/w,100*(y+r*Math.sin(a))/h])
+  }
+ }
+ return {...shape,kind:'polygon',radius:0,vertices}
+}
 function maskSelection(remove=false){
  const items=selectedFrames(),img=items.find(f=>f.kind==='image')
  if(!img?.src)return note('Select a placed picture first')
@@ -1158,16 +1223,20 @@ function maskSelection(remove=false){
   })
   return
  }
- const shape=items.find(f=>['box','polygon','circle'].includes(f.kind))
- if(!shape||items.length!==2||img.mask)return note('Shift-select an unmasked picture and one rectangle, polygon or ellipse')
+ const outlines=items.filter(f=>f!==img)
+ let shape=outlines.length===1?outlines[0]:closedMask(outlines)
+ if(!shape||!['box','polygon','circle'].includes(shape.kind)||img.mask)
+  return note('Select one picture and a shape or closed loop of matching lines')
  if(items.some(f=>f.group||f.locked))return note('Use ungrouped, unlocked objects')
+ if(shape.kind==='box'&&shape.radius>0)shape=roundedMask(shape)
+ if(shape.openPath)shape={...shape,openPath:false}
  const mask=PM.relativeMask(img,shape)
  const r=mask.rotation*Math.PI/180,c=Math.abs(Math.cos(r)),s=Math.abs(Math.sin(r))
  if(Math.abs((mask.x+mask.w/2-.5)*img.w)*2>=img.w+c*shape.w+s*shape.h||
     Math.abs((mask.y+mask.h/2-.5)*img.h)*2>=img.h+c*shape.h+s*shape.w)return note('Overlap the picture with the mask shape')
  change(()=>{
   img.mask=mask
-  page().frames.splice(page().frames.indexOf(shape),1)
+  page().frames=page().frames.filter(f=>!outlines.includes(f))
   picked.clear();sel=page().frames.indexOf(img);reflowAll()
  })
 }

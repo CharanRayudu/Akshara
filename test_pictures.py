@@ -187,6 +187,33 @@ with sync_playwright() as pw:
                 return m?.linkName===f.linkName && m.src===f.src && Math.abs(m.x-f.x)<.1
             }''')
         print('Original TIFF for print and two linked moves passed')
+    assert ev('''async()=>{
+      const canvas=document.createElement('canvas')
+      canvas.width=100;canvas.height=80
+      canvas.getContext('2d').fillRect(0,0,100,80)
+      const src=canvas.toDataURL()
+      const pts=[{x:110,y:130},{x:260,y:130},{x:180,y:170},{x:260,y:210},{x:110,y:210}]
+      const lines=pts.map((a,i)=>({...outlineShape('line',0,0,1,1),...segment(a,pts[(i+1)%pts.length])}))
+      if(closedMask(lines.slice(1))||closedMask([...lines,lines[1]]))throw Error('Accepted disconnected outline')
+      for(const outline of [[lines[3],lines[1],lines[4],lines[0],lines[2]],[{...outlineShape('box',110,130,150,80),radius:30,angle:19}]]){
+        newTab({name:'Custom mask',pages:[blank()]})
+        setTool('pointer')
+        page().frames=[{...frame('image',100,100,200,160),src},...outline]
+        render();selectObjects();maskSelection()
+        const points=current().mask.outline.vertices
+        for(const angle of [15,-37,8]){
+          const pic=page().frames.find(f=>f.mask)
+          pic.mask.rotation=angle
+          pic.x+=2
+          await openPublication(new File([await checkedPMD(true)],'Mask.pmd'))
+          const mask=page().frames.find(f=>f.mask)?.mask
+          if(!mask||Math.abs(mask.rotation-angle)>.01||mask.outline.vertices.length!==points.length||
+             points.flat().some((n,i)=>Math.abs(n-mask.outline.vertices.flat()[i])>.1))throw Error('Lost mask geometry')
+        }
+      }
+      return true
+    }''')
+    print('Rounded and concave loop masks survived three PMD saves')
     assert not errors,errors
     browser.close()
 http.shutdown()

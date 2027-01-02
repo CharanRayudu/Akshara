@@ -61,6 +61,20 @@ with sync_playwright() as pw:
         if(edges.length!==1||Math.abs(edges[0].y-span.y-span.h-5)>.1)throw Error('Cut through merge')
       }
       if(page().frames.some(f=>f.kind==='line'&&Math.abs(f.x-260)<.1))throw Error('Collapsed divider survived')
+      newTab({name:'Different cell insets',pages:[blank()]})
+      page().frames=[outlineShape('box',60,80,300,160),vertical(260,80,160),
+        ...cells(90),...cells(120),text(64,148,192,'Wide'),text(264,154,92,'Inset'),
+        ...cells(180),...cells(210),outlineShape('line',60,145,100,1),outlineShape('line',160,145,200,1),outlineShape('line',60,175,300,1)]
+      await reload()
+      for(const duplicate of [true,false]){
+        setTool('pointer');pickFrame(page().frames.findIndex(f=>f.text==='Inset'&&Math.abs(f.y-154)<.1),false)
+        if(!reflowTableRow(duplicate))throw Error('Inset row refused')
+        await reload()
+        for(const [name,y] of [['Wide',148],['Inset',154]]){
+          const cells=page().frames.filter(f=>f.text===name).sort((a,b)=>a.y-b.y)
+          if(cells.length!==(duplicate?2:1)||cells.some((f,i)=>Math.abs(f.y-y-30*i)>.1))throw Error('Lost inset '+name)
+        }
+      }
       newTab({name:'Staggered merges',pages:[blank()]})
       page().frames=[outlineShape('box',60,80,300,160),vertical(160,80,160),vertical(260,80,160),
         ...cells(90),{...text(64,120,92,'End'),h:50},...cells(120).slice(1),
