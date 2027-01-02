@@ -57,8 +57,8 @@ section{flex:1;min-width:0;grid-template-rows:30px minmax(0,1fr) auto 23px}
 nav,footer{padding:2px 6px;gap:4px;background:#dedbd4;color:#161616}
 nav button{padding:3px 8px}nav button:hover{outline:1px solid #888}
 #workspace{position:relative;overflow:hidden;background:#d8d6d0}
-#desk{position:absolute;inset:18px 0 0 19px;background:#aaa;padding:0;overscroll-behavior:contain;scrollbar-gutter:stable}
-#board{position:relative;overflow:clip;background:#b5b5b5}
+#desk{position:absolute;inset:18px 0 0 19px;background:#fff;padding:0;overscroll-behavior:contain;scrollbar-gutter:stable}
+#board{position:relative;overflow:clip;background:#fff}
 #sheet{position:absolute;margin:0;box-shadow:1px 2px 0 #333,0 0 0 1px #444}
 .page.working{overflow:visible}
 #hRule,#vRule{position:absolute;background-color:#fafafa;overflow:hidden;font:10px Tahoma;user-select:none}

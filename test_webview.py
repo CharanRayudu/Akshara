@@ -56,14 +56,16 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(dir=Path.cwd(), ignore
         print('Native Ctrl+S, backup, recent-file reload and blocked unsafe overwrite passed')
         assert tab.locator('header .commandIcon').count()==29
         ev("menus.Help.find(entry=>entry[0]==='About Akshara')[1]()")
-        assert '0.8.24' in tab.inner_text('#contents h2')
+        assert '0.8.25' in tab.inner_text('#contents h2')
         ev("$('popup').close()")
         x,y=ev("()=>{let r=$('sheet').getBoundingClientRect();return [r.left+75,r.top+75]}")
         tab.mouse.move(x,y)
         xy=ev("[$('x').value,$('y').value]")
         tab.mouse.move(x+45,y+30)
         assert all(xy[i]!=ev("[$('x').value,$('y').value]")[i] for i in range(2))
-        print('About version and live X/Y passed')
+        assert ev("['board','desk'].every(id=>getComputedStyle($(id)).backgroundColor==='rgb(255, 255, 255)')")
+        assert ev("getComputedStyle($('sheet')).boxShadow!=='none'")
+        print('About version, live X/Y, white pasteboard and visible page edge passed')
         tab.select_option('#keys','system')
         tab.click('#addText')
         kb=tab.keyboard
